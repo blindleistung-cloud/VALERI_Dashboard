@@ -165,3 +165,28 @@ body.report-mode .pvc-chart-box { background: #fff; border: 1px solid #ddd; page
 .pvc-hinweise li { margin: 0.15rem 0; }
 body.report-mode .pvc-heatmap-box { background: #fff; border: 1px solid #ddd; page-break-inside: avoid; }
 body.report-mode .pvc-btn-row { display: none; }
+
+/* ---------- Tab 2: Standort & Netz (#8) ---------- */
+.pvc-netz-gebiet { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1.5rem; align-items: start; }
+@media (max-width: 900px) { .pvc-netz-gebiet { grid-template-columns: 1fr; } }
+.pvc-netz-karte { margin: 0; }
+.pvc-netz-karte svg { width: 100%; height: auto; display: block; }
+.pvc-netz-karte text { fill: #0f172a; font: 600 13px Inter, sans-serif; pointer-events: none; }
+.pvc-netz-karte .pvc-tile { cursor: pointer; }
+.pvc-netz-karte .pvc-tile:hover rect:first-of-type, .pvc-netz-karte .pvc-tile:focus rect:first-of-type { fill-opacity: 0.6; }
+.pvc-netz-karte .pvc-legend-item.aktiv { font-weight: 700; }
+.pvc-netz-erkl { font-size: 0.85rem; }
+.pvc-field.is-readonly input { opacity: 0.85; cursor: not-allowed; }
+.pvc-netz-table th, .pvc-netz-table td { font-size: 0.85rem; }
+.pvc-netz-table td.num { text-align: right; white-space: nowrap; }
+.pvc-netz-table .pvc-vorjahr td { font-style: italic; opacity: 0.85; }
+.pvc-netz-table .pvc-sum-row td { font-weight: 700; border-top: 2px solid rgba(255, 255, 255, 0.25); }
+.pvc-netz-table .pvc-range-row td { color: var(--text-secondary, #94a3b8); }
+.pvc-netz-table a { color: var(--primary-color); }
+.pvc-netz-details summary { cursor: pointer; margin: 1rem 0 0.5rem; font-weight: 600; }
+body.report-mode .pvc-netz-table td, body.report-mode .pvc-netz-table th { color: #000; border-color: #ccc; }
+body.report-mode .pvc-netz-table a { color: #000; }
+body.report-mode .pvc-netz-karte { max-width: 260px; }
+.pvc-field.pvc-wide { grid-column: span 2; }
+@media (max-width: 700px) { .pvc-field.pvc-wide { grid-column: auto; } }
+body.report-mode .pvc-badge { color: #000; background: #e5e5e5; border: 1px solid #999; }

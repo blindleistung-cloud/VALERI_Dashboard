@@ -95,6 +95,45 @@
         };
     }
 
+    /* ---------- Netzentgelte (#8): regionaler Durchschnitt oder VNB-Preisblatt ---------- */
+    function netzKatalog(s) {
+        var N = root.PVCNetz;
+        return N ? N.regionalwerte(preisjahr(s), getValue(s, 'netz_regelzone')) : null;
+    }
+    function vnbAktiv(s) { return !!getValue(s, 'netz_vnb_werte'); }
+
+    function netzParam(id, tarif, key, label, unit, step, max, help) {
+        return {
+            id: id, group: 'netz.entgelte', label: label, unit: unit, type: 'number', step: step, min: 0, max: max,
+            category: 'standort',
+            categoryFn: function (s) { return vnbAktiv(s) ? 'standort' : 'annahme'; },
+            categoryNote: function (s) { return vnbAktiv(s) ? 'VNB-Preisblatt' : 'regionaler Durchschnitt'; },
+            readonly: function (s) { return !vnbAktiv(s); },
+            keepSource: true, // geänderte Werte stammen aus dem VNB-Preisblatt (Quelle/Stand oben)
+            default: function (s) {
+                var d = netzKatalog(s);
+                if (!d) return null;
+                return tarif ? d[tarif][key] : d.msb;
+            },
+            source: function (s) {
+                if (vnbAktiv(s)) {
+                    if (getStatus(s, id) === 'vorgabe') return 'Unverändert regionaler Durchschnitt – Wert aus dem VNB-Preisblatt eintragen';
+                    var q = getValue(s, 'netz_vnb_quelle');
+                    return q ? q : 'VNB-Preisblatt – Quelle und Stand oben eintragen (Startwert: regionaler Durchschnitt)';
+                }
+                var d = netzKatalog(s);
+                if (!tarif && d) return 'Bundesweiter Durchschnitt Messstellenbetrieb (Ø von ' + d.msbN + ' Preisblättern ' + d.jahr + ')';
+                return root.PVCNetz ? root.PVCNetz.quelltext(d) : 'Netzentgelt-Katalog nicht geladen';
+            },
+            asOf: function (s) {
+                if (vnbAktiv(s)) return getValue(s, 'netz_vnb_stand') || '';
+                var d = netzKatalog(s);
+                return d ? d.standBis : '';
+            },
+            help: help
+        };
+    }
+
     var NUTZER = 'Eingabe Nutzer';
     var NUTZER_STAMM = 'Stammdaten (Eingabe Nutzer)';
 
@@ -188,6 +227,52 @@
             source: 'Szenario künftiger Verbrauch', asOf: HEUTE_DATEN,
             help: 'Konstante Zusatzlast in jeder Viertelstunde (z. B. neue Server, Grundlast einer Wärmepumpe). Negative Werte senken die Last.'
         },
+        /* ---------- Tab 2: Standort & Netz (#8) ---------- */
+        {
+            id: 'netz_regelzone', group: 'netz.gebiet', label: 'Regelzone (Netzgebiet)', type: 'select', category: 'standort',
+            default: 'tennet',
+            options: [
+                { value: '50hertz', label: '50Hertz' },
+                { value: 'amprion', label: 'Amprion' },
+                { value: 'tennet', label: 'TenneT' },
+                { value: 'transnetbw', label: 'TransnetBW' }
+            ],
+            source: 'Lage der Liegenschaft – Vorgabe TenneT (Referenzstandort Hannover)', asOf: HEUTE_DATEN,
+            help: 'Regelzone des Übertragungsnetzbetreibers, in der die Liegenschaft liegt. Sie dient nur als Regionsschlüssel für die Durchschnittswerte der Verteilnetzbetreiber; das Übertragungsnetzentgelt selbst ist bundeseinheitlich und in den Entgelten des Verteilnetzbetreibers bereits enthalten.'
+        },
+        {
+            id: 'netz_vnb', group: 'netz.gebiet', label: 'Verteilnetzbetreiber (Freitext)', type: 'text', category: 'standort', default: '',
+            placeholder: 'z. B. Avacon Netz GmbH', source: NUTZER_STAMM, asOf: HEUTE_DATEN,
+            help: 'Zuständiger Verteilnetzbetreiber laut Netzanschlussvertrag bzw. Netznutzungsabrechnung. Nur für den Report.'
+        },
+        {
+            id: 'netz_vnb_werte', group: 'netz.entgelte.schalter', label: 'Eigene Werte vom VNB', type: 'bool', category: 'standort', default: false, wide: true,
+            checkLabel: 'Netzentgelte aus dem Preisblatt des zuständigen Verteilnetzbetreibers eintragen',
+            source: 'Wahl der Datengrundlage Netzentgelte', asOf: HEUTE_DATEN,
+            help: 'Aus: Arbeits- und Leistungspreise sind regionale Durchschnittswerte der Regelzone (gesperrt). Ein: Felder frei editierbar, Kennzeichnung „standortgegeben (VNB-Preisblatt)“ mit Quelle und Stand.'
+        },
+        {
+            id: 'netz_vnb_quelle', group: 'netz.entgelte.schalter', label: 'Quelle VNB-Preisblatt', type: 'text', category: 'standort', default: '',
+            placeholder: 'z. B. Preisblatt Netzentgelte Strom 2026, Avacon Netz', source: NUTZER, asOf: HEUTE_DATEN,
+            relevant: function (s) { return !!getValue(s, 'netz_vnb_werte'); },
+            help: 'Bezeichnung des Preisblatts – erscheint als Quelle bei allen Netzentgelt-Werten im Report.'
+        },
+        {
+            id: 'netz_vnb_stand', group: 'netz.entgelte.schalter', label: 'Stand VNB-Preisblatt', type: 'text', inputType: 'date', category: 'standort', default: '',
+            source: NUTZER, asOf: HEUTE_DATEN,
+            relevant: function (s) { return !!getValue(s, 'netz_vnb_werte'); },
+            help: 'Gültigkeits- bzw. Veröffentlichungsdatum des Preisblatts.'
+        },
+        netzParam('netz_lp_unter', 'unter', 'lp', 'Leistungspreis unter 2.500 h', '€/(kW·a)', 0.01, 1000,
+            'Leistungspreis je kW Jahreshöchstleistung bei einer Benutzungsdauer unter 2.500 h/a (Tarif mit niedrigem Leistungs- und hohem Arbeitspreis).'),
+        netzParam('netz_ap_unter', 'unter', 'ap', 'Arbeitspreis unter 2.500 h', 'ct/kWh', 0.001, 50,
+            'Arbeitspreis je bezogener kWh bei einer Benutzungsdauer unter 2.500 h/a.'),
+        netzParam('netz_lp_ab', 'ab', 'lp', 'Leistungspreis ab 2.500 h', '€/(kW·a)', 0.01, 1000,
+            'Leistungspreis je kW Jahreshöchstleistung bei einer Benutzungsdauer ab 2.500 h/a (Tarif mit hohem Leistungs- und niedrigem Arbeitspreis).'),
+        netzParam('netz_ap_ab', 'ab', 'ap', 'Arbeitspreis ab 2.500 h', 'ct/kWh', 0.001, 50,
+            'Arbeitspreis je bezogener kWh bei einer Benutzungsdauer ab 2.500 h/a.'),
+        netzParam('netz_msb', null, 'msb', 'Messstellenbetrieb (RLM, Mittelspannung)', '€/a', 0.01, 100000,
+            'Jährliches Entgelt für Messstellenbetrieb einer RLM-Messung mit Wandlern in der Mittelspannung. Der Katalogwert ist ein bundesweiter Durchschnitt.'),
         /* ---------- Tab 5: Preisjahr, Steuern und Umlagen ---------- */
         {
             id: 'preisjahr', group: 'preise.jahr', label: 'Preisjahr', unit: '', type: 'select', category: 'annahme',
@@ -217,6 +302,9 @@
         'lg.anschluss': { label: 'Liegenschaft – Netzanschluss', tab: 'tab-liegenschaft' },
         'lg.profil': { label: 'Liegenschaft – Lastprofil', tab: 'tab-liegenschaft' },
         'lg.lastgang': { label: 'Liegenschaft – gemessener Lastgang', tab: 'tab-liegenschaft' },
+        'netz.gebiet': { label: 'Standort & Netz – Netzgebiet', tab: 'tab-netz' },
+        'netz.entgelte.schalter': { label: 'Standort & Netz – Datengrundlage Netzentgelte', tab: 'tab-netz' },
+        'netz.entgelte': { label: 'Standort & Netz – Netzentgelte Mittelspannung', tab: 'tab-netz' },
         'preise.jahr': { label: 'Preisjahr', tab: 'tab-preise' },
         'preise.umlagen': { label: 'Steuern und Umlagen', tab: 'tab-preise' }
     };
@@ -248,6 +336,24 @@
 
     function isLocked(id) { return !!CATEGORIES[def(id).category].locked || def(id).type === 'fixed'; }
 
+    /** Zustandsabhängig schreibgeschützt (z. B. Netzentgelte, solange Durchschnittswerte aktiv sind). */
+    function isReadonly(state, id) {
+        var p = def(id);
+        return typeof p.readonly === 'function' ? !!p.readonly(state) : false;
+    }
+
+    /** Kategorie im aktuellen Zustand (kann z. B. von „Annahme“ zu „Standortgegeben“ wechseln). */
+    function categoryOf(state, id) {
+        var p = def(id);
+        return typeof p.categoryFn === 'function' ? p.categoryFn(state) : p.category;
+    }
+
+    function categoryLabel(state, id) {
+        var p = def(id);
+        var note = typeof p.categoryNote === 'function' ? p.categoryNote(state) : p.categoryNote;
+        return CATEGORIES[categoryOf(state, id)].label + (note ? ' (' + note + ')' : '');
+    }
+
     function getDefault(state, id) { return resolve(def(id).default, state); }
 
     function hasOverride(state, id) {
@@ -258,6 +364,7 @@
     /** Aktueller Wert eines Parameters (Überschreibung > Nutzerwert > Vorgabe). */
     function getValue(state, id) {
         var p = def(id);
+        if (isReadonly(state, id)) return getDefault(state, id);
         if (hasOverride(state, id)) return state.overrides[id].value;
         if (!CATEGORIES[p.category].locked && p.type !== 'fixed' && state && state.values &&
             Object.prototype.hasOwnProperty.call(state.values, id)) {
@@ -303,6 +410,7 @@
     function setValue(state, id, raw) {
         var p = def(id);
         if (p.type === 'fixed') return { ok: false, error: 'Fester Wert des Werkzeugs.', value: getValue(state, id) };
+        if (isReadonly(state, id)) return { ok: false, error: p.readonlyText || 'Regionaler Durchschnitt – zum Ändern „Eigene Werte vom VNB“ einschalten.', value: getValue(state, id) };
         var v = parseValue(p, raw);
         var err = validate(p, v);
         if (v === null) return { ok: false, error: err || 'Ungültiger Wert.', value: getValue(state, id) };
@@ -353,6 +461,7 @@
      *   'geaendert'     – vom Nutzer abweichend von der Vorgabe gesetzt
      */
     function getStatus(state, id) {
+        if (isReadonly(state, id)) return 'vorgabe';
         if (hasOverride(state, id)) return 'ueberschrieben';
         var p = def(id);
         if (state && state.values && Object.prototype.hasOwnProperty.call(state.values, id) && !CATEGORIES[p.category].locked &&
@@ -363,6 +472,7 @@
     /** Quelle und Stand eines Werts (eigene Angabe vor Definition). */
     function getSource(state, id) {
         var p = def(id);
+        if (isReadonly(state, id)) return { source: resolve(p.source, state) || NUTZER, asOf: resolve(p.asOf, state) || '', eigen: false };
         if (hasOverride(state, id)) {
             var o = state.overrides[id];
             return { source: o.source || 'Eigene Angabe', asOf: o.asOf || '', eigen: true };
@@ -370,7 +480,7 @@
         var s = state && state.sources && state.sources[id];
         if (s && (s.source || s.asOf)) return { source: s.source || NUTZER, asOf: s.asOf || '', eigen: true };
         var status = getStatus(state, id);
-        if (status === 'geaendert') {
+        if (status === 'geaendert' && !p.keepSource) {
             return { source: NUTZER, asOf: '', eigen: true, vorgabeQuelle: resolve(p.source, state) };
         }
         return { source: resolve(p.source, state) || NUTZER, asOf: resolve(p.asOf, state) || '', eigen: false };
@@ -394,6 +504,7 @@
             return o ? o.label : String(v);
         }
         if (p.type === 'number') {
+            if (v === null || v === undefined || v === '') return '–';
             var d = p.decimals !== undefined ? p.decimals : decimalsFromStep(p.step);
             return new Intl.NumberFormat('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: d }).format(v);
         }
@@ -423,7 +534,7 @@
             return {
                 id: p.id, label: p.label, group: p.group, unit: p.unit || '',
                 value: getValue(state, p.id), display: displayValue(state, p.id),
-                category: p.category, categoryLabel: CATEGORIES[p.category].label,
+                category: categoryOf(state, p.id), categoryLabel: categoryLabel(state, p.id),
                 source: src.source, asOf: src.asOf, asOfDisplay: formatDate(src.asOf),
                 status: status,
                 statusLabel: status === 'ueberschrieben' ? 'überschrieben' : status === 'geaendert' ? 'geändert' : 'Vorgabe',
@@ -434,6 +545,8 @@
 
     function formatDefault(state, p) {
         var d = getDefault(state, p.id);
+        if (p.type === 'number' && (d === null || d === undefined)) return '–';
+        if (p.type === 'bool') return d ? 'ja' : 'nein';
         if (p.type === 'number') return new Intl.NumberFormat('de-DE', { maximumFractionDigits: decimalsFromStep(p.step) }).format(d);
         if (p.type === 'select') {
             var o = (resolve(p.options, state) || []).filter(function (x) { return String(x.value) === String(d); })[0];
@@ -458,6 +571,9 @@
         register: register,
         resolve: resolve,
         isLocked: isLocked,
+        isReadonly: isReadonly,
+        categoryOf: categoryOf,
+        categoryLabel: categoryLabel,
         getDefault: getDefault,
         hasOverride: hasOverride,
         getValue: getValue,

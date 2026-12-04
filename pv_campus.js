@@ -283,15 +283,25 @@
         if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
     }
 
+    /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027'];
+
     function init() {
         state = load();
         document.querySelectorAll('#pvc-tabs .tab-link').forEach(function (b) {
             b.addEventListener('click', function () { openTab(b.getAttribute('data-tab')); });
         });
         if (root.PVCUI && root.PVCUI.init) root.PVCUI.init();
-        renderAll();
-        openTab(state.ui.activeTab);
-        recalculate();
+        function start() {
+            renderAll();
+            openTab(state.ui.activeTab);
+            recalculate();
+        }
+        if (!root.PVCData) { start(); return; }
+        root.PVCData.loadAll(DATENSAETZE).then(function (r) {
+            start();
+            if (r.fehler.length) showStatus(r.fehler.join(' · '), 'error');
+        });
     }
 
     root.PVC = {
@@ -299,6 +309,7 @@
         SCHEMA_VERSION: SCHEMA_VERSION,
         APP_ID: APP_ID,
         TABS: TABS,
+        DATENSAETZE: DATENSAETZE,
         context: { cache: {} },
         createDefaultState: createDefaultState,
         normalizeState: normalizeState,

@@ -1,8 +1,8 @@
 'use strict';
 /* #5 – Liegenschaftsdaten, Kennzahlen und synthetisches Lastprofil */
-const { loadScripts, near, nearRel, assert } = require('./helpers');
+const { loadScripts, loadPVC, near, nearRel, assert } = require('./helpers');
 
-const ctx = loadScripts(['valeri_core.js', 'pv_campus_params.js', 'pv_campus_math.js', 'pv_campus.js']);
+const ctx = loadPVC();
 const M = ctx.PVCMath, P = ctx.PVCParams, PVC = ctx.PVC;
 
 test('Kennzahlen Folienfall 2.200.000 kWh / 690 kW', () => {

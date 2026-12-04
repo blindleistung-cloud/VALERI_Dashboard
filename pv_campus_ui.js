@@ -28,10 +28,12 @@
     /** HTML eines Eingabefelds inkl. Kategorie, Quelle/Stand und Aktionen. */
     function fieldHTML(state, p, opts) {
         opts = opts || {};
-        var cat = P.CATEGORIES[p.category];
+        var catId = P.categoryOf(state, p.id);
+        var cat = P.CATEGORIES[catId];
         var uid = cssId(p.id) + (opts.mirror ? '-m' + (++fieldCounter) : '');
         var v = P.getValue(state, p.id);
-        var locked = P.isLocked(p.id) && !P.hasOverride(state, p.id);
+        if (v === null || v === undefined) v = '';
+        var locked = (P.isLocked(p.id) && !P.hasOverride(state, p.id)) || P.isReadonly(state, p.id);
         var input;
         if (p.type === 'select') {
             var options = P.resolve(p.options, state) || [];
@@ -47,7 +49,7 @@
             var attrs = p.type === 'number'
                 ? ' type="number" inputmode="decimal"' + (p.step !== undefined ? ' step="' + p.step + '"' : ' step="any"') +
                   (p.min !== undefined ? ' min="' + p.min + '"' : '') + (p.max !== undefined ? ' max="' + p.max + '"' : '')
-                : ' type="text"' + (p.placeholder ? ' placeholder="' + esc(p.placeholder) + '"' : '');
+                : ' type="' + (p.inputType || 'text') + '"' + (p.placeholder ? ' placeholder="' + esc(p.placeholder) + '"' : '');
             input = '<input id="' + uid + '" data-pid="' + p.id + '"' + attrs + ' value="' + esc(v) + '"' + (locked ? ' disabled' : '') + '>';
         }
         var actions = '';
@@ -57,8 +59,8 @@
         actions += '<button type="button" class="pvc-icon-btn pvc-reset" data-action="reset" data-pid="' + p.id + '" title="Vorgabewert wiederherstellen">↺</button>';
         actions += '<button type="button" class="pvc-icon-btn pvc-info-btn" data-action="info" data-pid="' + p.id + '" title="Hilfe, Quelle und Stand">ⓘ</button>';
 
-        return '<div class="pvc-field cat-' + p.category + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '">' +
-            '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(p.label) +
+        return '<div class="pvc-field cat-' + catId + (p.wide ? ' pvc-wide' : '') + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '"' + (P.isRelevant(state, p.id) ? '' : ' hidden') + '>' +
+            '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(P.categoryLabel(state, p.id)) + '"></span>' + esc(p.label) +
             (p.unit ? ' <span class="pvc-unit">[' + esc(p.unit) + ']</span>' : '') + '</label>' +
             '<div class="pvc-input-row">' + input + '<span class="pvc-actions-inline">' + actions + '</span></div>' +
             '<div class="pvc-meta"></div>' +
@@ -92,14 +94,27 @@
         if (!p) return;
         var status = P.getStatus(state, id);
         var src = P.getSource(state, id);
-        var locked = P.isLocked(id) && !P.hasOverride(state, id);
+        var readonly = P.isReadonly(state, id);
+        var locked = (P.isLocked(id) && !P.hasOverride(state, id)) || readonly;
         var v = P.getValue(state, id);
-        var err = p.type === 'number' ? P.validate(p, typeof v === 'number' ? v : P.parseValue(p, v)) : null;
+        if (v === null || v === undefined) v = '';
+        var catId = P.categoryOf(state, id);
+        var relevant = P.isRelevant(state, id);
+        var err = p.type === 'number' && v !== '' ? P.validate(p, typeof v === 'number' ? v : P.parseValue(p, v)) : null;
         document.querySelectorAll('.pvc-field[data-field="' + id + '"]').forEach(function (f) {
             f.classList.toggle('is-overridden', status === 'ueberschrieben');
             f.classList.toggle('is-modified', status === 'geaendert');
             f.classList.toggle('is-locked', locked);
             f.classList.toggle('is-invalid', !!err);
+            f.classList.toggle('is-readonly', readonly);
+            if (!f.classList.contains('cat-' + catId)) {
+                P.CATEGORY_ORDER.forEach(function (c) { f.classList.remove('cat-' + c); });
+                f.classList.add('cat-' + catId);
+                f.style.setProperty('--cat-color', P.CATEGORIES[catId].color);
+            }
+            var dot = f.querySelector('.pvc-cat-dot');
+            if (dot) dot.title = P.categoryLabel(state, id);
+            f.hidden = !relevant;
             var inp = f.querySelector('[data-pid]');
             if (inp) {
                 inp.disabled = locked;
@@ -134,16 +149,19 @@
     }
 
     function detailsHTML(state, p) {
-        var cat = P.CATEGORIES[p.category];
+        var cat = P.CATEGORIES[P.categoryOf(state, p.id)];
         var src = P.getSource(state, p.id);
-        var editable = !P.isLocked(p.id) || P.hasOverride(state, p.id);
-        var html = '<p><b>' + esc(cat.label) + ':</b> ' + esc(cat.beschreibung) + '</p>';
+        var readonly = P.isReadonly(state, p.id);
+        var editable = (!P.isLocked(p.id) || P.hasOverride(state, p.id)) && !readonly;
+        var html = '<p><b>' + esc(P.categoryLabel(state, p.id)) + ':</b> ' + esc(cat.beschreibung) + '</p>';
         if (p.help) html += '<p>' + esc(p.help) + '</p>';
         if (editable && p.type !== 'fixed') {
             html += '<div class="pvc-source-edit">' +
                 '<label>Quelle <input type="text" data-src-pid="' + p.id + '" data-src-field="source" value="' + esc(src.eigen ? src.source : '') + '" placeholder="' + esc(P.resolve(p.source, state) || 'z. B. Preisblatt VNB 2026') + '"></label>' +
                 '<label>Stand <input type="date" data-src-pid="' + p.id + '" data-src-field="asOf" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(src.asOf) && src.eigen ? src.asOf : '') + '"></label>' +
                 '</div>';
+        } else if (readonly) {
+            html += '<p class="pvc-muted">' + esc(p.readonlyText || 'Regionaler Durchschnitt aus dem Netzentgelt-Katalog – zum Ändern „Eigene Werte vom VNB“ einschalten.') + '</p>';
         } else if (P.isLocked(p.id)) {
             html += '<p class="pvc-muted">Zum Ändern „🔒 Überschreiben“ wählen; der Wert wird dann im Report als überschrieben ausgewiesen.</p>';
         }
@@ -584,4 +602,125 @@
 
     U.renderers.push(render);
     U.drawHeatmap = drawHeatmap;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2 – Standort & Netz: Regelzone und Netzentgelt-Katalog (#8, #9)      */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, N = root.PVCNetz;
+    var fmt = U.fmt, esc = U.esc;
+
+    var HINWEIS_DURCHSCHNITT = 'Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.';
+
+    function regionalwerte(state) {
+        return N ? N.regionalwerte(P.getValue(state, 'preisjahr'), P.getValue(state, 'netz_regelzone')) : null;
+    }
+
+    /** Schematische Kachelkarte: Länder nach überwiegender Regelzone. */
+    function karteSVG(zone) {
+        var w = 62, h = 44, g = 6, ox = 4, oy = 4;
+        var rep = document.body.classList.contains('report-mode');
+        var html = '<svg viewBox="0 0 ' + (ox * 2 + 4 * w + 3 * g) + ' ' + (oy * 2 + 5 * h + 4 * g) + '" role="img">' +
+            '<title>Schematische Zuordnung der Länder zur überwiegenden Regelzone</title>' +
+            '<defs><pattern id="pvc-teil" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
+            '<rect width="3" height="6" fill="' + N.ZONEN_FARBEN.amprion + '" opacity="0.55"></rect></pattern></defs>';
+        N.LAENDER.forEach(function (l) {
+            var x = ox + l.x * (w + g), y = oy + l.y * (h + g);
+            var aktiv = l.zone === zone || l.teil === zone;
+            var farbe = N.ZONEN_FARBEN[l.zone];
+            html += '<g class="pvc-tile' + (aktiv ? ' aktiv' : '') + '" data-zone="' + l.zone + '" tabindex="0">' +
+                '<title>' + esc(l.name) + ': überwiegend ' + esc(N.zoneLabel(l.zone)) + (l.teil ? ', teilweise ' + esc(N.zoneLabel(l.teil)) : '') + '</title>' +
+                '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + farbe + '" fill-opacity="' + (l.zone === zone ? 0.85 : 0.22) + '"' +
+                ' stroke="' + (aktiv ? (rep ? '#000' : '#fff') : farbe) + '" stroke-width="' + (aktiv ? 2 : 1) + '"></rect>' +
+                (l.teil ? '<rect x="' + (x + w - 16) + '" y="' + (y + 4) + '" width="12" height="12" rx="2" fill="url(#pvc-teil)" stroke="' + N.ZONEN_FARBEN[l.teil] + '"></rect>' : '') +
+                '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 5) + '" text-anchor="middle">' + l.k + '</text></g>';
+        });
+        html += '</svg>';
+        var legende = '<div class="pvc-legend">' + N.REGELZONEN.map(function (r) {
+            return '<span class="pvc-legend-item' + (r.id === zone ? ' aktiv' : '') + '" style="--cat-color:' + N.ZONEN_FARBEN[r.id] + '"><span class="pvc-cat-dot"></span>' + esc(r.label) + '</span>';
+        }).join('') + '</div>';
+        return html + legende + '<figcaption class="pvc-chart-caption">Schematisch: Länder nach überwiegender Regelzone; ' +
+            'Ecke schraffiert = teilweise Amprion. Die Grenzen der Regelzonen folgen nicht den Landesgrenzen. Klick auf ein Land wählt dessen Regelzone.</figcaption>';
+    }
+
+    function zahl(x, d) { return fmt(x, d).replace(/^-?$/, '–'); }
+
+    function katalogHTML(d) {
+        if (!d) return '<div class="pvc-note danger">Der Netzentgelt-Katalog konnte nicht geladen werden (data/netzentgelte). Bitte eigene VNB-Werte eintragen.</div>';
+        var statusText = { endgueltig: 'endgültig', vorlaeufig: 'vorläufig', vorjahr: 'Wert ' + (d.jahr - 1) };
+        var html = '<table class="comparison-table pvc-netz-table"><thead><tr>' +
+            '<th rowspan="2">Verteilnetzbetreiber</th><th colspan="2">unter 2.500 h</th><th colspan="2">ab 2.500 h</th><th rowspan="2">Status</th><th rowspan="2">Stand</th><th rowspan="2">Quelle</th></tr>' +
+            '<tr><th>AP [ct/kWh]</th><th>LP [€/(kW·a)]</th><th>AP [ct/kWh]</th><th>LP [€/(kW·a)]</th></tr></thead><tbody>';
+        d.eintraege.forEach(function (e) {
+            html += '<tr' + (e.status === 'vorjahr' ? ' class="pvc-vorjahr"' : '') + '><td>' + esc(e.vnb) + (e.sekundaerquelle ? ' <span class="pvc-badge" title="Werte aus Sekundärquelle, mit Original-Preisblatt abgleichen">Sekundärquelle</span>' : '') + '</td>' +
+                '<td class="num">' + zahl(e.unter.ap, 2) + '</td><td class="num">' + zahl(e.unter.lp, 2) + '</td>' +
+                '<td class="num">' + zahl(e.ab.ap, 2) + '</td><td class="num">' + zahl(e.ab.lp, 2) + '</td>' +
+                '<td>' + esc(statusText[e.status] || e.status) + '</td><td>' + esc(P.formatDate(e.stand)) + '</td>' +
+                '<td class="pvc-src">' + (e.url ? '<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.quelle) + '</a>' : esc(e.quelle)) +
+                (e.hinweis ? '<br><span class="pvc-muted">' + esc(e.hinweis) + '</span>' : '') + '</td></tr>';
+        });
+        var b = d.bandbreite;
+        html += '<tr class="pvc-sum-row"><td>Ø ungewichtet (n = ' + d.n + ')</td>' +
+            '<td class="num">' + zahl(d.unter.ap, 3) + '</td><td class="num">' + zahl(d.unter.lp, 2) + '</td>' +
+            '<td class="num">' + zahl(d.ab.ap, 3) + '</td><td class="num">' + zahl(d.ab.lp, 2) + '</td><td colspan="3">Vorgabewerte der Regelzone ' + esc(d.zoneLabel) + '</td></tr>' +
+            '<tr class="pvc-range-row"><td>Bandbreite (min–max)</td>' +
+            '<td class="num">' + zahl(b.unter.ap[0], 2) + '–' + zahl(b.unter.ap[1], 2) + '</td><td class="num">' + zahl(b.unter.lp[0], 2) + '–' + zahl(b.unter.lp[1], 2) + '</td>' +
+            '<td class="num">' + zahl(b.ab.ap[0], 2) + '–' + zahl(b.ab.ap[1], 2) + '</td><td class="num">' + zahl(b.ab.lp[0], 2) + '–' + zahl(b.ab.lp[1], 2) + '</td>' +
+            '<td colspan="3">speist später das Worst-/Best-Szenario</td></tr></tbody></table>';
+        html += '<p class="pvc-chart-caption">' + esc(d.methode) + ' Messstellenbetrieb: bundesweiter Durchschnitt aus ' + d.msbN + ' Preisblättern (' +
+            fmt(d.msbBandbreite[0], 2) + '–' + fmt(d.msbBandbreite[1], 2) + ' €/a). Alle Preise netto.</p>';
+        return html;
+    }
+
+    /** Hinweisblock: Durchschnitt oder VNB-Werte (erscheint auch im Report). */
+    function hinweisHTML(state, d) {
+        var vnb = !!P.getValue(state, 'netz_vnb_werte');
+        if (vnb) {
+            var q = P.getValue(state, 'netz_vnb_quelle'), st = P.getValue(state, 'netz_vnb_stand');
+            var name = P.getValue(state, 'netz_vnb');
+            return '<div class="pvc-note"><b>Netzentgelte aus dem VNB-Preisblatt</b>' + (name ? ' (' + esc(name) + ')' : '') + ': ' +
+                (q ? esc(q) : '<i>Quelle noch nicht eingetragen</i>') + (st ? ', Stand ' + esc(P.formatDate(st)) : '') + '. Kategorie: standortgegeben (VNB-Preisblatt).</div>';
+        }
+        var html = '<div class="pvc-note warn pvc-netz-durchschnitt"><b>' + esc(HINWEIS_DURCHSCHNITT) + '</b>';
+        if (d) {
+            html += '<br>Regelzone ' + esc(d.zoneLabel) + ', Preisjahr ' + d.jahr + (d.status === 'vorlaeufig' ? ' (vorläufige Preisblätter)' : '') +
+                ': ungewichteter Mittelwert von ' + d.n + ' Verteilnetzbetreiber' + (d.n === 1 ? '' : 'n') + ' (' + esc(d.stichprobe.join(', ')) + ').';
+            if (d.vorjahr.length) html += ' Für ' + esc(d.vorjahr.join(', ')) + ' sind die Preisblätter ' + d.jahr + ' noch nicht erfasst – es gehen die Werte ' + (d.jahr - 1) + ' ein.';
+            if (d.fortgeschrieben) html += ' Für ' + d.jahr + ' liegt kein Katalog vor; Werte ' + d.katalogJahr + ' fortgeschrieben.';
+            if (d.n < 2) html += ' Die Stichprobe ist klein – die Abweichung zum tatsächlichen VNB kann erheblich sein.';
+        }
+        return html + '</div>';
+    }
+
+    function render(state) {
+        var d = regionalwerte(state);
+        var zone = P.getValue(state, 'netz_regelzone');
+        var karte = U.el('pvc-netz-karte');
+        var key = zone + '|' + document.body.classList.contains('report-mode');
+        if (karte && karte._key !== key) { karte.innerHTML = karteSVG(zone); karte._key = key; }
+        var h = U.el('pvc-netz-hinweis');
+        if (h) h.innerHTML = hinweisHTML(state, d);
+        var k = U.el('pvc-netz-katalog');
+        if (k) k.innerHTML = katalogHTML(d);
+        var rep = U.el('pvc-report-netz');
+        if (rep) rep.innerHTML = hinweisHTML(state, d);
+    }
+
+    function onClick(e) {
+        var t = e.target.closest && e.target.closest('#pvc-netz-karte [data-zone]');
+        if (!t) return;
+        root.PVC.updateValue('netz_regelzone', t.getAttribute('data-zone'));
+        document.querySelectorAll('[data-pid="netz_regelzone"]').forEach(function (s) { s.value = t.getAttribute('data-zone'); });
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('click', onClick);
+        document.addEventListener('keydown', function (e) { if (e.key === 'Enter') onClick(e); });
+    }
+
+    U.HINWEIS_DURCHSCHNITT = HINWEIS_DURCHSCHNITT;
+    U.netzHinweisHTML = hinweisHTML;
+    U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
