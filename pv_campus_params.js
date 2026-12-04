@@ -273,6 +273,14 @@
             'Arbeitspreis je bezogener kWh bei einer Benutzungsdauer ab 2.500 h/a.'),
         netzParam('netz_msb', null, 'msb', 'Messstellenbetrieb (RLM, Mittelspannung)', '€/a', 0.01, 100000,
             'Jährliches Entgelt für Messstellenbetrieb einer RLM-Messung mit Wandlern in der Mittelspannung. Der Katalogwert ist ein bundesweiter Durchschnitt.'),
+        /* ---------- Tab 3: Erzeugung (#12) ---------- */
+        {
+            id: 'erz_standortfaktor', group: 'erz.standort', label: 'Standortfaktor PV-Ertrag', unit: '', type: 'number',
+            step: 0.01, min: 0.5, max: 1.5, category: 'stellschraube', default: 1.00,
+            categoryNote: 'Annahme',
+            source: 'Annahme: Ertrag wie Referenzstandort Hannover (1,00)', asOf: HEUTE_DATEN,
+            help: 'Multipliziert den Ertrag aller Teilanlagen gegenüber dem Referenzstandort Hannover. Beispiele: Norddeutsche Küste ≈ 1,00–1,03, Rhein-Main ≈ 1,05, Süddeutschland ≈ 1,08–1,12. Die Form der Profile bleibt die von Hannover.'
+        },
         /* ---------- Tab 5: Preisjahr, Steuern und Umlagen ---------- */
         {
             id: 'preisjahr', group: 'preise.jahr', label: 'Preisjahr', unit: '', type: 'select', category: 'annahme',
@@ -305,6 +313,7 @@
         'netz.gebiet': { label: 'Standort & Netz – Netzgebiet', tab: 'tab-netz' },
         'netz.entgelte.schalter': { label: 'Standort & Netz – Datengrundlage Netzentgelte', tab: 'tab-netz' },
         'netz.entgelte': { label: 'Standort & Netz – Netzentgelte Mittelspannung', tab: 'tab-netz' },
+        'erz.standort': { label: 'Erzeugung – Standort', tab: 'tab-erzeugung' },
         'preise.jahr': { label: 'Preisjahr', tab: 'tab-preise' },
         'preise.umlagen': { label: 'Steuern und Umlagen', tab: 'tab-preise' }
     };

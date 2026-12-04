@@ -309,6 +309,16 @@
                 };
             }
         }
+        // PV-Erzeugung im ersten Betriebsjahr, Referenzstandort Hannover (#12)
+        if (root.PVCPV && root.PVCPV.erzeugung && state.anlagen) {
+            var cacheE = context && context.cache;
+            var ekey = JSON.stringify([state.anlagen, v.erz_standortfaktor, root.PVCPV.profilQuelle().quelle]);
+            if (cacheE && cacheE.erzKey === ekey) out.erzeugung = cacheE.erz;
+            else {
+                out.erzeugung = root.PVCPV.erzeugung(state.anlagen, { standortfaktor: Number(v.erz_standortfaktor) || 1 });
+                if (cacheE) { cacheE.erzKey = ekey; cacheE.erz = out.erzeugung; }
+            }
+        }
         return out;
     }
 

@@ -183,8 +183,23 @@
                         <button type="button" class="btn-secondary" id="pvc-anlage-neu">＋ Teilanlage hinzufügen</button>
                     </div>
                     <div id="pvc-anlagen"></div>
+                    <h4>Ertrag am Referenzstandort Hannover</h4>
+                    <div id="pvc-erz-hinweis"></div>
+                    <div class="pvc-fields" data-param-group="erz.standort"></div>
+                    <div class="pvc-kpis" id="pvc-erz-kpis"></div>
                     <h4>Übersicht</h4>
                     <div id="pvc-anlagen-summe"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-erz-monate"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-erz-monate-caption"></p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-erz-tag"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-erz-tag-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-erz-narrativ"></div>
                 </div>
 
                 <!-- TAB 4: SPEICHER -->
@@ -230,6 +245,7 @@
             <h3>Annahmen und Parameter</h3>
             <p class="pvc-intro">Jeder Wert mit Kategorie, Quelle und Stand. Überschriebene oder geänderte Vorgabewerte sind gekennzeichnet.</p>
             <div id="pvc-report-netz"></div>
+            <div id="pvc-report-erz"></div>
             <div class="pvc-param-table-box"></div>
         </section>
     </main>

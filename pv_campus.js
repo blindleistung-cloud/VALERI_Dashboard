@@ -349,6 +349,19 @@
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
     var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027'];
+    var PV_PROFIL_INDEX = 'pv/hannover/index';
+
+    /**
+     * PV-Profile (optional): index.json und die darin genannten Neigungsdateien.
+     * Fehlen sie, rechnet PVCPV mit dem gekennzeichneten Ersatzmodell – kein Fehler.
+     */
+    function ladePVProfile() {
+        return root.PVCData.load(PV_PROFIL_INDEX).then(function (idx) {
+            return root.PVCData.loadAll(idx.dateien || []).then(function (r) {
+                if (r.fehler.length) showStatus('PV-Profile unvollständig – Ersatzmodell aktiv: ' + r.fehler.join(' · '), 'error');
+            });
+        }).catch(function () { /* noch keine PVGIS-Profile erzeugt */ });
+    }
 
     function init() {
         state = load();
@@ -363,6 +376,8 @@
         }
         if (!root.PVCData) { start(); return; }
         root.PVCData.loadAll(DATENSAETZE).then(function (r) {
+            return ladePVProfile().then(function () { return r; });
+        }).then(function (r) {
             start();
             if (r.fehler.length) showStatus(r.fehler.join(' · '), 'error');
         });
@@ -374,6 +389,7 @@
         APP_ID: APP_ID,
         TABS: TABS,
         DATENSAETZE: DATENSAETZE,
+        PV_PROFIL_INDEX: PV_PROFIL_INDEX,
         context: { cache: {} },
         createDefaultState: createDefaultState,
         normalizeState: normalizeState,

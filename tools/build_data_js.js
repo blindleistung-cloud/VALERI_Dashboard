@@ -41,7 +41,7 @@ function mirrorText(file) {
     const key = keyOf(file);
     return '/* Automatisch erzeugt aus data/' + key + '.json mit tools/build_data_js.js – nicht von Hand bearbeiten. */\n' +
         '(function (root) { (root.PVC_DATA = root.PVC_DATA || {})[' + JSON.stringify(key) + '] = ' +
-        JSON.stringify(data, null, 1) + '; })(typeof globalThis !== \'undefined\' ? globalThis : this);\n';
+        JSON.stringify(data) + '; })(typeof globalThis !== \'undefined\' ? globalThis : this);\n';
 }
 
 function main() {

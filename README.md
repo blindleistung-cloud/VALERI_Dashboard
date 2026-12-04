@@ -55,6 +55,8 @@ Datensätze wie der Netzentgelt-Katalog liegen als JSON unter `data/` und werden
 
 Pflege der Mittelspannungs-Netzentgelte je Regelzone: [docs/netzentgelte-pflegen.md](docs/netzentgelte-pflegen.md).
 
+PV-Ertragsprofile für den Referenzstandort Hannover (PVGIS, typisches Jahr, Raster Neigung × Azimut) erzeugt `python3 tools/build_pv_profiles.py` (Python 3.8+ ohne Zusatzpakete, braucht Internetzugang zu re.jrc.ec.europa.eu) nach `data/pv/hannover/`. Solange dort nur der Platzhalter `index.json` liegt, rechnet der Analysator mit einem eingebauten, deutlich gekennzeichneten Ersatzmodell.
+
 ## Technologies
 
 - **HTML5**: Semantic structure.

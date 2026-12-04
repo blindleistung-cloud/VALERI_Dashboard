@@ -1006,3 +1006,133 @@
     U.renderSummeAnlagen = renderSumme;
     U.anlagenSpalten = U.anlagenSpalten || [];
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Ertrag der Teilanlagen (#12)                                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, A = root.PVCPV;
+    if (!U || !A) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    var FARBEN = ['#f59e0b', '#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fb923c', '#60a5fa', '#facc15', '#4ade80', '#c084fc'];
+    var ERSATZ_HINWEIS = 'Ersatzmodell – PVGIS-Profile noch nicht erzeugt (tools/build_pv_profiles.py). Die Erträge sind eine Näherung aus Sonnenstand und Monatssummen der Globalstrahlung; für ein belastbares Ergebnis die PVGIS-Profile erzeugen.';
+
+    function ergebnisVon(results, id) {
+        var e = results && results.erzeugung;
+        if (!e) return null;
+        for (var i = 0; i < e.anlagen.length; i++) if (e.anlagen[i].id === id) return e.anlagen[i];
+        return null;
+    }
+
+    // Ertragsspalten in der Übersichtstabelle (#11 stellt die Tabelle bereit)
+    U.anlagenSpalten = (U.anlagenSpalten || []).concat([
+        {
+            titel: 'Ertrag Jahr 1 [kWh/a]',
+            wert: function (a, r) { var e = ergebnisVon(r, a.id); return e ? fmt(e.ertragKWh) : '–'; },
+            summe: function (s, r) { return r && r.erzeugung ? fmt(r.erzeugung.ertragKWh) : ''; }
+        },
+        {
+            titel: 'Spez. Ertrag [kWh/kWp]',
+            wert: function (a, r) { var e = ergebnisVon(r, a.id); return e ? fmt(e.spezKWhkWp) : '–'; },
+            summe: function (s, r) { return r && r.erzeugung ? fmt(r.erzeugung.spezKWhkWp) : ''; }
+        }
+    ]);
+
+    function hinweisHTML(e) {
+        if (!e) return '';
+        var t = '<b>Datengrundlage PV-Ertrag:</b> ' + esc(A.quelltext(e)) + '.';
+        if (e.quelle === 'pvgis') {
+            var p = e.index.pvgis || {};
+            var tm = p.tmy_monate ? Object.keys(p.tmy_monate).map(function (m) { return MONATE[m - 1] + ' ' + p.tmy_monate[m]; }).join(', ') : '';
+            t += ' Typisches Jahr aus den Monaten ' + esc(tm) + '. Profile ohne Verluste (loss = 0 %); Systemverluste, Verschattung, Wechselrichter-Kappung, Degradation und Standortfaktor rechnet der Analysator.';
+            return '<div class="pvc-note">' + t + '</div>';
+        }
+        return '<div class="pvc-note warn"><b>' + esc(ERSATZ_HINWEIS.split(' – ')[0]) + '</b> – ' + esc(ERSATZ_HINWEIS.split(' – ').slice(1).join(' – ')) +
+            (e.unvollstaendig ? ' (PVGIS-Index vorhanden, aber nicht alle Profildateien geladen.)' : '') + '</div>';
+    }
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    /** Mittlerer Tagesgang (kW) eines Monats. */
+    function tagesgang(stunden, monat) {
+        var out = new Array(24).fill(0), n = 0;
+        for (var i = 0; i < A.STUNDEN; i++) {
+            if (A.MONAT_JE_STUNDE[i] !== monat) continue;
+            out[i % 24] += stunden[i];
+            if (i % 24 === 0) n++;
+        }
+        return out.map(function (x) { return n ? x / n : 0; });
+    }
+
+    function render(state, results) {
+        var e = results && results.erzeugung;
+        var hin = U.el('pvc-erz-hinweis');
+        if (hin) hin.innerHTML = hinweisHTML(e);
+        var rep = U.el('pvc-report-erz');
+        if (rep) rep.innerHTML = hinweisHTML(e);
+        var box = U.el('pvc-erz-kpis');
+        if (!box || !e) return;
+        var hinweise = [];
+        e.anlagen.forEach(function (r) { r.hinweise.forEach(function (h) { if (hinweise.indexOf(h) < 0) hinweise.push(h); }); });
+        box.innerHTML =
+            kpi('PV-Ertrag Jahr 1', fmt(e.ertragKWh), 'kWh/a', fmt(e.kWp, 1) + ' kWp aktiv', e.quelle === 'pvgis' ? 'good' : 'warn') +
+            kpi('Spezifischer Ertrag', fmt(e.spezKWhkWp), 'kWh/kWp', 'nach Verlusten, Verschattung und Kappung') +
+            kpi('Höchste PV-Leistung', fmt(e.spitzeKW, 1), 'kW', 'Stundenmittel, Summe aller Teilanlagen (AC)') +
+            kpi('Wechselrichter-Kappung', fmt(e.kappungKWh), 'kWh/a', e.ertragKWh + e.kappungKWh > 0 ? fmt(e.kappungKWh / (e.ertragKWh + e.kappungKWh) * 100, 1) + ' % des DC-Ertrags' : '');
+        if (hinweise.length) box.innerHTML += '<div class="pvc-note warn" style="grid-column:1/-1">' + hinweise.map(esc).join('<br>') + '</div>';
+
+        var nar = U.el('pvc-erz-narrativ');
+        if (nar) {
+            if (!e.anlagen.length) nar.innerHTML = 'Noch keine aktive Teilanlage – ohne Anlage gibt es keinen Ertrag.';
+            else {
+                var so = e.monate.slice(3, 9).reduce(function (a, b) { return a + b; }, 0);
+                nar.innerHTML = 'Die ' + e.anlagen.length + ' aktive' + (e.anlagen.length > 1 ? 'n Teilanlagen' : ' Teilanlage') + ' mit zusammen ' + fmt(e.kWp, 1) +
+                    ' kWp erzeugen im ersten Betriebsjahr rund <b>' + fmt(e.ertragKWh) + ' kWh</b> (' + fmt(e.spezKWhkWp) + ' kWh/kWp). ' +
+                    fmt(e.ertragKWh > 0 ? so / e.ertragKWh * 100 : 0) + ' % davon fallen von April bis September an. ' +
+                    'Wie viel davon in der Liegenschaft selbst verbraucht wird und welche Spitze verbleibt, zeigt die Energiebilanz (Tab 6). ' +
+                    (Math.abs((Number(root.PVCParams.getValue(state, 'erz_standortfaktor')) || 1) - 1) > 1e-9 ? 'Standortfaktor ' + fmt(root.PVCParams.getValue(state, 'erz_standortfaktor'), 2) + ' gegenüber Hannover berücksichtigt. ' : '') +
+                    (e.quelle === 'pvgis' ? '' : '<b>Achtung:</b> Näherung aus dem Ersatzmodell, nicht aus PVGIS.');
+            }
+        }
+        if (!root.Chart) return;
+        var namen = {};
+        state.anlagen.forEach(function (a) { namen[a.id] = a.name || A.TYPEN[a.typ].label; });
+
+        var cm = U.el('pvc-erz-monate');
+        if (cm) {
+            var ds = e.anlagen.map(function (r, i) {
+                return { label: namen[r.id], data: r.monate, backgroundColor: FARBEN[i % FARBEN.length], borderWidth: 0, stack: 'pv' };
+            });
+            var om = U.chartOptions({ yTitle: 'Ertrag [kWh]', unit: 'kWh' });
+            om.scales.x.stacked = true; om.scales.y.stacked = true;
+            if (charts.monate) { charts.monate.data = { labels: MONATE, datasets: ds }; charts.monate.options = om; charts.monate.update('none'); }
+            else charts.monate = new root.Chart(cm.getContext('2d'), { type: 'bar', data: { labels: MONATE, datasets: ds }, options: om });
+            var c1 = U.el('pvc-erz-monate-caption');
+            if (c1) c1.textContent = 'Monatlicher PV-Ertrag im ersten Betriebsjahr, gestapelt nach Teilanlage (AC, nach Verlusten und Kappung).';
+        }
+        var ct = U.el('pvc-erz-tag');
+        if (ct) {
+            var labels = []; for (var h = 0; h < 24; h++) labels.push((h < 10 ? '0' : '') + h + ':00');
+            var dt = [
+                { label: 'Juni', data: tagesgang(e.stunden, 5), borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.15)', fill: true, pointRadius: 0, borderWidth: 2, tension: 0.3 },
+                { label: 'März', data: tagesgang(e.stunden, 2), borderColor: '#34d399', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.3 },
+                { label: 'Dezember', data: tagesgang(e.stunden, 11), borderColor: '#38bdf8', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.3 }
+            ];
+            var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
+            if (charts.tag) { charts.tag.data = { labels: labels, datasets: dt }; charts.tag.update('none'); }
+            else charts.tag = new root.Chart(ct.getContext('2d'), { type: 'line', data: { labels: labels, datasets: dt }, options: ot });
+            var c2 = U.el('pvc-erz-tag-caption');
+            if (c2) c2.textContent = 'Mittlerer Tagesgang aller aktiven Teilanlagen (Stundenmittel, MEZ ohne Sommerzeit). Ost-West-Anlagen liefern einen breiteren, flacheren Verlauf als Südanlagen.';
+        }
+    }
+
+    U.ERSATZ_HINWEIS = ERSATZ_HINWEIS;
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
