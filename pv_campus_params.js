@@ -96,9 +96,73 @@
     }
 
     var NUTZER = 'Eingabe Nutzer';
+    var NUTZER_STAMM = 'Stammdaten (Eingabe Nutzer)';
+
+    var BEISPIEL = 'Fallbeispiel „Kaserne am Standort A“ (Tagung Energiemanagement 2026) – durch Werte der Liegenschaft ersetzen';
+    var HEUTE_DATEN = '2026-12-04';
 
     /* Parameterliste – Reihenfolge = Anzeigereihenfolge je Gruppe */
     var PARAMS = [
+        /* ---------- Tab 1: Liegenschaft (#5) ---------- */
+        {
+            id: 'lg_name', group: 'lg.stamm', label: 'Bezeichnung', type: 'text', category: 'standort', default: '',
+            placeholder: 'z. B. Kaserne am Standort A', source: NUTZER_STAMM, asOf: HEUTE_DATEN, report: false,
+            help: 'Name der Liegenschaft für Report und Export.'
+        },
+        {
+            id: 'lg_nummer', group: 'lg.stamm', label: 'Liegenschaftsnummer', type: 'text', category: 'standort', default: '',
+            placeholder: 'z. B. 123456', source: NUTZER_STAMM, asOf: HEUTE_DATEN, report: false,
+            help: 'Interne Nummer der Liegenschaft (z. B. aus dem Liegenschaftsinformationssystem).'
+        },
+        {
+            id: 'lg_abnahmestellen', group: 'lg.stamm', label: 'Abnahmestelle(n) / Marktlokation', type: 'text', category: 'standort', default: '',
+            placeholder: 'z. B. DE000… / Zählpunkt', source: NUTZER_STAMM, asOf: HEUTE_DATEN, report: false,
+            help: 'Marktlokation(en) bzw. Zählpunkt(e) der RLM-Messung. Die Staffel des Aufschlags für besondere Netznutzung gilt je Abnahmestelle.'
+        },
+        {
+            id: 'lg_verbrauch', group: 'lg.last', label: 'Jahresverbrauch (Netzbezug heute)', unit: 'kWh/a', type: 'number',
+            step: 1000, min: 1000, max: 500000000, category: 'standort', default: 2200000, source: BEISPIEL, asOf: HEUTE_DATEN,
+            help: 'Bezogene Strommenge eines Jahres laut Netzbetreiber-Abrechnung bzw. RLM-Lastgang (ohne PV).'
+        },
+        {
+            id: 'lg_peak', group: 'lg.last', label: 'Jahreshöchstleistung', unit: 'kW', type: 'number',
+            step: 1, min: 1, max: 200000, category: 'standort', default: 690, source: BEISPIEL, asOf: HEUTE_DATEN,
+            help: 'Höchste Viertelstunden-Leistung des Jahres (abrechnungsrelevant für den Leistungspreis).'
+        },
+        {
+            id: 'lg_grundlast', group: 'lg.last', label: 'Grundlast (Baseline)', unit: 'kW', type: 'number',
+            step: 1, min: 0, max: 200000, category: 'standort', default: 140, source: 'Schätzwert – aus Lastgang (5-%-Quantil) ersetzen', asOf: HEUTE_DATEN,
+            help: 'Dauerhaft anliegende Last (Nacht, Wochenende). Aus dem Lastgang als 5-%-Quantil ermittelbar.'
+        },
+        {
+            id: 'lg_spannungsebene', group: 'lg.anschluss', label: 'Spannungsebene des Netzanschlusses', unit: '', type: 'fixed',
+            category: 'annahme', default: 'Mittelspannung',
+            source: 'Festlegung des Werkzeugs: eigener Anschluss der Liegenschaft an die örtliche Mittelspannung', asOf: HEUTE_DATEN,
+            help: 'Alle betrachteten Liegenschaften haben einen eigenen Mittelspannungsanschluss; Netzentgelte werden nur für diese Ebene geführt.'
+        },
+        {
+            id: 'lg_anschlussleistung', group: 'lg.anschluss', label: 'Vereinbarte Anschlussleistung', unit: 'kW', type: 'number',
+            step: 10, min: 1, max: 500000, category: 'standort', default: 1000, source: 'Netzanschlussvertrag – Schätzwert, bitte ersetzen', asOf: HEUTE_DATEN,
+            help: 'Netzanschlusskapazität laut Netzanschlussvertrag. Begrenzt Bezug und – sofern nicht anders vereinbart – Einspeisung.'
+        },
+        {
+            id: 'lg_einspeisegrenze', group: 'lg.anschluss', label: 'Einspeisegrenze', unit: 'kW', type: 'number',
+            step: 10, min: 0, max: 500000, category: 'standort',
+            default: function (s) { return getValue(s, 'lg_anschlussleistung'); },
+            source: 'Vorgabe = vereinbarte Anschlussleistung; Zusage des Netzbetreibers eintragen', asOf: HEUTE_DATEN,
+            help: 'Höchste zulässige Einspeiseleistung am Netzverknüpfungspunkt. Darüber wird PV abgeregelt (oder ein Speicher geladen).'
+        },
+        {
+            id: 'lg_profiltyp', group: 'lg.profil', label: 'Profiltyp (synthetisches Lastprofil)', type: 'select', category: 'annahme',
+            default: 'kaserne',
+            options: [
+                { value: 'kaserne', label: 'Kaserne (Dienstbetrieb + Unterkunft)' },
+                { value: 'verwaltung', label: 'Verwaltung / Büro' },
+                { value: 'werkstatt', label: 'Werkstatt / Instandsetzung' }
+            ],
+            source: 'Modellannahme – Wochenmuster Dienstbetrieb werktags, Wochenende/Feiertage, Sommer/Winter', asOf: HEUTE_DATEN,
+            help: 'Form des synthetischen Lastprofils, solange kein gemessener Lastgang vorliegt. Skaliert auf Jahresverbrauch, Höchstleistung und Grundlast.'
+        },
         /* ---------- Tab 5: Preisjahr, Steuern und Umlagen ---------- */
         {
             id: 'preisjahr', group: 'preise.jahr', label: 'Preisjahr', unit: '', type: 'select', category: 'annahme',
@@ -123,6 +187,10 @@
 
     /* Gruppen: Überschriften für Eingabeblöcke und die Parametertabelle im Report */
     var GROUPS = {
+        'lg.stamm': { label: 'Liegenschaft – Stammdaten', tab: 'tab-liegenschaft' },
+        'lg.last': { label: 'Liegenschaft – Verbrauch und Leistung', tab: 'tab-liegenschaft' },
+        'lg.anschluss': { label: 'Liegenschaft – Netzanschluss', tab: 'tab-liegenschaft' },
+        'lg.profil': { label: 'Liegenschaft – Lastprofil', tab: 'tab-liegenschaft' },
         'preise.jahr': { label: 'Preisjahr', tab: 'tab-preise' },
         'preise.umlagen': { label: 'Steuern und Umlagen', tab: 'tab-preise' }
     };
@@ -335,7 +403,11 @@
     function formatDefault(state, p) {
         var d = getDefault(state, p.id);
         if (p.type === 'number') return new Intl.NumberFormat('de-DE', { maximumFractionDigits: decimalsFromStep(p.step) }).format(d);
-        return String(d);
+        if (p.type === 'select') {
+            var o = (resolve(p.options, state) || []).filter(function (x) { return String(x.value) === String(d); })[0];
+            return o ? o.label : String(d);
+        }
+        return String(d === '' ? '(leer)' : d);
     }
 
     var api = {
@@ -371,6 +443,7 @@
         displayValue: displayValue,
         decimalsFromStep: decimalsFromStep,
         formatDate: formatDate,
+        formatDefault: function (state, id) { return formatDefault(state, def(id)); },
         reportRows: reportRows
     };
 

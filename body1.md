@@ -15,7 +15,7 @@ Ausgangspunkt war das Fallbeispiel „Kaserne am Standort A“ (Tagung Energiema
 **PVC 1 – Grundgerüst & Liegenschaft**
 - [x] #2 PV-Campus: Grundgerüst der Unterseite pv-campus.html anlegen
 - [x] #3 Gemeinsamen Barwert-Kern auslagern und Laufzeitgrenze von 20 Jahren beheben
-- [ ] #4 PV-Campus: Parameter-Modell mit Kategorien „gegeben / Annahme / Stellschraube“
+- [x] #4 PV-Campus: Parameter-Modell mit Kategorien „gegeben / Annahme / Stellschraube“
 - [ ] #5 PV-Campus: Liegenschaftsdaten – Verbrauch, Peak, Grundlast, Anschluss
 - [ ] #6 PV-Campus: Import 15-Minuten-Lastgang (RLM) als CSV
 

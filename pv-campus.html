@@ -59,7 +59,26 @@
                 <div id="tab-liegenschaft" class="tab-content active">
                     <h3>1. Liegenschaft</h3>
                     <p class="pvc-intro">Stammdaten, Verbrauch und Lastverhalten der Liegenschaft.</p>
-                    <div class="pvc-placeholder">Eingaben folgen (#5, #6).</div>
+
+                    <h4>Stammdaten</h4>
+                    <div class="pvc-fields" data-param-group="lg.stamm"></div>
+
+                    <h4>Verbrauch und Leistung</h4>
+                    <div class="pvc-fields" data-param-group="lg.last"></div>
+
+                    <h4>Netzanschluss</h4>
+                    <div class="pvc-fields" data-param-group="lg.anschluss"></div>
+
+                    <h4>Abgeleitete Kennzahlen</h4>
+                    <div class="pvc-kpis" id="pvc-lg-kpis"></div>
+                    <div class="narrative-box pvc-narrative" id="pvc-lg-narrativ"></div>
+
+                    <h4>Lastprofil</h4>
+                    <div class="pvc-fields" data-param-group="lg.profil"></div>
+                    <div id="pvc-lg-profil-hinweis"></div>
+                    <div class="pvc-chart-box"><canvas id="pvc-lg-woche-chart"></canvas></div>
+                    <p class="pvc-chart-caption" id="pvc-lg-woche-caption"></p>
+                    <div id="pvc-lastgang-section"></div>
                 </div>
 
                 <!-- TAB 2: STANDORT & NETZ -->

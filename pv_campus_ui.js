@@ -119,7 +119,7 @@
                 else if (status === 'geaendert') parts.push('<span class="pvc-badge">geändert</span>');
                 parts.push(esc(src.source) + (src.asOf ? ' · Stand ' + esc(P.formatDate(src.asOf)) : ''));
                 if (status !== 'vorgabe') {
-                    parts.push('Vorgabe: ' + esc(P.reportRows(state, function (x) { return x.id === id; })[0].defaultDisplay) + (p.unit ? ' ' + esc(p.unit) : ''));
+                    parts.push('Vorgabe: ' + esc(P.formatDefault(state, id)) + (p.unit ? ' ' + esc(p.unit) : ''));
                 }
                 if (err) parts.push('<span class="pvc-err">' + esc(err) + '</span>');
                 meta.innerHTML = parts.join(' · ');
@@ -304,4 +304,129 @@
         esc: esc, el: el, fmt: fmt, fmtEUR: fmtEUR
     };
     if (root.PVC && root.PVC.onUpdate) root.PVC.onUpdate(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 1 – Liegenschaft (#5)                                               */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, M = root.PVCMath;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    function renderKennzahlen(state, results) {
+        var box = U.el('pvc-lg-kpis');
+        if (!box || !results.liegenschaft) return;
+        var k = results.liegenschaft;
+        var v = P.getValues(state);
+        var G = M.GRENZE_BENUTZUNGSDAUER_H;
+        var ueber = k.tarif === 'ab';
+        box.innerHTML =
+            kpi('Benutzungsdauer', fmt(k.benutzungsdauerH), 'h/a', ueber ? 'ab 2.500 h: hoher Leistungs-, niedriger Arbeitspreis' : 'unter 2.500 h: hoher Arbeits-, niedriger Leistungspreis', ueber ? 'warn' : 'good') +
+            kpi('Abstand zur 2.500-h-Grenze', (k.abstandGrenzeH >= 0 ? '+' : '') + fmt(k.abstandGrenzeH), 'h',
+                ueber ? 'Netzbezug bis zur Grenze: ' + fmt(k.abstandEnergieKWh) + ' kWh/a' : 'Grenze bereits unterschritten') +
+            kpi('Grenzleistung P*', fmt(k.grenzleistungKW), 'kW', 'Netzbezug ÷ 2.500 h – bei Spitze ≤ P* gilt h ≥ 2.500 h') +
+            kpi('Mittlere Last', fmt(k.mittlereLastKW), 'kW', 'Jahresverbrauch ÷ 8.760 h') +
+            kpi('Lastfaktor', fmt(k.lastfaktor * 100, 1), '%', 'mittlere Last ÷ Höchstleistung') +
+            kpi('Spread Peak – Grundlast', fmt(k.spreadKW), 'kW', 'Peak = ' + (isFinite(k.spreadFaktor) ? fmt(k.spreadFaktor, 1).replace(/^/, '') + '-fache Grundlast' : '–')) +
+            kpi('Grundlastanteil am Verbrauch', fmt(k.grundlastAnteilEnergie * 100, 0), '%', 'Grundlast × 8.760 h ÷ Jahresverbrauch');
+
+        var nar = U.el('pvc-lg-narrativ');
+        if (nar) {
+            var name = v.lg_name ? '„' + esc(v.lg_name) + '“' : 'Die Liegenschaft';
+            var t = name + ' bezieht ' + fmt(v.lg_verbrauch) + ' kWh/a bei einer Jahreshöchstleistung von ' + fmt(v.lg_peak) +
+                ' kW über einen eigenen Mittelspannungsanschluss. Daraus ergibt sich eine Benutzungsdauer von <b>' + fmt(k.benutzungsdauerH) + ' h/a</b>. ';
+            if (ueber) {
+                t += 'Sie liegt damit <b>oberhalb der 2.500-h-Grenze</b> des Jahresleistungspreissystems (Tarif mit hohem Leistungs- und niedrigem Arbeitspreis). ' +
+                    'Sinkt der Netzbezug – etwa durch PV-Eigenverbrauch – um rund ' + fmt(k.abstandEnergieKWh) + ' kWh/a auf ' + fmt(k.netzbezugAnGrenzeKWh) +
+                    ' kWh/a, wird die Grenze erreicht. ';
+            } else {
+                t += 'Sie liegt <b>unterhalb der 2.500-h-Grenze</b> (Tarif mit hohem Arbeits- und niedrigem Leistungspreis). ';
+            }
+            t += 'An der Grenze sind beide Tarife etwa gleich teuer: Die Netzentgelt-Kurve hat dort einen <b>Knick, keinen Sprung</b> – es ändert sich vor allem der Wert jeder weiteren eingesparten kWh bzw. kW.';
+            nar.innerHTML = t;
+        }
+    }
+
+    /** Index der ersten Stunde des ersten Montags ab Tag `abTag`. */
+    function wochenStart(tage, abTag) {
+        for (var d = abTag; d < tage.length - 7; d++) if (tage[d].wochentag === 1) return d;
+        return abTag;
+    }
+
+    function renderWoche(state, results) {
+        var canvas = U.el('pvc-lg-woche-chart');
+        var prof = results.lastprofil;
+        var hint = U.el('pvc-lg-profil-hinweis');
+        if (hint) {
+            var html = '';
+            if (prof && prof.quelle === 'synthetisch') {
+                html += '<div class="pvc-note warn">Ohne echten ¼-h-Lastgang sind Eigenverbrauch und Peak Shaving nur <b>grobe Schätzungen</b>. ' +
+                    'Das synthetische Profil trifft Jahresverbrauch, Höchstleistung und Grundlast, die zeitliche Verteilung ist aber angenommen. ' +
+                    'Für belastbare Ergebnisse den RLM-Lastgang importieren.</div>';
+            }
+            if (prof && prof.hinweise && prof.hinweise.length) html += '<div class="pvc-note danger">' + prof.hinweise.map(esc).join('<br>') + '</div>';
+            hint.innerHTML = html;
+        }
+        if (!canvas || !root.Chart || !prof || !prof.ok) return;
+        var spH = Math.round(1 / prof.schrittH);           // Werte je Stunde
+        var tage = prof.tage || M.kalender(Number(P.getValue(state, 'preisjahr')));
+        var w = wochenStart(tage, 14), s = wochenStart(tage, 189);
+        var labels = [], winter = [], sommer = [];
+        var wt = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+        for (var i = 0; i < 7 * 24; i++) {
+            var d = Math.floor(i / 24), h = i % 24;
+            labels.push(wt[(d + 1) % 7] + ' ' + (h < 10 ? '0' : '') + h + ':00');
+            var mw = 0, ms = 0;
+            for (var q = 0; q < spH; q++) { mw += prof.werte[(w * 24 + i) * spH + q]; ms += prof.werte[(s * 24 + i) * spH + q]; }
+            winter.push(mw / spH); sommer.push(ms / spH);
+        }
+        var cap = U.el('pvc-lg-woche-caption');
+        if (cap) cap.textContent = 'Stundenmittel einer Winterwoche (ab ' + P.formatDate(tage[w].iso) + ') und einer Sommerwoche (ab ' + P.formatDate(tage[s].iso) + '), Quelle: ' +
+            (prof.quelle === 'synthetisch' ? 'synthetisches Profil „' + M.PROFILTYPEN[prof.profiltyp].label + '“' : 'importierter Lastgang') + '. Zeitbasis MEZ ohne Sommerzeit.';
+        var data = {
+            labels: labels,
+            datasets: [
+                { label: 'Winterwoche', data: winter, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.15)', borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0.2 },
+                { label: 'Sommerwoche', data: sommer, borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.15)', borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0.2 }
+            ]
+        };
+        if (charts.woche) { charts.woche.data = data; charts.woche.update('none'); return; }
+        charts.woche = new root.Chart(canvas.getContext('2d'), {
+            type: 'line', data: data,
+            options: U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 7 })
+        });
+    }
+
+    /** Gemeinsame Diagrammoptionen (dunkles Thema, de-DE). */
+    U.chartOptions = function (o) {
+        o = o || {};
+        // Farben als Funktionen, damit die Report-Ansicht (weißer Hintergrund) lesbar bleibt
+        var rep = function () { return document.body.classList.contains('report-mode'); };
+        var tick = { color: function () { return rep() ? '#222' : 'rgba(255,255,255,0.75)'; } };
+        var grid = { color: function () { return rep() ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)'; } };
+        return {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { labels: { color: tick.color } },
+                tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': ' + fmt(c.parsed.y, o.decimals || 0) + (o.unit ? ' ' + o.unit : ' kW'); } } }
+            },
+            scales: {
+                x: Object.assign({ ticks: Object.assign({ maxTicksLimit: o.xTicks || 12, autoSkip: true, maxRotation: 0 }, tick), grid: { display: false } },
+                    o.xTitle ? { title: { display: true, text: o.xTitle, color: tick.color } } : {}),
+                y: { ticks: Object.assign({ callback: function (v) { return fmt(v); } }, tick), grid: grid, beginAtZero: true,
+                    title: { display: !!o.yTitle, text: o.yTitle || '', color: tick.color } }
+            }
+        };
+    };
+
+    U.renderers.push(renderKennzahlen, renderWoche);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

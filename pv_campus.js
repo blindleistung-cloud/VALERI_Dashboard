@@ -299,7 +299,7 @@
         SCHEMA_VERSION: SCHEMA_VERSION,
         APP_ID: APP_ID,
         TABS: TABS,
-        context: {},
+        context: { cache: {} },
         createDefaultState: createDefaultState,
         normalizeState: normalizeState,
         migrateState: migrateState,
