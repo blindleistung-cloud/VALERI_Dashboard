@@ -1096,7 +1096,7 @@
                 nar.innerHTML = 'Die ' + e.anlagen.length + ' aktive' + (e.anlagen.length > 1 ? 'n Teilanlagen' : ' Teilanlage') + ' mit zusammen ' + fmt(e.kWp, 1) +
                     ' kWp erzeugen im ersten Betriebsjahr rund <b>' + fmt(e.ertragKWh) + ' kWh</b> (' + fmt(e.spezKWhkWp) + ' kWh/kWp). ' +
                     fmt(e.ertragKWh > 0 ? so / e.ertragKWh * 100 : 0) + ' % davon fallen von April bis September an. ' +
-                    'Wie viel davon in der Liegenschaft selbst verbraucht wird und welche Spitze verbleibt, zeigt die Energiebilanz (Tab 6). ' +
+                    'Wie viel davon in der Liegenschaft selbst verbraucht wird und welche Spitze verbleibt, zeigt die Energiebilanz weiter unten. ' +
                     (Math.abs((Number(root.PVCParams.getValue(state, 'erz_standortfaktor')) || 1) - 1) > 1e-9 ? 'Standortfaktor ' + fmt(root.PVCParams.getValue(state, 'erz_standortfaktor'), 2) + ' gegenüber Hannover berücksichtigt. ' : '') +
                     (e.quelle === 'pvgis' ? '' : '<b>Achtung:</b> Näherung aus dem Ersatzmodell, nicht aus PVGIS.');
             }
@@ -1134,5 +1134,191 @@
     }
 
     U.ERSATZ_HINWEIS = ERSATZ_HINWEIS;
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Energiebilanz Last × Erzeugung (#13)                            */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, M = root.PVCMath, P = root.PVCParams, A = root.PVCPV;
+    if (!U || !M) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    var F = { last: '#94a3b8', pv: '#f59e0b', bezug: '#38bdf8', ev: '#34d399', ein: '#a78bfa', ab: '#f87171' };
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+    function pct(x) { return fmt(x * 100, 1) + ' %'; }
+    function eur(x) { return fmt(x, 0) + ' €'; }
+
+    /** Zeitpunkt eines Simulationsschritts als Text (Datum, Uhrzeit MEZ). */
+    function zeitpunkt(prof, i) {
+        var spD = Math.round(24 / prof.schrittH);
+        var d = Math.floor(i / spD), min = Math.round((i % spD) * prof.schrittH * 60);
+        var t = prof.tage && prof.tage[d];
+        var hh = Math.floor(min / 60), mm = min % 60;
+        var wt = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+        return (t ? wt[t.wochentag] + ' ' + P.formatDate(t.iso) : 'Tag ' + (d + 1)) + ', ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + ' Uhr';
+    }
+
+    function spitzeHTML(b, prof, results) {
+        var red = b.spitzeVorherKW - b.spitzeNachherKW;
+        var lgK = results.liegenschaft;
+        var synth = prof.quelle !== 'lastgang';
+        var t;
+        if (red < 0.5) {
+            t = '<b>Die PV senkt die Jahreshöchstleistung nicht.</b> Die Spitze tritt am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' auf; die PV liefert dann ' +
+                fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW. Der Leistungspreis bleibt unverändert.';
+        } else {
+            t = '<b>Die PV senkt die Jahreshöchstleistung um ' + fmt(red / b.spitzeVorherKW * lgK.peakKW, 1) + ' kW</b> (von ' + fmt(lgK.peakKW, 1) + ' auf ' + fmt(b.mit.hoechstleistungKW, 1) + ' kW). ' +
+                'Die bisherige Spitze lag am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' (PV dann ' + fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW); die neue Spitze liegt am ' + esc(zeitpunkt(prof, b.spitzeNachherIndex)) + '.';
+        }
+        if (synth) t += ' <i>Mit dem synthetischen Lastprofil ist die Lage der Spitze nur grob bekannt – für eine belastbare Aussage den gemessenen ¼-h-Lastgang importieren (Tab 1).</i>';
+        return '<div class="pvc-note' + (red < 0.5 ? ' warn' : '') + '">' + t + '</div>';
+    }
+
+    function netzkostenHTML(v) {
+        if (!v) return '';
+        return '<h5>Netzkosten ohne und mit PV</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Bestandteil</th><th>ohne PV [€/a]</th><th>mit PV [€/a]</th><th>Vorteil [€/a]</th></tr></thead><tbody>' +
+            v.zeilen.map(function (z) {
+                return '<tr><td>' + esc(z.label) + '</td><td class="num">' + eur(z.ohneEUR) + '</td><td class="num">' + eur(z.mitEUR) + '</td><td class="num">' + eur(z.vorteilEUR) + '</td></tr>';
+            }).join('') +
+            '<tr class="pvc-sum-row"><td>Summe</td><td class="num">' + eur(v.ohne.summeEUR) + '</td><td class="num">' + eur(v.mit.summeEUR) + '</td><td class="num">' + eur(v.vorteilEUR) + '</td></tr></tbody></table>' +
+            '<p class="pvc-chart-caption">Tarif ' + (v.ohne.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h ohne PV, ' + (v.mit.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h mit PV' +
+            (v.tarifwechsel ? ' – <b>Tarifwechsel</b>.' : '.') + ' Netzentgelt-Vorteil je eingesparter kWh: ' + fmt(v.netzentgeltVorteilCtJeKWh, 2) + ' ct/kWh, gesamt ' + fmt(v.gesamtVorteilCtJeKWh, 2) +
+            ' ct/kWh. Ohne Energiebeschaffung und Einspeiseerlöse (folgen mit #18).</p>';
+    }
+
+    function beitraegeHTML(b, state) {
+        if (!b.beitraege || !b.beitraege.length) return '';
+        var namen = {};
+        state.anlagen.forEach(function (a) { namen[a.id] = a.name || A.TYPEN[a.typ].label; });
+        return '<h5>Beitrag je Teilanlage (inkrementell)</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Teilanlage</th><th>Erzeugung [kWh/a]</th><th>Eigenverbrauch [kWh/a]</th><th>EV-Quote</th><th>Einspeisung [kWh/a]</th><th>Spitze − [kW]</th></tr></thead><tbody>' +
+            b.beitraege.map(function (r) {
+                return '<tr><td>' + esc(namen[r.id] || r.id) + '</td><td class="num">' + fmt(r.erzeugungKWh) + '</td><td class="num">' + fmt(r.eigenverbrauchKWh) + '</td><td class="num">' + pct(r.eigenverbrauchsquote) +
+                    '</td><td class="num">' + fmt(r.einspeisungKWh) + '</td><td class="num">' + fmt(r.spitzeMinusKW, 1) + '</td></tr>';
+            }).join('') + '</tbody></table>' +
+            '<p class="pvc-chart-caption">Inkrementell: Bilanz mit allen aktiven Teilanlagen minus Bilanz ohne die jeweilige Teilanlage. Die Summe der Beiträge kann von der Gesamtbilanz abweichen, weil sich Teilanlagen den Eigenverbrauch teilen.</p>';
+    }
+
+    function verlaufHTML(b) {
+        if (!b.verlauf) return '';
+        return '<h5>Degradation: Neusimulation in Stützjahren</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Betriebsjahr</th><th>Erzeugung [kWh/a]</th><th>Eigenverbrauch [kWh/a]</th><th>Einspeisung [kWh/a]</th><th>Netzbezug [kWh/a]</th></tr></thead><tbody>' +
+            b.verlauf.map(function (j) {
+                return '<tr><td>' + j.jahr + '</td><td class="num">' + fmt(j.erzeugungKWh) + '</td><td class="num">' + fmt(j.eigenverbrauchKWh) + '</td><td class="num">' + fmt(j.einspeisungKWh) + '</td><td class="num">' + fmt(j.netzbezugKWh) + '</td></tr>';
+            }).join('') + '</tbody></table><p class="pvc-chart-caption">Zwischen den Stützjahren linear interpoliert (Grundlage für die Wirtschaftlichkeit).</p>';
+    }
+
+    function chart(id, cfg) {
+        var c = U.el(id);
+        if (!c || !root.Chart) return;
+        if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update('none'); }
+        else charts[id] = new root.Chart(c.getContext('2d'), cfg);
+    }
+    function caption(id, t) { var c = U.el(id); if (c) c.textContent = t; }
+
+    function leeren() {
+        ['pvc-bil-spitze', 'pvc-bil-kpis', 'pvc-bil-narrativ', 'pvc-bil-netzkosten', 'pvc-bil-beitraege', 'pvc-bil-verlauf'].forEach(function (id) { var e = U.el(id); if (e) e.innerHTML = ''; });
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-bil-kpis');
+        if (!box) return;
+        var b = results.bilanz, prof = results.lastprofil;
+        if (!b) {
+            leeren();
+            box.innerHTML = '<div class="pvc-note" style="grid-column:1/-1">Für die Energiebilanz werden ein gültiges Lastprofil (Tab 1) und mindestens eine aktive Teilanlage benötigt.</div>';
+            return;
+        }
+        var lgK = results.liegenschaft, v = results.netz && results.netz.vergleich;
+        U.el('pvc-bil-spitze').innerHTML = spitzeHTML(b, prof, results);
+        var hV = lgK.benutzungsdauerH, hN = b.mit.benutzungsdauerH;
+        box.innerHTML =
+            kpi('Eigenverbrauchsquote', pct(b.eigenverbrauchsquote), '', fmt(b.eigenverbrauchKWh) + ' kWh/a von ' + fmt(b.erzeugungKWh) + ' kWh/a', 'good') +
+            kpi('Autarkiegrad', pct(b.autarkiegrad), '', 'Anteil PV am Verbrauch') +
+            kpi('Netzbezug mit PV', fmt(b.mit.netzbezugKWh), 'kWh/a', '−' + fmt(b.eigenverbrauchKWh) + ' kWh/a') +
+            kpi('Einspeisung', fmt(b.einspeisungKWh), 'kWh/a', 'höchste Einspeiseleistung ' + fmt(b.hoechsteEinspeisungKW, 1) + ' kW') +
+            kpi('Abregelung', fmt(b.abregelungKWh), 'kWh/a', 'Einspeisegrenze ' + (isFinite(b.grenzeKW) ? fmt(b.grenzeKW, 1) + ' kW' : 'keine'), b.abregelungKWh > 0 ? 'warn' : '') +
+            kpi('Jahreshöchstleistung', fmt(lgK.peakKW, 1) + ' → ' + fmt(b.mit.hoechstleistungKW, 1), 'kW', b.spitzeVorherKW - b.spitzeNachherKW < 0.5 ? 'PV senkt die Spitze nicht' : 'Spitze sinkt') +
+            kpi('Benutzungsdauer', fmt(hV) + ' → ' + fmt(hN), 'h/a', 'Tarif ' + (hV >= 2500 ? 'ab' : 'unter') + ' → ' + (hN >= 2500 ? 'ab' : 'unter') + ' 2.500 h', (hV >= 2500) !== (hN >= 2500) ? 'warn' : '') +
+            (v ? kpi('Netzkosten-Vorteil', fmt(v.vorteilEUR), '€/a', 'davon Netzentgelt ' + eur(v.vorteilNetzentgeltEUR) + ', Umlagen/Steuern ' + eur(v.vorteilUmlagenEUR), 'good') : '');
+
+        U.el('pvc-bil-netzkosten').innerHTML = netzkostenHTML(v);
+        U.el('pvc-bil-beitraege').innerHTML = beitraegeHTML(b, state);
+        U.el('pvc-bil-verlauf').innerHTML = verlaufHTML(b);
+
+        var nar = U.el('pvc-bil-narrativ');
+        if (nar) {
+            var t = 'Von ' + fmt(b.erzeugungKWh) + ' kWh PV-Strom im ersten Jahr verbraucht die Liegenschaft <b>' + pct(b.eigenverbrauchsquote) + '</b> selbst; das deckt ' + pct(b.autarkiegrad) + ' des Verbrauchs. ';
+            t += b.einspeisungKWh > 0 ? fmt(b.einspeisungKWh) + ' kWh werden eingespeist' + (b.abregelungKWh > 0 ? ', ' + fmt(b.abregelungKWh) + ' kWh wegen der Einspeisegrenze abgeregelt. ' : '. ') : 'Es wird praktisch nichts eingespeist. ';
+            t += 'Der Netzbezug sinkt auf ' + fmt(b.mit.netzbezugKWh) + ' kWh/a; die Benutzungsdauer ' + (hN < hV ? 'fällt' : 'ändert sich') + ' von ' + fmt(hV) + ' auf ' + fmt(hN) + ' h/a. ';
+            if ((hV >= 2500) && (hN < 2500)) t += '<b>Die 2.500-h-Grenze wird unterschritten</b>: Es gilt der Tarif mit hohem Arbeits- und niedrigem Leistungspreis (Knick, kein Sprung in den Kosten). ';
+            if (v) t += 'Bei Netzentgelten, Umlagen und Steuern spart die Liegenschaft rund <b>' + eur(v.vorteilEUR) + ' pro Jahr</b>, im Mittel ' + fmt(v.gesamtVorteilCtJeKWh, 2) + ' ct je eingesparter kWh.';
+            nar.innerHTML = t;
+        }
+
+        // Monatsbilanz
+        var mon = b.monate;
+        var om = U.chartOptions({ yTitle: 'Energie [kWh]', unit: 'kWh' });
+        om.scales.x.stacked = true; om.scales.y.stacked = true;
+        chart('pvc-bil-monate', {
+            type: 'bar', options: om,
+            data: {
+                labels: MONATE, datasets: [
+                    { label: 'Eigenverbrauch', data: mon.map(function (m) { return m.eigenverbrauch; }), backgroundColor: F.ev, stack: 'last' },
+                    { label: 'Netzbezug', data: mon.map(function (m) { return m.netzbezug; }), backgroundColor: F.bezug, stack: 'last' },
+                    { label: 'Einspeisung', data: mon.map(function (m) { return m.einspeisung; }), backgroundColor: F.ein, stack: 'pv' },
+                    { label: 'Abregelung', data: mon.map(function (m) { return m.abregelung; }), backgroundColor: F.ab, stack: 'pv' }
+                ]
+            }
+        });
+        caption('pvc-bil-monate-caption', 'Monatsbilanz: linker Balken = Verbrauch (Eigenverbrauch + Netzbezug), rechter Balken = PV-Überschuss (Einspeisung + Abregelung).');
+
+        // Dauerlinie Netzbezug
+        var dv = M.dauerlinie(prof.werte, prof.schrittH, 300), dn = M.dauerlinie(b.netzbezugReihe, prof.schrittH, 300);
+        var od = U.chartOptions({ yTitle: 'Netzbezug [kW]', xTitle: 'Stunden im Jahr [h]' });
+        od.scales.x.type = 'linear'; od.scales.x.max = 8760;
+        od.scales.x.ticks.callback = function (x) { return fmt(x); };
+        od.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' h'; };
+        chart('pvc-bil-dauer', {
+            type: 'line', options: od,
+            data: {
+                datasets: [
+                    { label: 'ohne PV', data: dv.map(function (p) { return { x: p.h, y: p.kw }; }), borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'mit PV', data: dn.map(function (p) { return { x: p.h, y: p.kw }; }), borderColor: F.bezug, pointRadius: 0, borderWidth: 2, fill: false }
+                ]
+            }
+        });
+        caption('pvc-bil-dauer-caption', 'Dauerlinie des Netzbezugs: alle ' + (prof.schrittH < 1 ? 'Viertelstunden' : 'Stunden') + ' des Jahres nach Höhe sortiert. Ganz links die Jahreshöchstleistung – sie bestimmt den Leistungspreis.');
+
+        // typische Tage
+        var tage = prof.tage || [];
+        function tagbild(id, capId, monate, titel) {
+            var filt = function (d) { return tage[d] && monate.indexOf(tage[d].monat) >= 0 && tage[d].typ === 'werktag'; };
+            var pvR = new Float64Array(prof.werte.length), spH = Math.round(1 / prof.schrittH);
+            for (var i = 0; i < pvR.length; i++) pvR[i] = results.erzeugung.stunden[Math.floor(i / spH)] || 0;
+            var labels = []; for (var h = 0; h < 24; h++) labels.push((h < 10 ? '0' : '') + h + ':00');
+            chart(id, {
+                type: 'line', options: U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 }),
+                data: {
+                    labels: labels, datasets: [
+                        { label: 'Last', data: M.mittlererTag(prof.werte, prof.schrittH, filt), borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false },
+                        { label: 'PV', data: M.mittlererTag(pvR, prof.schrittH, filt), borderColor: F.pv, backgroundColor: 'rgba(245,158,11,0.15)', pointRadius: 0, borderWidth: 2, fill: true },
+                        { label: 'Netzbezug', data: M.mittlererTag(b.netzbezugReihe, prof.schrittH, filt), borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false }
+                    ]
+                }
+            });
+            caption(capId, titel + ': Mittel aller Werktage, Stundenwerte MEZ ohne Sommerzeit.');
+        }
+        tagbild('pvc-bil-sommer', 'pvc-bil-sommer-caption', [6, 7, 8], 'Typischer Sommertag (Juni–August)');
+        tagbild('pvc-bil-winter', 'pvc-bil-winter-caption', [12, 1, 2], 'Typischer Wintertag (Dezember–Februar)');
+    }
+
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

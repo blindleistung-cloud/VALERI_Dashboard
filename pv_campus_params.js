@@ -281,6 +281,23 @@
             source: 'Annahme: Ertrag wie Referenzstandort Hannover (1,00)', asOf: HEUTE_DATEN,
             help: 'Multipliziert den Ertrag aller Teilanlagen gegenüber dem Referenzstandort Hannover. Beispiele: Norddeutsche Küste ≈ 1,00–1,03, Rhein-Main ≈ 1,05, Süddeutschland ≈ 1,08–1,12. Die Form der Profile bleibt die von Hannover.'
         },
+        {
+            id: 'erz_einspeise_modus', group: 'erz.bilanz', label: 'Einspeisebegrenzung', type: 'select', category: 'standort',
+            default: 'anschluss',
+            options: [
+                { value: 'anschluss', label: 'kW (Tab 1)' },
+                { value: 'prozent', label: '% der PV-Leistung' }
+            ],
+            source: 'Netzanschlusszusage des Netzbetreibers', asOf: HEUTE_DATEN,
+            help: 'Wie die Einspeisung am Netzverknüpfungspunkt begrenzt ist: absolut über die Einspeisegrenze aus Tab 1 oder relativ zur installierten PV-Leistung (z. B. 60 %). Die Einspeisegrenze aus Tab 1 gilt in beiden Fällen zusätzlich.'
+        },
+        {
+            id: 'erz_einspeise_prozent', group: 'erz.bilanz', label: 'Einspeisebegrenzung', unit: '% kWp', type: 'number',
+            step: 1, min: 0, max: 100, category: 'standort', default: 60,
+            relevant: function (s) { return getValue(s, 'erz_einspeise_modus') === 'prozent'; },
+            source: 'Netzanschlusszusage des Netzbetreibers – Vorgabe 60 %', asOf: HEUTE_DATEN,
+            help: 'Höchste Einspeiseleistung in Prozent der installierten Leistung aller aktiven Teilanlagen. Überschuss darüber wird abgeregelt.'
+        },
         /* ---------- Tab 5: Preisjahr, Steuern und Umlagen ---------- */
         {
             id: 'preisjahr', group: 'preise.jahr', label: 'Preisjahr', unit: '', type: 'select', category: 'annahme',
@@ -314,6 +331,7 @@
         'netz.entgelte.schalter': { label: 'Standort & Netz – Datengrundlage Netzentgelte', tab: 'tab-netz' },
         'netz.entgelte': { label: 'Standort & Netz – Netzentgelte Mittelspannung', tab: 'tab-netz' },
         'erz.standort': { label: 'Erzeugung – Standort', tab: 'tab-erzeugung' },
+        'erz.bilanz': { label: 'Erzeugung – Einspeisebegrenzung', tab: 'tab-erzeugung' },
         'preise.jahr': { label: 'Preisjahr', tab: 'tab-preise' },
         'preise.umlagen': { label: 'Steuern und Umlagen', tab: 'tab-preise' }
     };

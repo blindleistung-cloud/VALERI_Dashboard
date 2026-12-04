@@ -275,6 +275,153 @@
         return syn;
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Energiebilanz Last × Erzeugung (#13)                                */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Zeitschrittsimulation über ein Jahr. Last in kW je Schritt (¼ h oder 1 h,
+     * 365 Tage), PV als Stundenwerte (kWh je Stunde = mittlere kW, 8.760 h).
+     * Je Schritt: Eigenverbrauch = min(Last, PV), Netzbezug = Rest der Last,
+     * Überschuss wird bis zur Einspeisegrenze eingespeist, darüber abgeregelt.
+     * @param {Float64Array|number[]} last  kW je Schritt
+     * @param {number} schrittH             0,25 oder 1
+     * @param {Float64Array|number[]} pv    kW je Stunde (8.760)
+     * @param {number} grenzeKW             Einspeisegrenze (Infinity = keine)
+     * @param {object} [opt] { reihen: true → Zeitreihen Netzbezug/Einspeisung zurückgeben }
+     */
+    function energiebilanz(last, schrittH, pv, grenzeKW, opt) {
+        opt = opt || {};
+        var n = last.length, spH = Math.round(1 / schrittH);
+        var grenze = grenzeKW >= 0 ? grenzeKW : Infinity;
+        var monate = [];
+        for (var m = 0; m < 12; m++) monate.push({ verbrauch: 0, erzeugung: 0, eigenverbrauch: 0, einspeisung: 0, abregelung: 0, netzbezug: 0 });
+        var sV = 0, sE = 0, sEV = 0, sEin = 0, sAb = 0, sB = 0;
+        var maxL = 0, maxLi = 0, maxB = 0, maxBi = 0, maxEin = 0;
+        var bezugR = opt.reihen ? new Float64Array(n) : null;
+        var einR = opt.reihen ? new Float64Array(n) : null;
+        var monatJeStunde = root.PVCPV ? root.PVCPV.MONAT_JE_STUNDE : null;
+        for (var i = 0; i < n; i++) {
+            var h = Math.floor(i / spH);
+            var L = last[i] > 0 ? last[i] : 0;
+            var G = h < pv.length ? pv[h] : 0;
+            var ev = L < G ? L : G;
+            var b = L - ev, u = G - ev;
+            var ein = u < grenze ? u : grenze;
+            var ab = u - ein;
+            if (L > maxL) { maxL = L; maxLi = i; }
+            if (b > maxB) { maxB = b; maxBi = i; }
+            if (ein > maxEin) maxEin = ein;
+            if (bezugR) { bezugR[i] = b; einR[i] = ein; }
+            var mo = monatJeStunde ? monatJeStunde[h] : Math.min(11, Math.floor(h / 730));
+            var M = monate[mo];
+            M.verbrauch += L * schrittH; M.erzeugung += G * schrittH; M.eigenverbrauch += ev * schrittH;
+            M.einspeisung += ein * schrittH; M.abregelung += ab * schrittH; M.netzbezug += b * schrittH;
+            sV += L; sE += G; sEV += ev; sEin += ein; sAb += ab; sB += b;
+        }
+        var r = {
+            schrittH: schrittH, schritte: n, grenzeKW: grenze,
+            verbrauchKWh: sV * schrittH, erzeugungKWh: sE * schrittH, eigenverbrauchKWh: sEV * schrittH,
+            einspeisungKWh: sEin * schrittH, abregelungKWh: sAb * schrittH, netzbezugKWh: sB * schrittH,
+            spitzeVorherKW: maxL, spitzeVorherIndex: maxLi, spitzeNachherKW: maxB, spitzeNachherIndex: maxBi,
+            pvBeiSpitzeVorherKW: pv[Math.floor(maxLi / spH)] || 0,
+            hoechsteEinspeisungKW: maxEin,
+            monate: monate
+        };
+        r.eigenverbrauchsquote = r.erzeugungKWh > 0 ? r.eigenverbrauchKWh / r.erzeugungKWh : 0;
+        r.autarkiegrad = r.verbrauchKWh > 0 ? r.eigenverbrauchKWh / r.verbrauchKWh : 0;
+        r.bilanzfehler = r.erzeugungKWh > 0 ? Math.abs(r.erzeugungKWh - r.eigenverbrauchKWh - r.einspeisungKWh - r.abregelungKWh) / r.erzeugungKWh : 0;
+        if (bezugR) { r.netzbezugReihe = bezugR; r.einspeisungReihe = einR; }
+        return r;
+    }
+
+    /** Dauerlinie: absteigend sortierte Werte, auf `punkte` Stützstellen verdichtet. */
+    function dauerlinie(werte, schrittH, punkte) {
+        var s = Float64Array.from(werte).sort().reverse();
+        var n = s.length, k = Math.min(punkte || 200, n), out = [];
+        for (var j = 0; j < k; j++) {
+            var i = Math.round(j * (n - 1) / (k - 1 || 1));
+            out.push({ h: i * schrittH, kw: s[i] });
+        }
+        return out;
+    }
+
+    /** Mittlerer Tagesgang (kW, 24 Stunden) einer Zeitreihe für eine Tagesauswahl. */
+    function mittlererTag(werte, schrittH, tagFilter) {
+        var spD = Math.round(24 / schrittH), spH = Math.round(1 / schrittH);
+        var out = new Array(24).fill(0), n = 0;
+        for (var d = 0; d * spD < werte.length; d++) {
+            if (!tagFilter(d)) continue;
+            n++;
+            for (var q = 0; q < spD; q++) out[Math.floor(q / spH)] += werte[d * spD + q] / spH;
+        }
+        return out.map(function (x) { return n ? x / n : 0; });
+    }
+
+    /** Wirksame Einspeisegrenze in kW aus den Parametern. */
+    function einspeisegrenzeKW(v, kWp) {
+        var g = Number(v.lg_einspeisegrenze);
+        if (!(g >= 0)) g = Infinity;
+        if (v.erz_einspeise_modus === 'prozent') g = Math.min(g, kWp * (Number(v.erz_einspeise_prozent) || 0) / 100);
+        return g;
+    }
+
+    var STUETZJAHRE = [1, 10, 20, 30];
+
+    /**
+     * Energiebilanz der Liegenschaft mit allen aktiven Teilanlagen: Jahr 1,
+     * Beiträge je Teilanlage (inkrementell: Bilanz ohne diese Anlage) und
+     * Neusimulation in Stützjahren für die Degradation.
+     */
+    function bilanzLiegenschaft(prof, anlagen, v, erzJahr1) {
+        var PV = root.PVCPV;
+        var sf = Number(v.erz_standortfaktor) || 1;
+        var grenze = einspeisegrenzeKW(v, erzJahr1.kWp);
+        var b = energiebilanz(prof.werte, prof.schrittH, erzJahr1.stunden, grenze, { reihen: true });
+        b.erzeugungQuelle = erzJahr1.quelle;
+        // Beiträge je Teilanlage: Gesamtbilanz minus Bilanz ohne diese Anlage
+        var aktiv = (anlagen || []).filter(function (a) { return a.aktiv; });
+        b.beitraege = erzJahr1.anlagen.map(function (r) {
+            var ohne = new Float64Array(erzJahr1.stunden.length);
+            for (var i = 0; i < ohne.length; i++) ohne[i] = Math.max(0, erzJahr1.stunden[i] - r.stunden[i]);
+            var kWpOhne = erzJahr1.kWp - (aktiv.filter(function (a) { return a.id === r.id; })[0] || { kWp: 0 }).kWp;
+            var bo = energiebilanz(prof.werte, prof.schrittH, ohne, einspeisegrenzeKW(v, kWpOhne));
+            return {
+                id: r.id, erzeugungKWh: r.ertragKWh,
+                eigenverbrauchKWh: b.eigenverbrauchKWh - bo.eigenverbrauchKWh,
+                einspeisungKWh: b.einspeisungKWh - bo.einspeisungKWh,
+                abregelungKWh: b.abregelungKWh - bo.abregelungKWh,
+                netzbezugMinusKWh: bo.netzbezugKWh - b.netzbezugKWh,
+                spitzeMinusKW: bo.spitzeNachherKW - b.spitzeNachherKW,
+                eigenverbrauchsquote: r.ertragKWh > 0 ? (b.eigenverbrauchKWh - bo.eigenverbrauchKWh) / r.ertragKWh : 0
+            };
+        });
+        // Degradation: Neusimulation in Stützjahren
+        b.verlauf = STUETZJAHRE.map(function (j) {
+            var e = j === 1 ? erzJahr1 : PV.erzeugung(anlagen, { standortfaktor: sf, betriebsjahr: j });
+            var bj = j === 1 ? b : energiebilanz(prof.werte, prof.schrittH, e.stunden, grenze);
+            return { jahr: j, erzeugungKWh: bj.erzeugungKWh, eigenverbrauchKWh: bj.eigenverbrauchKWh, einspeisungKWh: bj.einspeisungKWh,
+                abregelungKWh: bj.abregelungKWh, netzbezugKWh: bj.netzbezugKWh, spitzeNachherKW: bj.spitzeNachherKW };
+        });
+        return b;
+    }
+
+    /** Bilanzgrößen im Betriebsjahr n, linear zwischen den Stützjahren interpoliert. */
+    function bilanzImJahr(verlauf, n) {
+        var v = verlauf;
+        if (n <= v[0].jahr) return v[0];
+        for (var i = 0; i < v.length - 1; i++) {
+            if (n <= v[i + 1].jahr) {
+                var t = (n - v[i].jahr) / (v[i + 1].jahr - v[i].jahr), o = { jahr: n };
+                Object.keys(v[i]).forEach(function (k) { if (k !== 'jahr') o[k] = v[i][k] + t * (v[i + 1][k] - v[i][k]); });
+                return o;
+            }
+        }
+        var a = v[v.length - 2], z = v[v.length - 1], t2 = (n - a.jahr) / (z.jahr - a.jahr), o2 = { jahr: n };
+        Object.keys(z).forEach(function (k) { if (k !== 'jahr') o2[k] = Math.max(0, a[k] + t2 * (z[k] - a[k])); });
+        return o2;
+    }
+
     /**
      * Gesamtberechnung aus dem Zustand des Controllers. Wird mit jedem Issue
      * um weitere Ergebnisblöcke erweitert.
@@ -319,6 +466,32 @@
                 if (cacheE) { cacheE.erzKey = ekey; cacheE.erz = out.erzeugung; }
             }
         }
+        // Energiebilanz Last × Erzeugung, Netzkosten mit Anlage (#13)
+        if (out.erzeugung && prof.ok && out.erzeugung.anlagen.length) {
+            var bkey = [ekey, prof === (cacheE && cacheE.lg) ? cacheE.lgKey : (cacheE && cacheE.synthKey), v.lg_einspeisegrenze, v.erz_einspeise_modus, v.erz_einspeise_prozent].join('§');
+            var bil;
+            if (cacheE && cacheE.bilKey === bkey) bil = cacheE.bil;
+            else {
+                bil = bilanzLiegenschaft(prof, state.anlagen, v, out.erzeugung);
+                if (cacheE) { cacheE.bilKey = bkey; cacheE.bil = bil; }
+            }
+            out.bilanz = bil;
+            // Übergabe an die Netzkosten: Netzbezug und Spitze der Liegenschaft, um die Bilanzwirkung vermindert.
+            // Die Spitze wird im Verhältnis Profilspitze nachher/vorher skaliert (synthetisches Profil ≈ Eingabewert).
+            var lgK = out.liegenschaft;
+            var faktorSpitze = bil.spitzeVorherKW > 0 ? bil.spitzeNachherKW / bil.spitzeVorherKW : 1;
+            var mit = {
+                netzbezugKWh: Math.max(0, lgK.verbrauchKWh - bil.eigenverbrauchKWh),
+                hoechstleistungKW: lgK.peakKW * faktorSpitze
+            };
+            mit.benutzungsdauerH = benutzungsdauer(mit.netzbezugKWh, mit.hoechstleistungKW);
+            bil.mit = mit;
+            if (out.netz) {
+                out.netz.mit = mit;
+                out.netz.vergleich = root.PVCNetz.vergleich({ netzbezugKWh: lgK.verbrauchKWh, hoechstleistungKW: lgK.peakKW }, mit,
+                    out.netz.tarif, out.netz.umlagen, v.netz_msb);
+            }
+        }
         return out;
     }
 
@@ -336,6 +509,13 @@
         lastStatistik: lastStatistik,
         aktivesLastprofil: aktivesLastprofil,
         mulberry32: mulberry32,
+        energiebilanz: energiebilanz,
+        dauerlinie: dauerlinie,
+        mittlererTag: mittlererTag,
+        einspeisegrenzeKW: einspeisegrenzeKW,
+        STUETZJAHRE: STUETZJAHRE,
+        bilanzLiegenschaft: bilanzLiegenschaft,
+        bilanzImJahr: bilanzImJahr,
         computeAll: computeAll
     };
 
