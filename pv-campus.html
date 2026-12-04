@@ -174,7 +174,17 @@
                 <div id="tab-erzeugung" class="tab-content">
                     <h3>3. Erzeugung</h3>
                     <p class="pvc-intro">Teilanlagen mit eigener Ausrichtung, Ertrag am Referenzstandort Hannover.</p>
-                    <div class="pvc-placeholder">Eingaben folgen (#11, #12, #13).</div>
+
+                    <h4>Teilanlagen</h4>
+                    <div class="pvc-anlagen-toolbar pvc-no-report">
+                        <label>Typ
+                            <select id="pvc-anlage-neu-typ"></select>
+                        </label>
+                        <button type="button" class="btn-secondary" id="pvc-anlage-neu">＋ Teilanlage hinzufügen</button>
+                    </div>
+                    <div id="pvc-anlagen"></div>
+                    <h4>Übersicht</h4>
+                    <div id="pvc-anlagen-summe"></div>
                 </div>
 
                 <!-- TAB 4: SPEICHER -->
@@ -228,6 +238,7 @@
     <script src="pv_campus_data.js"></script>
     <script src="pv_campus_params.js"></script>
     <script src="pv_campus_netz.js"></script>
+    <script src="pv_campus_pv.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>

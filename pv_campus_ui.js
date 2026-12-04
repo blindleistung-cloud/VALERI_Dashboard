@@ -828,3 +828,181 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Erzeugung: Teilanlagen (#11)                                     */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, A = root.PVCPV;
+    var fmt = U.fmt, esc = U.esc;
+
+    function feldHTML(a, f) {
+        var cat = P.CATEGORIES[f.cat];
+        var v = a[f.key];
+        var attrs = ' data-anlage-id="' + esc(a.id) + '" data-akey="' + f.key + '"';
+        var input;
+        if (f.key === 'typ') {
+            input = '<select' + attrs + '>' + A.TYP_ORDER.map(function (k) {
+                return '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + esc(A.TYPEN[k].label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'select') {
+            input = '<select' + attrs + '>' + f.options.map(function (o) {
+                return '<option value="' + o.value + '"' + (o.value === v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'number') {
+            input = '<input type="number" inputmode="decimal" step="' + f.step + '" min="' + f.min + '" max="' + f.max + '" value="' + esc(v) + '"' + attrs + '>';
+        } else {
+            input = '<input type="text" value="' + esc(v) + '"' + attrs + '>';
+        }
+        return '<div class="pvc-field cat-' + f.cat + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + '>' +
+            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
+            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-ameta="' + f.key + '"></div></div>';
+    }
+
+    function abgeleitetHTML(a) {
+        var tf = A.teilflaechen(a);
+        var t = 'AC-Leistung ' + fmt(A.acLeistung(a), 1) + ' kW · Investition ' + fmt(A.investition(a)) + ' € (' + fmt(A.investition(a) / a.kWp) + ' €/kWp) · Betrieb ' +
+            fmt(a.betriebEURkWpa * a.kWp) + ' €/a';
+        if (tf.length > 1) {
+            t += ' · Ost-West: ' + tf.map(function (f) { return f.seite + ' ' + fmt(f.kWp, 1) + ' kWp (Azimut ' + fmt(f.azimut) + '°)'; }).join(', ');
+        } else {
+            t += ' · Ausrichtung ' + A.azimutText(a.azimut) + ', ' + fmt(a.neigung) + '° Neigung';
+        }
+        return t;
+    }
+
+    function karteHTML(a, i, n) {
+        var felder = A.FELDER.filter(function (f) {
+            if (f.key === 'investEURkWp') return a.investModus === 'kwp';
+            if (f.key === 'investGesamt') return a.investModus === 'gesamt';
+            return true;
+        });
+        return '<div class="pvc-anlage glass-card' + (a.aktiv ? '' : ' inaktiv') + '" data-anlage="' + esc(a.id) + '">' +
+            '<div class="pvc-anlage-kopf"><span class="pvc-anlage-nr">' + (i + 1) + '</span>' +
+            '<b class="pvc-anlage-titel">' + esc(a.name || A.TYPEN[a.typ].label) + '</b>' +
+            '<span class="pvc-muted">' + esc(A.TYPEN[a.typ].label) + ' · ' + fmt(a.kWp, 1) + ' kWp</span>' +
+            '<span class="pvc-anlage-aktionen">' +
+            '<label class="pvc-check pvc-no-report"><input type="checkbox" data-anlage-id="' + esc(a.id) + '" data-akey="aktiv"' + (a.aktiv ? ' checked' : '') + '> aktiv</label>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="hoch" data-id="' + esc(a.id) + '" title="nach oben"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="runter" data-id="' + esc(a.id) + '" title="nach unten"' + (i === n - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="kopie" data-id="' + esc(a.id) + '" title="duplizieren">⧉</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="loeschen" data-id="' + esc(a.id) + '" title="löschen">🗑</button>' +
+            (a.aktiv ? '' : '<span class="pvc-badge warn">inaktiv – nicht in der Berechnung</span>') +
+            '</span></div>' +
+            '<div class="pvc-fields">' + felder.map(function (f) { return feldHTML(a, f); }).join('') + '</div>' +
+            '<p class="pvc-muted pvc-anlage-abgeleitet">' + esc(abgeleitetHTML(a)) + '</p></div>';
+    }
+
+    function renderListe(state) {
+        var box = U.el('pvc-anlagen');
+        if (!box) return;
+        var sel = U.el('pvc-anlage-neu-typ');
+        if (sel && !sel.options.length) {
+            sel.innerHTML = A.TYP_ORDER.map(function (k) { return '<option value="' + k + '">' + esc(A.TYPEN[k].label) + '</option>'; }).join('');
+        }
+        var n = state.anlagen.length;
+        box.innerHTML = n ? state.anlagen.map(function (a, i) { return karteHTML(a, i, n); }).join('')
+            : '<div class="pvc-note">Noch keine Teilanlage angelegt. Typ wählen und „＋ Teilanlage hinzufügen“.</div>';
+        renderSumme(state, root.PVC.getResults && root.PVC.getResults());
+    }
+
+    /** Übersichtstabelle; Erträge ergänzt der Ertragsteil (#12) über U.anlagenSpalten. */
+    function renderSumme(state, results) {
+        var box = U.el('pvc-anlagen-summe');
+        if (!box) return;
+        var s = A.summen(state.anlagen);
+        var extra = (U.anlagenSpalten || []);
+        var html = '<table class="comparison-table pvc-netz-table"><thead><tr><th>#</th><th>Teilanlage</th><th>Typ</th><th>Leistung [kWp]</th><th>Neigung / Azimut</th>' +
+            extra.map(function (c) { return '<th>' + c.titel + '</th>'; }).join('') +
+            '<th>Investition [€]</th><th>Betrieb [€/a]</th></tr></thead><tbody>';
+        state.anlagen.forEach(function (a, i) {
+            html += '<tr' + (a.aktiv ? '' : ' class="pvc-vorjahr"') + '><td>' + (i + 1) + '</td><td>' + esc(a.name) + (a.aktiv ? '' : ' (inaktiv)') + '</td><td>' + esc(A.TYPEN[a.typ].label) + '</td>' +
+                '<td class="num">' + fmt(a.kWp, 1) + '</td><td class="num">' + fmt(a.neigung) + '° / ' + fmt(a.azimut) + '°' + (A.TYPEN[a.typ].ostWest ? ' (O/W)' : '') + '</td>' +
+                extra.map(function (c) { return '<td class="num">' + c.wert(a, results) + '</td>'; }).join('') +
+                '<td class="num">' + fmt(A.investition(a)) + '</td><td class="num">' + fmt(a.betriebEURkWpa * a.kWp) + '</td></tr>';
+        });
+        html += '<tr class="pvc-sum-row"><td></td><td colspan="2">Summe aktive Teilanlagen (' + s.aktiv + ' von ' + s.anzahl + ')</td><td class="num">' + fmt(s.kWp, 1) + '</td><td class="num">AC ' + fmt(s.kWac, 1) + ' kW</td>' +
+            extra.map(function (c) { return '<td class="num">' + (c.summe ? c.summe(state, results) : '') + '</td>'; }).join('') +
+            '<td class="num">' + fmt(s.investEUR) + '</td><td class="num">' + fmt(s.betriebEURa) + '</td></tr></tbody></table>' +
+            '<p class="pvc-chart-caption">Investition und Betriebskosten: ' + esc(A.QUELLE_INVEST) + '.</p>';
+        box.innerHTML = html;
+    }
+
+    function refreshKarte(state, id) {
+        var a = state.anlagen.filter(function (x) { return x.id === id; })[0];
+        var k = document.querySelector('.pvc-anlage[data-anlage="' + id + '"]');
+        if (!a || !k) return;
+        k.querySelector('.pvc-anlage-titel').textContent = a.name || A.TYPEN[a.typ].label;
+        k.querySelector('.pvc-anlage-kopf .pvc-muted').textContent = A.TYPEN[a.typ].label + ' · ' + fmt(a.kWp, 1) + ' kWp';
+        k.querySelector('.pvc-anlage-abgeleitet').textContent = abgeleitetHTML(a);
+        // abgeleitete Investitionsfelder nachführen
+        ['investEURkWp', 'investGesamt'].forEach(function (key) {
+            var inp = k.querySelector('[data-akey="' + key + '"]');
+            if (inp && document.activeElement !== inp) inp.value = a[key];
+        });
+        document.querySelectorAll('[data-anlage-id="' + id + '"][data-akey="kWp"]').forEach(function (inp) {
+            if (document.activeElement !== inp) inp.value = a.kWp;
+        });
+    }
+
+    function onInput(e) {
+        var t = e.target;
+        var id = t.getAttribute && t.getAttribute('data-anlage-id');
+        if (!id) return;
+        var key = t.getAttribute('data-akey');
+        if (t.type === 'text' && e.type === 'change') return;
+        if (t.type === 'number' && t.value === '') return;
+        if ((t.tagName === 'SELECT' || t.type === 'checkbox') && e.type === 'input') return; // nur change
+        var raw = t.type === 'checkbox' ? t.checked : t.value;
+        var res = root.PVC.updateAnlage(id, key, raw);
+        var meta = t.closest('.pvc-field') && t.closest('.pvc-field').querySelector('.pvc-meta');
+        if (meta) meta.innerHTML = res.ok ? '' : '<span class="pvc-err">' + esc(res.error) + '</span>';
+        if (t.closest('.pvc-field')) t.closest('.pvc-field').classList.toggle('is-invalid', !res.ok);
+        if (res.ok) {
+            refreshKarte(root.PVC.getState(), id);
+            renderSumme(root.PVC.getState(), root.PVC.getResults());
+        }
+    }
+
+    function onClick(e) {
+        var b = e.target.closest && e.target.closest('[data-anlage-aktion]');
+        if (b) {
+            var id = b.getAttribute('data-id'), act = b.getAttribute('data-anlage-aktion');
+            if (act === 'hoch') root.PVC.moveAnlage(id, -1);
+            else if (act === 'runter') root.PVC.moveAnlage(id, 1);
+            else if (act === 'kopie') root.PVC.duplicateAnlage(id);
+            else if (act === 'loeschen') root.PVC.deleteAnlage(id);
+            return;
+        }
+        if (e.target.id === 'pvc-anlage-neu') {
+            var a = root.PVC.addAnlage(U.el('pvc-anlage-neu-typ').value);
+            var k = document.querySelector('.pvc-anlage[data-anlage="' + a.id + '"]');
+            if (k && k.scrollIntoView) k.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    /** Stellschrauben-Panel: Leistung je aktiver Teilanlage. */
+    function panelExtra(state) {
+        var aktiv = state.anlagen.filter(function (a) { return a.aktiv; });
+        if (!aktiv.length) return '';
+        var cat = P.CATEGORIES.stellschraube;
+        return aktiv.map(function (a) {
+            return '<div class="pvc-field cat-stellschraube" style="--cat-color:' + cat.color + '"><label><span class="pvc-cat-dot"></span>PV ' + esc(a.name) +
+                ' <span class="pvc-unit">[kWp]</span></label><div class="pvc-input-row"><input type="number" step="1" min="0.1" value="' + esc(a.kWp) +
+                '" data-anlage-id="' + esc(a.id) + '" data-akey="kWp"></div><div class="pvc-meta">Teilanlage in Tab 3 · ' + esc(A.TYPEN[a.typ].label) + '</div></div>';
+        }).join('');
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('input', onInput);
+        document.addEventListener('change', onInput);
+        document.addEventListener('click', onClick);
+    }
+
+    U.panelExtras.push(panelExtra);
+    U.afterRenderInputs.push(renderListe);
+    U.renderers.push(function (state, results) { renderSumme(state, results); });
+    U.renderSummeAnlagen = renderSumme;
+    U.anlagenSpalten = U.anlagenSpalten || [];
+})(typeof globalThis !== 'undefined' ? globalThis : this);

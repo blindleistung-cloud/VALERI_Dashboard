@@ -35,11 +35,17 @@
             values: {},          // parameterId → Wert (nur Abweichungen von der Vorgabe)
             overrides: {},       // parameterId → { value, source, asOf } für überschriebene gesperrte Vorgabewerte
             sources: {},         // parameterId → { source, asOf } eigene Quellenangaben (z. B. VNB-Preisblatt)
-            anlagen: [],         // Teilanlagen (#11)
+            anlagen: beispielAnlagen(), // Teilanlagen (#11)
             lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
             szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
             ui: { activeTab: TABS[0] }
         };
+    }
+
+    /** Beispiel für den Start: eine Teilanlage, damit Ergebnisse sofort sichtbar sind. */
+    function beispielAnlagen() {
+        if (!root.PVCPV) return [];
+        return [root.PVCPV.createAnlage('schraegdach', { name: 'Dachfläche A (Beispiel)', kWp: 250 })];
     }
 
     /** Ergänzt fehlende Felder mit Vorgaben, verwirft unbekannte Strukturen nicht. */
@@ -49,7 +55,8 @@
         out.values = isPlainObject(s.values) ? s.values : {};
         out.overrides = isPlainObject(s.overrides) ? s.overrides : {};
         out.sources = isPlainObject(s.sources) ? s.sources : {};
-        out.anlagen = Array.isArray(s.anlagen) ? s.anlagen : [];
+        out.anlagen = Array.isArray(s.anlagen) ? s.anlagen.filter(isPlainObject) : [];
+        if (root.PVCPV) out.anlagen = out.anlagen.map(root.PVCPV.normalizeAnlage);
         out.lastgang = isPlainObject(s.lastgang) ? s.lastgang : null;
         out.szenarien = isPlainObject(s.szenarien) ? s.szenarien : d.szenarien;
         if (!isPlainObject(out.szenarien.worst)) out.szenarien.worst = {};
@@ -278,6 +285,63 @@
         afterParamChange(id);
     }
 
+    /* ---------- Teilanlagen (#11) ---------- */
+
+    function findeAnlage(id) {
+        for (var i = 0; i < state.anlagen.length; i++) if (state.anlagen[i].id === id) return i;
+        return -1;
+    }
+
+    function anlagenGeaendert(neuAufbauen) {
+        save();
+        if (neuAufbauen) renderAll();
+        scheduleRecalculate();
+    }
+
+    function addAnlage(typ) {
+        var a = root.PVCPV.createAnlage(typ || 'schraegdach', { name: 'Teilanlage ' + (state.anlagen.length + 1), ibnJahr: Number(root.PVCParams.getValue(state, 'preisjahr')) });
+        state.anlagen.push(a);
+        anlagenGeaendert(true);
+        return a;
+    }
+
+    function duplicateAnlage(id) {
+        var i = findeAnlage(id);
+        if (i < 0) return null;
+        var kopie = clone(state.anlagen[i]);
+        kopie.id = root.PVCPV.createAnlage(kopie.typ).id;
+        kopie.name = kopie.name + ' (Kopie)';
+        state.anlagen.splice(i + 1, 0, kopie);
+        anlagenGeaendert(true);
+        return kopie;
+    }
+
+    function deleteAnlage(id) {
+        var i = findeAnlage(id);
+        if (i < 0) return;
+        if (hasDOM && typeof confirm === 'function' && !confirm('Teilanlage „' + state.anlagen[i].name + '“ löschen?')) return;
+        state.anlagen.splice(i, 1);
+        anlagenGeaendert(true);
+    }
+
+    function moveAnlage(id, richtung) {
+        var i = findeAnlage(id), j = i + richtung;
+        if (i < 0 || j < 0 || j >= state.anlagen.length) return;
+        var a = state.anlagen[i];
+        state.anlagen[i] = state.anlagen[j];
+        state.anlagen[j] = a;
+        anlagenGeaendert(true);
+    }
+
+    /** Feld einer Teilanlage setzen; Typwechsel baut die Karte neu auf. */
+    function updateAnlage(id, key, raw) {
+        var i = findeAnlage(id);
+        if (i < 0) return { ok: false, error: 'Teilanlage nicht gefunden' };
+        var res = root.PVCPV.setFeld(state.anlagen[i], key, raw);
+        if (res.ok) anlagenGeaendert(key === 'typ' || key === 'investModus' || key === 'aktiv');
+        return res;
+    }
+
     /** Baut die Eingabefelder neu auf (nach Import/Reset). */
     function renderAll() {
         if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
@@ -335,7 +399,12 @@
         updateValue: updateValue,
         overrideParam: overrideParam,
         resetParam: resetParam,
-        updateSource: updateSource
+        updateSource: updateSource,
+        addAnlage: addAnlage,
+        duplicateAnlage: duplicateAnlage,
+        deleteAnlage: deleteAnlage,
+        moveAnlage: moveAnlage,
+        updateAnlage: updateAnlage
     };
 
     if (hasDOM && typeof document.addEventListener === 'function') {
