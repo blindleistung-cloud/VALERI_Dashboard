@@ -142,6 +142,163 @@
         return Math.abs(ku - ka) / ka;
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Rechenkern Netzentgelte, Umlagen und Steuern (#10)                  */
+    /* ------------------------------------------------------------------ */
+
+    var GRENZE_H = 2500;
+
+    /** Tarif {unter:{ap,lp}, ab:{ap,lp}, grenzeH} aus den Parameterwerten (AP ct/kWh, LP €/(kW·a)). */
+    function tarifAusParametern(v) {
+        var t = { unter: { ap: v.netz_ap_unter, lp: v.netz_lp_unter }, ab: { ap: v.netz_ap_ab, lp: v.netz_lp_ab }, grenzeH: GRENZE_H };
+        var ok = [t.unter.ap, t.unter.lp, t.ab.ap, t.ab.lp].every(function (x) { return typeof x === 'number' && isFinite(x); });
+        return ok ? t : null;
+    }
+
+    /** Umlagen und Steuern (ct/kWh) aus den Parameterwerten. */
+    function umlagenAusParametern(v) {
+        return {
+            stromsteuer: v.ul_stromsteuer, kwkg: v.ul_kwkg, offshore: v.ul_offshore,
+            aufschlagA: v.ul_aufschlag_a, aufschlagB: v.ul_aufschlag_b, staffelgrenzeKWh: v.ul_staffelgrenze,
+            konzession: v.ul_ka_sonder
+        };
+    }
+
+    /**
+     * Netzentgelt im Jahresleistungspreissystem.
+     * Benutzungsdauer h = Netzbezug / Jahreshöchstleistung; h < Grenze → Tarif „unter“
+     * (hoher AP, niedriger LP), h ≥ Grenze → Tarif „ab“.
+     * @returns {{benutzungsdauerH, stufe, ap, lp, arbeitEUR, leistungEUR, summeEUR}}
+     */
+    function calcGridCharges(netzbezugKWh, hoechstleistungKW, tarif) {
+        var G = tarif.grenzeH || GRENZE_H;
+        var E = Math.max(0, netzbezugKWh), P = Math.max(0, hoechstleistungKW);
+        var h = P > 0 ? E / P : 0;
+        var stufe = h >= G ? 'ab' : 'unter';
+        var t = tarif[stufe];
+        var arbeit = E * t.ap / 100;
+        var leistung = P * t.lp;
+        return {
+            netzbezugKWh: E, hoechstleistungKW: P,
+            benutzungsdauerH: h, stufe: stufe, ap: t.ap, lp: t.lp,
+            arbeitEUR: arbeit, leistungEUR: leistung, summeEUR: arbeit + leistung
+        };
+    }
+
+    /**
+     * Umlagen und Steuern auf den Netzbezug. Aufschlag für besondere Netznutzung:
+     * Kategorie A bis zur Staffelgrenze (1 GWh je Abnahmestelle), Kategorie B darüber.
+     */
+    function calcUmlagen(netzbezugKWh, u) {
+        var E = Math.max(0, netzbezugKWh);
+        var grenze = u.staffelgrenzeKWh;
+        var mengeA = Math.min(E, grenze), mengeB = Math.max(0, E - grenze);
+        var pos = {
+            stromsteuer: E * u.stromsteuer / 100,
+            kwkg: E * u.kwkg / 100,
+            offshore: E * u.offshore / 100,
+            aufschlagA: mengeA * u.aufschlagA / 100,
+            aufschlagB: mengeB * u.aufschlagB / 100,
+            konzession: E * u.konzession / 100
+        };
+        var summe = 0;
+        Object.keys(pos).forEach(function (k) { summe += pos[k]; });
+        return { mengeA: mengeA, mengeB: mengeB, positionen: pos, summeEUR: summe };
+    }
+
+    /** Grenzsatz der Umlagen/Steuern (ct/kWh) für die nächste eingesparte kWh. */
+    function umlagenGrenzsatz(netzbezugKWh, u) {
+        var aufschlag = netzbezugKWh > u.staffelgrenzeKWh ? u.aufschlagB : u.aufschlagA;
+        return u.stromsteuer + u.kwkg + u.offshore + u.konzession + aufschlag;
+    }
+
+    /** Alle netzbezugsabhängigen Kosten eines Jahres. */
+    function netzkosten(netzbezugKWh, hoechstleistungKW, tarif, u, msbEURa) {
+        var ne = calcGridCharges(netzbezugKWh, hoechstleistungKW, tarif);
+        var ul = calcUmlagen(netzbezugKWh, u);
+        var msb = Number(msbEURa) || 0;
+        return { netzentgelt: ne, umlagen: ul, msbEUR: msb, summeEUR: ne.summeEUR + ul.summeEUR + msb };
+    }
+
+    var BESTANDTEILE = [
+        { key: 'arbeit', label: 'Netzentgelt – Arbeitspreis', get: function (k) { return k.netzentgelt.arbeitEUR; } },
+        { key: 'leistung', label: 'Netzentgelt – Leistungspreis', get: function (k) { return k.netzentgelt.leistungEUR; } },
+        { key: 'stromsteuer', label: 'Stromsteuer', get: function (k) { return k.umlagen.positionen.stromsteuer; } },
+        { key: 'kwkg', label: 'KWKG-Umlage', get: function (k) { return k.umlagen.positionen.kwkg; } },
+        { key: 'offshore', label: 'Offshore-Netzumlage', get: function (k) { return k.umlagen.positionen.offshore; } },
+        { key: 'aufschlagA', label: 'Aufschlag besondere Netznutzung (Kat. A)', get: function (k) { return k.umlagen.positionen.aufschlagA; } },
+        { key: 'aufschlagB', label: 'Aufschlag besondere Netznutzung (Kat. B)', get: function (k) { return k.umlagen.positionen.aufschlagB; } },
+        { key: 'konzession', label: 'Konzessionsabgabe', get: function (k) { return k.umlagen.positionen.konzession; } },
+        { key: 'msb', label: 'Messstellenbetrieb', get: function (k) { return k.msbEUR; } }
+    ];
+
+    /**
+     * Vergleich ohne/mit Anlage: Kosten und Vorteil je Bestandteil sowie
+     * Netzentgelt-Vorteil je eingesparter kWh Netzbezug.
+     * @param {{netzbezugKWh, hoechstleistungKW}} ohne
+     * @param {{netzbezugKWh, hoechstleistungKW}} mit
+     */
+    function vergleich(ohne, mit, tarif, u, msbEURa) {
+        var ko = netzkosten(ohne.netzbezugKWh, ohne.hoechstleistungKW, tarif, u, msbEURa);
+        var km = netzkosten(mit.netzbezugKWh, mit.hoechstleistungKW, tarif, u, msbEURa);
+        var zeilen = BESTANDTEILE.map(function (b) {
+            var a = b.get(ko), c = b.get(km);
+            return { key: b.key, label: b.label, ohneEUR: a, mitEUR: c, vorteilEUR: a - c };
+        });
+        var eingespart = ohne.netzbezugKWh - mit.netzbezugKWh;
+        var vorteilNE = ko.netzentgelt.summeEUR - km.netzentgelt.summeEUR;
+        var vorteilUL = ko.umlagen.summeEUR - km.umlagen.summeEUR;
+        return {
+            ohne: ko, mit: km, zeilen: zeilen,
+            eingespartKWh: eingespart,
+            spitzeReduziertKW: ohne.hoechstleistungKW - mit.hoechstleistungKW,
+            vorteilEUR: ko.summeEUR - km.summeEUR,
+            vorteilNetzentgeltEUR: vorteilNE,
+            vorteilUmlagenEUR: vorteilUL,
+            netzentgeltVorteilCtJeKWh: eingespart > 0 ? vorteilNE / eingespart * 100 : null,
+            gesamtVorteilCtJeKWh: eingespart > 0 ? (ko.summeEUR - km.summeEUR) / eingespart * 100 : null,
+            tarifwechsel: ko.netzentgelt.stufe !== km.netzentgelt.stufe
+        };
+    }
+
+    /**
+     * Grenzwerte im aktuellen Zustand: Wert der nächsten eingesparten kWh und
+     * der nächsten kW Spitzenreduktion, Abstand zur 2.500-h-Grenze.
+     */
+    function grenzwerte(netzbezugKWh, hoechstleistungKW, tarif, u) {
+        var G = tarif.grenzeH || GRENZE_H;
+        var ne = calcGridCharges(netzbezugKWh, hoechstleistungKW, tarif);
+        var t = tarif[ne.stufe];
+        var grenzleistung = netzbezugKWh / G;
+        var netzbezugAnGrenze = G * hoechstleistungKW;
+        return {
+            stufe: ne.stufe,
+            benutzungsdauerH: ne.benutzungsdauerH,
+            grenzleistungKW: grenzleistung,                                   // P* = Netzbezug / 2.500 h
+            abstandLeistungKW: hoechstleistungKW - grenzleistung,              // > 0: so viel Spitzenreduktion bis zur Grenze (h steigt)
+            eigenverbrauchBisGrenzeKWh: netzbezugKWh - netzbezugAnGrenze,      // > 0: so viel weniger Netzbezug bis zur Grenze (h sinkt)
+            netzbezugAnGrenzeKWh: netzbezugAnGrenze,
+            naechsteKWEURa: t.lp,                                              // Wert der nächsten kW Spitzenreduktion
+            naechsteKWhNetzentgeltCt: t.ap,                                    // Netzentgelt-Anteil der nächsten kWh
+            naechsteKWhUmlagenCt: umlagenGrenzsatz(netzbezugKWh, u),           // Umlagen/Steuern zum Grenzsatz
+            naechsteKWhCt: t.ap + umlagenGrenzsatz(netzbezugKWh, u),
+            leistungspreisNachWechselEURa: tarif.unter.lp,                     // unterhalb der Grenze: nur noch LP „unter“
+            arbeitspreisNachWechselCt: tarif.unter.ap
+        };
+    }
+
+    /** Kostenkurve Netzentgelt über der Jahreshöchstleistung bei festem Netzbezug (Knick bei P*). */
+    function kostenkurve(netzbezugKWh, tarif, vonKW, bisKW, schritte) {
+        var out = [];
+        schritte = schritte || 100;
+        for (var i = 0; i <= schritte; i++) {
+            var p = vonKW + (bisKW - vonKW) * i / schritte;
+            if (p <= 0) continue;
+            out.push({ kw: p, eur: calcGridCharges(netzbezugKWh, p, tarif).summeEUR });
+        }
+        return out;
+    }
+
     var api = {
         REGELZONEN: REGELZONEN,
         LAENDER: LAENDER,
@@ -151,7 +308,18 @@
         durchschnitt: durchschnitt,
         regionalwerte: regionalwerte,
         quelltext: quelltext,
-        knickProbe: knickProbe
+        knickProbe: knickProbe,
+        GRENZE_H: GRENZE_H,
+        BESTANDTEILE: BESTANDTEILE,
+        tarifAusParametern: tarifAusParametern,
+        umlagenAusParametern: umlagenAusParametern,
+        calcGridCharges: calcGridCharges,
+        calcUmlagen: calcUmlagen,
+        umlagenGrenzsatz: umlagenGrenzsatz,
+        netzkosten: netzkosten,
+        vergleich: vergleich,
+        grenzwerte: grenzwerte,
+        kostenkurve: kostenkurve
     };
 
     root.PVCNetz = api;

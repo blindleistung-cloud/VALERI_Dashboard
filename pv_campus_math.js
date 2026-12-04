@@ -30,6 +30,8 @@
         var h = benutzungsdauer(verbrauchKWh, peakKW);
         var mittlereLast = verbrauchKWh / STUNDEN_JAHR;
         return {
+            verbrauchKWh: verbrauchKWh,
+            peakKW: peakKW,
             benutzungsdauerH: h,
             tarif: h >= G ? 'ab' : 'unter',
             abstandGrenzeH: h - G,
@@ -294,6 +296,18 @@
         } else {
             out.liegenschaft = liegenschaftKennzahlen(v.lg_verbrauch, v.lg_peak, v.lg_grundlast);
             out.liegenschaft.quelle = 'eingabe';
+        }
+        // Netzkosten heute (ohne Anlage): Netzentgelte, Umlagen, Steuern, Messstellenbetrieb (#10)
+        if (root.PVCNetz) {
+            var tarif = root.PVCNetz.tarifAusParametern(v);
+            var uml = root.PVCNetz.umlagenAusParametern(v);
+            if (tarif) {
+                out.netz = {
+                    tarif: tarif, umlagen: uml,
+                    ohne: root.PVCNetz.netzkosten(out.liegenschaft.verbrauchKWh, out.liegenschaft.peakKW, tarif, uml, v.netz_msb),
+                    grenzwerte: root.PVCNetz.grenzwerte(out.liegenschaft.verbrauchKWh, out.liegenschaft.peakKW, tarif, uml)
+                };
+            }
         }
         return out;
     }

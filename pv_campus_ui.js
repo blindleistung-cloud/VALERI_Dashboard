@@ -724,3 +724,107 @@
     U.netzHinweisHTML = hinweisHTML;
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2 – Netzkosten heute, Grenzwerte, Kostenkurve (#10)                  */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, N = root.PVCNetz;
+    var fmt = U.fmt, esc = U.esc;
+    var chart = null;
+
+    function eur(x) { return fmt(x, 0) + ' €'; }
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    function kostenTabelle(k, uml) {
+        var ne = k.netzentgelt, ul = k.umlagen;
+        var E = ne.netzbezugKWh;
+        var zeilen = [
+            ['Netzentgelt – Arbeitspreis', fmt(E) + ' kWh × ' + fmt(ne.ap, 3) + ' ct/kWh', ne.arbeitEUR],
+            ['Netzentgelt – Leistungspreis', fmt(ne.hoechstleistungKW, 1) + ' kW × ' + fmt(ne.lp, 2) + ' €/(kW·a)', ne.leistungEUR],
+            ['Stromsteuer', fmt(uml.stromsteuer, 3) + ' ct/kWh', ul.positionen.stromsteuer],
+            ['KWKG-Umlage', fmt(uml.kwkg, 3) + ' ct/kWh', ul.positionen.kwkg],
+            ['Offshore-Netzumlage', fmt(uml.offshore, 3) + ' ct/kWh', ul.positionen.offshore],
+            ['Aufschlag bes. Netznutzung – Kat. A', fmt(ul.mengeA) + ' kWh × ' + fmt(uml.aufschlagA, 3) + ' ct/kWh', ul.positionen.aufschlagA],
+            ['Aufschlag bes. Netznutzung – Kat. B', fmt(ul.mengeB) + ' kWh × ' + fmt(uml.aufschlagB, 3) + ' ct/kWh', ul.positionen.aufschlagB],
+            ['Konzessionsabgabe (Sondervertrag)', fmt(uml.konzession, 3) + ' ct/kWh', ul.positionen.konzession],
+            ['Messstellenbetrieb', 'je Jahr', k.msbEUR]
+        ];
+        return '<table class="comparison-table pvc-netz-table"><thead><tr><th>Bestandteil</th><th>Berechnung</th><th>€/a</th><th>ct/kWh</th></tr></thead><tbody>' +
+            zeilen.map(function (z) {
+                return '<tr><td>' + esc(z[0]) + '</td><td>' + esc(z[1]) + '</td><td class="num">' + eur(z[2]) + '</td><td class="num">' + (E > 0 ? fmt(z[2] / E * 100, 2) : '–') + '</td></tr>';
+            }).join('') +
+            '<tr class="pvc-sum-row"><td colspan="2">Summe netzbezugsabhängige Kosten (netto, ohne Energiebeschaffung)</td><td class="num">' + eur(k.summeEUR) +
+            '</td><td class="num">' + (E > 0 ? fmt(k.summeEUR / E * 100, 2) : '–') + '</td></tr></tbody></table>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-netz-kpis');
+        if (!box) return;
+        var nz = results.netz;
+        if (!nz) {
+            box.innerHTML = '';
+            U.el('pvc-netz-kosten').innerHTML = '<div class="pvc-note danger">Netzentgelte unvollständig – bitte Regelzone wählen bzw. VNB-Werte eintragen.</div>';
+            return;
+        }
+        var k = nz.ohne, g = nz.grenzwerte, ab = g.stufe === 'ab';
+        var lg = results.liegenschaft;
+        box.innerHTML =
+            kpi('Netzkosten heute', fmt(k.summeEUR), '€/a', 'davon Netzentgelt ' + eur(k.netzentgelt.summeEUR)) +
+            kpi('Benutzungsdauer', fmt(g.benutzungsdauerH), 'h/a', 'Tarif ' + (ab ? 'ab' : 'unter') + ' 2.500 h' + (lg.quelle === 'lastgang' ? ' · aus Lastgang' : ''), ab ? 'warn' : 'good') +
+            kpi('Grenzleistung P*', fmt(g.grenzleistungKW), 'kW', 'Netzbezug ÷ 2.500 h') +
+            kpi('Wert der nächsten kW Spitze', fmt(g.naechsteKWEURa, 2), '€/(kW·a)', ab ? 'Leistungspreis ab 2.500 h' : 'nur Leistungspreis unter 2.500 h') +
+            kpi('Wert der nächsten kWh', fmt(g.naechsteKWhCt, 2), 'ct/kWh', 'Netzentgelt ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' + Umlagen/Steuern ' + fmt(g.naechsteKWhUmlagenCt, 2) + ' (Grenzsatz)') +
+            kpi(ab ? 'Eigenverbrauch bis zur Grenze' : 'Spitzenreduktion bis zur Grenze',
+                ab ? fmt(g.eigenverbrauchBisGrenzeKWh) : fmt(g.abstandLeistungKW), ab ? 'kWh/a' : 'kW',
+                ab ? 'darunter gilt der Tarif unter 2.500 h' : 'darunter gilt wieder der Tarif ab 2.500 h');
+        U.el('pvc-netz-kosten').innerHTML = kostenTabelle(k, nz.umlagen);
+
+        var nar = U.el('pvc-netz-narrativ');
+        if (nar) {
+            var t = 'Mit ' + fmt(k.netzentgelt.netzbezugKWh) + ' kWh/a Netzbezug und ' + fmt(k.netzentgelt.hoechstleistungKW) + ' kW Jahreshöchstleistung liegt die Benutzungsdauer bei <b>' +
+                fmt(g.benutzungsdauerH) + ' h/a</b>; es gilt der Tarif <b>' + (ab ? 'ab' : 'unter') + ' 2.500 h</b>. ';
+            if (ab) {
+                t += 'Jede eingesparte kWh Netzbezug spart derzeit ' + fmt(g.naechsteKWhCt, 2) + ' ct (davon nur ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' ct Netzentgelt), jede kW weniger Spitze ' +
+                    fmt(g.naechsteKWEURa, 2) + ' €/a. Sinkt der Netzbezug – etwa durch PV-Eigenverbrauch – um mehr als ' + fmt(g.eigenverbrauchBisGrenzeKWh) +
+                    ' kWh/a, wird die 2.500-h-Grenze unterschritten: Dann steigt der Wert jeder weiteren kWh auf ' + fmt(g.arbeitspreisNachWechselCt, 2) +
+                    ' ct Netzentgelt, während eine kW Spitzenreduktion nur noch ' + fmt(g.leistungspreisNachWechselEURa, 2) + ' €/a bringt. ';
+            } else {
+                t += 'Jede eingesparte kWh spart derzeit ' + fmt(g.naechsteKWhCt, 2) + ' ct (davon ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' ct Netzentgelt). Peak Shaving lohnt sich wenig: ' +
+                    'Die ersten ' + fmt(g.abstandLeistungKW) + ' kW Spitzenreduktion bis zur Grenzleistung P* = ' + fmt(g.grenzleistungKW) + ' kW bringen nur ' +
+                    fmt(g.naechsteKWEURa, 2) + ' €/(kW·a), erst darunter ' + fmt(nz.tarif.ab.lp, 2) + ' €/(kW·a). ';
+            }
+            t += 'An der Grenze kosten beide Tarife etwa gleich viel – die Kostenkurve hat einen <b>Knick, keinen Sprung</b>.';
+            nar.innerHTML = t;
+        }
+
+        var canvas = U.el('pvc-netz-kurve');
+        if (!canvas || !root.Chart) return;
+        var E = k.netzentgelt.netzbezugKWh, Pk = k.netzentgelt.hoechstleistungKW;
+        var bis = Math.max(Pk, g.grenzleistungKW) * 1.3;
+        var kurve = N.kostenkurve(E, nz.tarif, Math.max(1, bis * 0.15), bis, 120).map(function (p) { return { x: p.kw, y: p.eur }; });
+        var ds = [
+            { label: 'Netzentgelt bei ' + fmt(E) + ' kWh/a', data: kurve, borderColor: '#38bdf8', pointRadius: 0, borderWidth: 2, fill: false },
+            { label: 'Ist', data: [{ x: Pk, y: k.netzentgelt.summeEUR }], borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 6, showLine: false },
+            { label: 'Grenzleistung P*', data: [{ x: g.grenzleistungKW, y: N.calcGridCharges(E, g.grenzleistungKW, nz.tarif).summeEUR }], borderColor: '#f472b6', backgroundColor: '#f472b6', pointRadius: 5, pointStyle: 'rectRot', showLine: false }
+        ];
+        var opts = U.chartOptions({ yTitle: 'Netzentgelt [€/a]', xTitle: 'Jahreshöchstleistung [kW]', unit: '€' });
+        opts.scales.x.type = 'linear';
+        opts.scales.x.ticks.callback = function (v) { return fmt(v); };
+        opts.interaction = { mode: 'nearest', intersect: false };
+        opts.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' kW'; };
+        if (chart) { chart.data.datasets = ds; chart.options = opts; chart.update('none'); }
+        else chart = new root.Chart(canvas.getContext('2d'), { type: 'line', data: { datasets: ds }, options: opts });
+        var cap = U.el('pvc-netz-kurve-caption');
+        if (cap) cap.textContent = 'Netzentgelt über der Jahreshöchstleistung bei gleichem Netzbezug. Links von P* (' + fmt(g.grenzleistungKW) +
+            ' kW) gilt der Tarif ab 2.500 h (steil: ' + fmt(nz.tarif.ab.lp, 2) + ' €/kW), rechts davon der Tarif unter 2.500 h (flach: ' + fmt(nz.tarif.unter.lp, 2) + ' €/kW). Knick, kein Sprung.';
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);

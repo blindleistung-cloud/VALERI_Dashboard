@@ -150,7 +150,20 @@
                     <div class="pvc-fields" data-param-group="netz.entgelte"></div>
                     <p class="pvc-muted">Benutzungsdauer = Netzbezug ÷ Jahreshöchstleistung (höchste ¼ h). Unter 2.500 h/a gilt der Tarif mit hohem Arbeits- und
                         niedrigem Leistungspreis, ab 2.500 h/a umgekehrt. An der Grenze kosten beide Tarife etwa gleich viel – die Kostenkurve hat dort einen
-                        <b>Knick, keinen Sprung</b>. Die Berechnung folgt mit #10.</p>
+                        <b>Knick, keinen Sprung</b>.</p>
+
+                    <h4>Netzkosten heute (ohne Anlage)</h4>
+                    <div class="pvc-kpis" id="pvc-netz-kpis"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div id="pvc-netz-kosten"></div>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-netz-kurve"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-netz-kurve-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-netz-narrativ"></div>
                     <details class="pvc-netz-details" id="pvc-netz-katalog-box" open>
                         <summary>Stichprobe des Netzentgelt-Katalogs</summary>
                         <div id="pvc-netz-katalog"></div>
