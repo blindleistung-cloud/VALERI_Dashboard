@@ -67,6 +67,7 @@ function runMonteCarlo() {
     const equityRatio = data.equity / 100;
     const debtRatio = data.debt / 100;
     const basePrice = data.basePrice;
+    const escalation = data.escalationMode || ValeriCore.ESCALATION.YEAR1_ESCALATED;
 
     const npvResults = new Float64Array(iterations);
     
@@ -86,9 +87,12 @@ function runMonteCarlo() {
 
         const wacc = (equityRatio * req) + (debtRatio * rdebt);
 
-        // Compute one iteration NPV
-        const npv = calculateNPVStreamLocal(invest, subsidy, ops, rev, save, basePrice, pinc, sinc, wacc, life);
-        npvResults[i] = npv;
+        // Kapitalwert einer Iteration über den gemeinsamen Barwert-Kern (valeri_core.js)
+        npvResults[i] = ValeriCore.npvStream({
+            invest: invest, subsidy: subsidy, opsCost: ops, otherRev: rev,
+            savings: save, basePrice: basePrice, priceInc: pinc, serviceInc: sinc,
+            rate: wacc, life: life, escalation: escalation, detail: false
+        }).npv;
     }
 
     // Identify descriptive statistics
@@ -241,22 +245,4 @@ function exportMCCSV() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-}
-
-// Duplicated local NPV engine for Monte Carlo MVP to avoid static hosting import complexities
-function calculateNPVStreamLocal(I0, Subsidy, OpsCost, OtherRev, E_save, P0, i_p, i_s, discount, T) {
-    let npv = -I0 + Subsidy;
-    const maxCalc = 20;
-    for (let t = 1; t <= maxCalc; t++) {
-        if (t <= T) {
-            const price = P0 * Math.pow(1 + i_p, t);
-            const savingsVolume = E_save * price;
-            const costs = OpsCost * Math.pow(1 + i_s, t);
-            const revs = OtherRev * Math.pow(1 + i_s, t);
-            const flow = savingsVolume - costs + revs;
-            const discFlow = flow / Math.pow(1 + discount, t);
-            npv += discFlow;
-        }
-    }
-    return npv;
 }

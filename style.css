@@ -149,7 +149,8 @@ label {
     font-size: 0.9rem;
 }
 
-input {
+input,
+select {
     width: 100%;
     padding: 0.8rem 1rem;
     background: rgba(15, 23, 42, 0.6);
@@ -160,7 +161,13 @@ input {
     transition: all 0.2s;
 }
 
-input:focus {
+select option {
+    background: var(--bg-color-2);
+    color: var(--text-main);
+}
+
+input:focus,
+select:focus {
     outline: none;
     border-color: var(--primary-color);
     box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);

@@ -1,0 +1,571 @@
+/*
+ * pv_campus.js – Controller des PV-Campus Analysators
+ *
+ * Aufgaben: Zustand halten, Eingaben lesen, unter `valeri_pvc_inputs`
+ * speichern, JSON-Export/-Import (mit schemaVersion und Migration),
+ * Tabs/Report-Ansicht steuern und die Berechnung anstoßen.
+ * Rechnen: pv_campus_math.js · Darstellen: pv_campus_ui.js
+ *
+ * Die Zustandsfunktionen (createDefaultState, migrateState, serialize …)
+ * greifen nicht auf das DOM zu und sind in Node testbar.
+ */
+(function (root) {
+    'use strict';
+
+    var STORAGE_KEY = 'valeri_pvc_inputs';
+    var SCHEMA_VERSION = 1;
+    var APP_ID = 'VALERI PV-Campus Analysator';
+    var TABS = ['tab-liegenschaft', 'tab-netz', 'tab-erzeugung', 'tab-speicher', 'tab-preise', 'tab-ergebnisse', 'tab-sensitivitaet'];
+
+    /* ------------------------------------------------------------------ */
+    /* Zustand (DOM-frei)                                                   */
+    /* ------------------------------------------------------------------ */
+
+    function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+    function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+
+    /**
+     * Vollständiger Ausgangszustand. `values` enthält nur vom Nutzer gesetzte
+     * Werte; fehlende Werte liefert die Parameterdefinition (pv_campus_params.js).
+     */
+    function createDefaultState() {
+        return {
+            schemaVersion: SCHEMA_VERSION,
+            values: {},          // parameterId → Wert (nur Abweichungen von der Vorgabe)
+            overrides: {},       // parameterId → { value, source, asOf } für überschriebene gesperrte Vorgabewerte
+            sources: {},         // parameterId → { source, asOf } eigene Quellenangaben (z. B. VNB-Preisblatt)
+            anlagen: [],         // Teilanlagen (#11)
+            lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
+            szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
+            ui: { activeTab: TABS[0] }
+        };
+    }
+
+    /** Ergänzt fehlende Felder mit Vorgaben, verwirft unbekannte Strukturen nicht. */
+    function normalizeState(s) {
+        var d = createDefaultState();
+        var out = Object.assign({}, d, s);
+        out.values = isPlainObject(s.values) ? s.values : {};
+        out.overrides = isPlainObject(s.overrides) ? s.overrides : {};
+        out.sources = isPlainObject(s.sources) ? s.sources : {};
+        out.anlagen = Array.isArray(s.anlagen) ? s.anlagen : [];
+        out.lastgang = isPlainObject(s.lastgang) ? s.lastgang : null;
+        out.szenarien = isPlainObject(s.szenarien) ? s.szenarien : d.szenarien;
+        if (!isPlainObject(out.szenarien.worst)) out.szenarien.worst = {};
+        if (!isPlainObject(out.szenarien.best)) out.szenarien.best = {};
+        out.ui = Object.assign({}, d.ui, isPlainObject(s.ui) ? s.ui : {});
+        if (TABS.indexOf(out.ui.activeTab) < 0) out.ui.activeTab = TABS[0];
+        out.schemaVersion = SCHEMA_VERSION;
+        return out;
+    }
+
+    /**
+     * Migrationen je Schemaversion: MIGRATIONS[n] hebt einen Zustand von
+     * Version n auf n+1. Bisher gibt es nur Version 1.
+     */
+    var MIGRATIONS = {};
+
+    function migrateState(raw) {
+        if (!isPlainObject(raw)) throw new Error('Ungültiges Format: kein JSON-Objekt.');
+        var s = clone(raw);
+        // Export-Hülle entfernen
+        if (isPlainObject(s.inputs) && s.app === APP_ID) s = s.inputs;
+        var v = s.schemaVersion === undefined ? 1 : Number(s.schemaVersion);
+        if (!isFinite(v) || v < 1) throw new Error('Ungültige schemaVersion: ' + s.schemaVersion);
+        if (v > SCHEMA_VERSION) {
+            throw new Error('Die Datei stammt aus einer neueren Version (schemaVersion ' + v + ', unterstützt: ' + SCHEMA_VERSION + ').');
+        }
+        while (v < SCHEMA_VERSION) {
+            if (!MIGRATIONS[v]) throw new Error('Keine Migration von schemaVersion ' + v + ' vorhanden.');
+            s = MIGRATIONS[v](s);
+            v++;
+        }
+        s.schemaVersion = v;
+        return normalizeState(s);
+    }
+
+    /** Exportformat: Hülle mit Kennung und Zeitstempel, darin der Zustand. */
+    function buildExport(state, now) {
+        return {
+            app: APP_ID,
+            schemaVersion: SCHEMA_VERSION,
+            exportedAt: (now || new Date()).toISOString(),
+            inputs: clone(state)
+        };
+    }
+
+    function serializeState(state) { return JSON.stringify(state); }
+
+    function deserializeState(text) { return migrateState(JSON.parse(text)); }
+
+    /* ------------------------------------------------------------------ */
+    /* Browser-Teil                                                        */
+    /* ------------------------------------------------------------------ */
+
+    var state = createDefaultState();
+    var results = null;
+    var listeners = [];
+    var hasDOM = typeof document !== 'undefined' && typeof document.getElementById === 'function';
+
+    function getState() { return state; }
+    function getResults() { return results; }
+
+    function setState(next, opts) {
+        state = normalizeState(next);
+        if (!opts || opts.save !== false) save();
+        recalculate();
+    }
+
+    function save() {
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, serializeState(state));
+        } catch (e) {
+            showStatus('Eingaben konnten nicht gespeichert werden: ' + e.message, 'error');
+        }
+    }
+
+    function load() {
+        try {
+            var raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+            if (raw) return deserializeState(raw);
+        } catch (e) {
+            showStatus('Gespeicherte Eingaben waren unlesbar und wurden ignoriert (' + e.message + ').', 'warn');
+        }
+        return createDefaultState();
+    }
+
+    /** Registriert eine Funktion, die nach jeder Neuberechnung aufgerufen wird. */
+    function onUpdate(fn) { listeners.push(fn); }
+
+    var recalcTimer = null;
+    function scheduleRecalculate() {
+        if (recalcTimer) clearTimeout(recalcTimer);
+        recalcTimer = setTimeout(function () { recalcTimer = null; recalculate(); }, 120);
+    }
+
+    function recalculate() {
+        try {
+            results = (root.PVCMath && root.PVCMath.computeAll) ? root.PVCMath.computeAll(state, root.PVC.context) : {};
+        } catch (e) {
+            console.error(e);
+            showStatus('Berechnung fehlgeschlagen: ' + e.message, 'error');
+            results = {};
+        }
+        for (var i = 0; i < listeners.length; i++) {
+            try { listeners[i](state, results); } catch (e) { console.error(e); }
+        }
+    }
+
+    function showStatus(msg, kind) {
+        if (!hasDOM) return;
+        var el = document.getElementById('pvc-status');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.className = 'pvc-status' + (msg ? ' visible ' + (kind || 'info') : '');
+        if (msg && kind !== 'error') {
+            clearTimeout(showStatus._t);
+            showStatus._t = setTimeout(function () { el.className = 'pvc-status'; el.textContent = ''; }, 6000);
+        }
+    }
+
+    function openTab(tabId) {
+        if (!hasDOM || TABS.indexOf(tabId) < 0) return;
+        if (document.body.classList.contains('report-mode')) return;
+        TABS.forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.classList.toggle('active', id === tabId);
+        });
+        document.querySelectorAll('#pvc-tabs .tab-link').forEach(function (b) {
+            b.classList.toggle('active', b.getAttribute('data-tab') === tabId);
+        });
+        if (state.ui.activeTab !== tabId) {
+            state.ui.activeTab = tabId;
+            save();
+        }
+        // Diagramme in vorher verborgenen Tabs neu vermessen
+        if (root.Chart && root.Chart.instances) {
+            Object.keys(root.Chart.instances).forEach(function (k) { root.Chart.instances[k].resize(); });
+        }
+    }
+
+    function toggleReportMode(on) {
+        if (!hasDOM) return;
+        document.body.classList.toggle('report-mode', !!on);
+        var cb = document.getElementById('pvc-report-toggle');
+        if (cb) cb.checked = !!on;
+        if (!on) openTab(state.ui.activeTab);
+        recalculate();
+    }
+
+    function downloadText(filename, text, mime) {
+        var blob = new Blob([text], { type: mime || 'text/plain' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    function exportJSON() {
+        var data = buildExport(state);
+        var date = data.exportedAt.slice(0, 10);
+        downloadText('valeri_pv_campus_' + date + '.json', JSON.stringify(data, null, 2), 'application/json');
+        showStatus('Eingaben exportiert (schemaVersion ' + SCHEMA_VERSION + ').', 'info');
+    }
+
+    function importJSON(event) {
+        var file = event && event.target && event.target.files && event.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function (e) {
+            try {
+                var next = deserializeState(e.target.result);
+                setState(next);
+                renderAll();
+                openTab(state.ui.activeTab);
+                showStatus('Eingaben aus „' + file.name + '“ geladen.', 'info');
+            } catch (err) {
+                showStatus('Import fehlgeschlagen: ' + err.message, 'error');
+            }
+        };
+        reader.readAsText(file);
+        event.target.value = '';
+    }
+
+    function resetAll() {
+        if (hasDOM && typeof confirm === 'function' && !confirm('Alle Eingaben des PV-Campus Analysators auf die Vorgabewerte zurücksetzen?')) return;
+        var tab = state.ui.activeTab;
+        state = createDefaultState();
+        state.ui.activeTab = tab;
+        save();
+        renderAll();
+        recalculate();
+        showStatus('Eingaben zurückgesetzt.', 'info');
+    }
+
+    /* ---------- Parameteränderungen aus der Oberfläche (#4) ---------- */
+
+    function afterParamChange(id) {
+        save();
+        // Abhängige Vorgaben (z. B. Umlagen je Preisjahr) mitaktualisieren
+        if (root.PVCUI && root.PVCUI.refreshAll) root.PVCUI.refreshAll(state);
+        scheduleRecalculate();
+    }
+
+    /** Wert aus einem Eingabefeld übernehmen. */
+    function updateValue(id, raw) {
+        var res = root.PVCParams.setValue(state, id, raw);
+        if (res.value !== null && res.value !== undefined) afterParamChange(id);
+        return res;
+    }
+
+    function overrideParam(id) {
+        root.PVCParams.startOverride(state, id);
+        afterParamChange(id);
+    }
+
+    function resetParam(id) {
+        root.PVCParams.resetValue(state, id);
+        afterParamChange(id);
+    }
+
+    function updateSource(id, source, asOf) {
+        root.PVCParams.setSource(state, id, source, asOf);
+        afterParamChange(id);
+    }
+
+    /** Baut die Eingabefelder neu auf (nach Import/Reset). */
+    function renderAll() {
+        if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
+    }
+
+    function init() {
+        state = load();
+        document.querySelectorAll('#pvc-tabs .tab-link').forEach(function (b) {
+            b.addEventListener('click', function () { openTab(b.getAttribute('data-tab')); });
+        });
+        if (root.PVCUI && root.PVCUI.init) root.PVCUI.init();
+        renderAll();
+        openTab(state.ui.activeTab);
+        recalculate();
+    }
+
+    root.PVC = {
+        STORAGE_KEY: STORAGE_KEY,
+        SCHEMA_VERSION: SCHEMA_VERSION,
+        APP_ID: APP_ID,
+        TABS: TABS,
+        context: { cache: {} },
+        createDefaultState: createDefaultState,
+        normalizeState: normalizeState,
+        migrateState: migrateState,
+        buildExport: buildExport,
+        serializeState: serializeState,
+        deserializeState: deserializeState,
+        getState: getState,
+        getResults: getResults,
+        setState: setState,
+        save: save,
+        onUpdate: onUpdate,
+        recalculate: recalculate,
+        scheduleRecalculate: scheduleRecalculate,
+        showStatus: showStatus,
+        openTab: openTab,
+        toggleReportMode: toggleReportMode,
+        downloadText: downloadText,
+        exportJSON: exportJSON,
+        importJSON: importJSON,
+        resetAll: resetAll,
+        renderAll: renderAll,
+        updateValue: updateValue,
+        overrideParam: overrideParam,
+        resetParam: resetParam,
+        updateSource: updateSource
+    };
+
+    if (hasDOM && typeof document.addEventListener === 'function') {
+        document.addEventListener('DOMContentLoaded', function () {
+            if (document.getElementById('pvc-form')) init();
+        });
+    }
+    if (typeof module !== 'undefined' && module.exports) module.exports = root.PVC;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Lastgang: Import, IndexedDB-Speicherung, Export (#6)                     */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var PVC = root.PVC;
+    if (!PVC) return;
+    var L = root.PVCLastgang;
+    var DB_NAME = 'valeri_pvc', STORE = 'zeitreihen', KEY = 'lastgang';
+
+    /* ---------- IndexedDB ---------- */
+    function openDB() {
+        return new Promise(function (resolve, reject) {
+            if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB nicht verfügbar')); return; }
+            var req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = function () { req.result.createObjectStore(STORE); };
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
+        });
+    }
+    function idb(mode, fn) {
+        return openDB().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                var tx = db.transaction(STORE, mode), st = tx.objectStore(STORE), req = fn(st);
+                tx.oncomplete = function () { db.close(); resolve(req && req.result); };
+                tx.onerror = tx.onabort = function () { db.close(); reject(tx.error); };
+            });
+        });
+    }
+
+    /* ---------- Kompression (gzip über CompressionStream, sonst unkomprimiert) ---------- */
+    function streamBytes(bytes, stream) {
+        return new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    }
+    function packen(werte) {
+        var raw = new Uint8Array(L.encode(werte).buffer);
+        if (typeof CompressionStream === 'undefined') return Promise.resolve({ format: 'roh', bytes: raw });
+        return streamBytes(raw, new CompressionStream('gzip')).then(function (b) { return { format: 'gzip', bytes: b }; });
+    }
+    function entpacken(pack) {
+        var p = pack.format === 'gzip' ? streamBytes(pack.bytes, new DecompressionStream('gzip')) : Promise.resolve(pack.bytes);
+        return p.then(function (b) {
+            var copy = new Uint8Array(b.length); copy.set(b);
+            return L.decode(new Int32Array(copy.buffer));
+        });
+    }
+    function inflateRaw(bytes) {
+        if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('Dieser Browser kann XLSX nicht entpacken – bitte als CSV speichern.'));
+        return streamBytes(bytes, new DecompressionStream('deflate-raw'));
+    }
+
+    function toBase64(bytes) {
+        var s = '';
+        for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return btoa(s);
+    }
+    function fromBase64(b64) {
+        var s = atob(b64), out = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+        return out;
+    }
+
+    function speichern(id, jahr, werte) {
+        return packen(werte).then(function (pack) {
+            return idb('readwrite', function (st) { return st.put({ id: id, jahr: jahr, format: pack.format, bytes: pack.bytes }, KEY); })
+                .then(function () { return pack; });
+        });
+    }
+
+    /** Lädt den gespeicherten Lastgang in PVC.context.lastgang. */
+    function laden() {
+        var s = PVC.getState();
+        if (!s.lastgang) { PVC.context.lastgang = null; return Promise.resolve(null); }
+        return idb('readonly', function (st) { return st.get(KEY); }).then(function (rec) {
+            if (!rec || rec.id !== s.lastgang.id) throw new Error('nicht gefunden');
+            return entpacken(rec).then(function (werte) {
+                PVC.context.lastgang = { id: rec.id, jahr: rec.jahr, werte: werte };
+                return PVC.context.lastgang;
+            });
+        }).catch(function (e) {
+            PVC.context.lastgang = null;
+            PVC.showStatus('Der gespeicherte Lastgang „' + s.lastgang.name + '“ ist in diesem Browser nicht vorhanden (' + e.message + '). Bitte erneut importieren.', 'warn');
+            return null;
+        });
+    }
+
+    /* ---------- Datei lesen ---------- */
+    function dateiLesen(file) {
+        return file.arrayBuffer().then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            if (bytes[0] === 0x50 && bytes[1] === 0x4b) return L.readXlsx(bytes, inflateRaw);       // „PK“ = ZIP/XLSX
+            var text = new TextDecoder('utf-8').decode(bytes);
+            if (text.indexOf('�') >= 0) text = new TextDecoder('windows-1252').decode(bytes);  // ANSI-Exporte
+            return L.parseCSV(text).rows;
+        });
+    }
+
+    /** Übernimmt Jahresverbrauch, Höchstleistung und Grundlast (skaliert) in Tab 1. */
+    function kennzahlenUebernehmen(stats, name) {
+        var s = PVC.getState(), P = root.PVCParams;
+        var quelle = 'Aus Lastgang „' + name + '“';
+        var heute = new Date().toISOString().slice(0, 10);
+        P.setValue(s, 'lg_verbrauch', Math.round(stats.energieKWh));
+        P.setValue(s, 'lg_peak', Math.round(stats.peakKW * 10) / 10);
+        P.setValue(s, 'lg_grundlast', Math.round(stats.grundlastKW * 10) / 10);
+        ['lg_verbrauch', 'lg_peak', 'lg_grundlast'].forEach(function (id) { P.setSource(s, id, quelle, heute); });
+    }
+
+    function importLastgang(file, opt) {
+        var t0 = Date.now();
+        PVC.showStatus('Lastgang „' + file.name + '“ wird eingelesen …', 'info');
+        return dateiLesen(file).then(function (rows) {
+            var res = L.processRows(rows, opt || {});
+            var stats = L.kennzahlen(res.werte, res.jahr);
+            var id = 'lg-' + Date.now().toString(36);
+            return speichern(id, res.jahr, res.werte).catch(function (e) {
+                res.hinweise.push('Speichern in IndexedDB fehlgeschlagen (' + e.message + ') – der Lastgang gilt nur bis zum Neuladen der Seite.');
+            }).then(function () {
+                var s = PVC.getState();
+                s.lastgang = {
+                    id: id, name: file.name, groesseBytes: file.size, importedAt: new Date().toISOString(), jahr: res.jahr,
+                    info: res.info, hinweise: res.hinweise,
+                    stats: { energieKWh: stats.energieKWh, peakKW: stats.peakKW, peakZeit: stats.peakZeit, grundlastKW: stats.grundlastKW, minKW: stats.minKW, benutzungsdauerH: stats.benutzungsdauerH }
+                };
+                delete s.values.lg_lastquelle;
+                kennzahlenUebernehmen(stats, file.name);
+                PVC.context.lastgang = { id: id, jahr: res.jahr, werte: res.werte };
+                PVC.context.cache = {};
+                PVC.setState(s);
+                PVC.renderAll();
+                PVC.showStatus('Lastgang eingelesen: ' + res.info.messwerte.toLocaleString('de-DE') + ' Werte in ' + ((Date.now() - t0) / 1000).toFixed(2).replace('.', ',') + ' s.', 'info');
+                return res;
+            });
+        }).catch(function (e) {
+            PVC.showStatus('Lastgang konnte nicht eingelesen werden: ' + e.message, 'error');
+            throw e;
+        });
+    }
+
+    function deleteLastgang() {
+        var s = PVC.getState();
+        if (!s.lastgang) return Promise.resolve();
+        if (typeof confirm === 'function' && !confirm('Gespeicherten Lastgang „' + s.lastgang.name + '“ löschen? Es wird dann mit dem synthetischen Profil gerechnet.')) return Promise.resolve();
+        return idb('readwrite', function (st) { return st.delete(KEY); }).catch(function () {}).then(function () {
+            s.lastgang = null;
+            ['lg_lastquelle', 'lg_lastgang_faktor', 'lg_lastgang_zusatz'].forEach(function (id) { root.PVCParams.resetValue(s, id); });
+            PVC.context.lastgang = null;
+            PVC.context.cache = {};
+            PVC.setState(s);
+            PVC.renderAll();
+            PVC.showStatus('Lastgang gelöscht.', 'info');
+        });
+    }
+
+    function applyLastgangKennzahlen() {
+        var r = PVC.getResults();
+        var s = PVC.getState();
+        if (!s.lastgang || !r || !r.lastprofilStat || r.lastprofil.quelle !== 'lastgang') return;
+        var st = r.lastprofilStat;
+        kennzahlenUebernehmen({ energieKWh: st.energieKWh, peakKW: st.peakKW, grundlastKW: st.grundlast5KW }, s.lastgang.name + (r.lastprofil.skaliert ? ' (skaliert)' : ''));
+        PVC.setState(s);
+        PVC.renderAll();
+        PVC.showStatus('Kennzahlen des Lastgangs in die Stammdaten übernommen.', 'info');
+    }
+
+    /* ---------- Export/Import mit Lastgang ---------- */
+    var baseBuildExport = PVC.buildExport;
+    var exportJSONBase = PVC.exportJSON;
+    PVC.exportJSON = function () {
+        var lg = PVC.context.lastgang;
+        if (!lg || !PVC.getState().lastgang) return exportJSONBase();
+        packen(lg.werte).then(function (pack) {
+            var data = baseBuildExport(PVC.getState());
+            data.lastgangDaten = { id: lg.id, jahr: lg.jahr, format: pack.format, base64: toBase64(pack.bytes) };
+            PVC.downloadText('valeri_pv_campus_' + data.exportedAt.slice(0, 10) + '.json', JSON.stringify(data, null, 2), 'application/json');
+            PVC.showStatus('Eingaben inkl. Lastgang exportiert.', 'info');
+        });
+    };
+
+    var importJSONBase = PVC.importJSON;
+    PVC.importJSON = function (event) {
+        var file = event && event.target && event.target.files && event.target.files[0];
+        if (!file) return;
+        file.text().then(function (text) {
+            var raw = JSON.parse(text);
+            var next = PVC.migrateState(raw);
+            var d = raw.lastgangDaten;
+            var schritt = Promise.resolve();
+            if (d && next.lastgang && d.id === next.lastgang.id) {
+                var pack = { format: d.format, bytes: fromBase64(d.base64) };
+                schritt = entpacken(pack).then(function (werte) {
+                    PVC.context.lastgang = { id: d.id, jahr: d.jahr, werte: werte };
+                    return idb('readwrite', function (st) { return st.put({ id: d.id, jahr: d.jahr, format: pack.format, bytes: pack.bytes }, KEY); }).catch(function () {});
+                });
+            } else {
+                PVC.context.lastgang = null;
+            }
+            return schritt.then(function () {
+                PVC.context.cache = {};
+                PVC.setState(next);
+                PVC.renderAll();
+                PVC.openTab(next.ui.activeTab);
+                if (next.lastgang && !PVC.context.lastgang) laden().then(PVC.recalculate);
+                PVC.showStatus('Eingaben aus „' + file.name + '“ geladen' + (d ? ' (inkl. Lastgang).' : '.'), 'info');
+            });
+        }).catch(function (err) {
+            PVC.showStatus('Import fehlgeschlagen: ' + err.message, 'error');
+        });
+        event.target.value = '';
+    };
+
+    var resetAllBase = PVC.resetAll;
+    PVC.resetAll = function () {
+        var had = PVC.getState().lastgang;
+        resetAllBase();
+        if (had && !PVC.getState().lastgang) {
+            PVC.context.lastgang = null; PVC.context.cache = {};
+            idb('readwrite', function (st) { return st.delete(KEY); }).catch(function () {});
+            PVC.recalculate();
+        }
+    };
+
+    PVC.importLastgang = importLastgang;
+    PVC.deleteLastgang = deleteLastgang;
+    PVC.applyLastgangKennzahlen = applyLastgangKennzahlen;
+    PVC.ladenLastgang = laden;
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('DOMContentLoaded', function () {
+            if (!document.getElementById('pvc-form')) return;
+            if (PVC.getState().lastgang) laden().then(function (lg) { if (lg) { PVC.context.cache = {}; PVC.recalculate(); } });
+        });
+    }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
