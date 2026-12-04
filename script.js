@@ -33,13 +33,14 @@ function setupNPVCurvePage() {
 function initNPVCurveChart(results) {
     const ctx = document.getElementById('npvCurveChart').getContext('2d');
 
-    // Helper to extract cumulative NPV stream (Year 0 to 15)
+    // Kumulierte Barwerte von Jahr 0 bis zur längsten Laufzeit
+    const horizon = getMaxLife(results);
     const getCurveData = (scen) => {
         const stream = results.cases[scen].cashFlows;
         const points = [];
         let lastValue = 0;
 
-        for (let t = 0; t <= 15; t++) {
+        for (let t = 0; t <= horizon; t++) {
             const entry = stream.find(x => x.year === t);
             if (entry) {
                 lastValue = entry.cum;
@@ -59,7 +60,7 @@ function initNPVCurveChart(results) {
     // Annotation Logic
     const getPaybackAnnotation = (scen, color, labelOffset) => {
         const pb = results.cases[scen].payback;
-        if (pb === null || pb > 15) return null;
+        if (pb === null || pb > horizon) return null;
 
         return {
             type: 'line',
@@ -102,7 +103,7 @@ function initNPVCurveChart(results) {
     const annWorst = getPaybackAnnotation('worst', '#f87171', 0);
     if (annWorst) annotations.lineWorst = annWorst;
 
-    const labels = Array.from({ length: 16 }, (_, i) => i);
+    const labels = Array.from({ length: horizon + 1 }, (_, i) => i);
 
     new Chart(ctx, {
         type: 'line',
@@ -343,8 +344,15 @@ function setupIndexPage() {
     }
 }
 
+function getEscalationMode() {
+    const sel = document.getElementById('escalation-mode');
+    return sel ? sel.value : ValeriCore.ESCALATION.YEAR1_ESCALATED;
+}
+
 function restoreInputs(data) {
     document.getElementById('base-price').value = data.basePrice;
+    const escSel = document.getElementById('escalation-mode');
+    if (escSel) escSel.value = data.escalationMode || ValeriCore.ESCALATION.YEAR1_ESCALATED;
     document.getElementById('equity-ratio').value = data.equity;
     document.getElementById('debt-ratio').value = data.debt;
 
@@ -440,6 +448,7 @@ function gatherCalculationData() {
     const scenarios = ['likely', 'worst', 'best'];
     const data = {
         basePrice: parseFloat(document.getElementById('base-price').value),
+        escalationMode: getEscalationMode(),
         equity: parseFloat(document.getElementById('equity-ratio').value),
         debt: parseFloat(document.getElementById('debt-ratio').value),
         scenarios: {}
@@ -476,32 +485,34 @@ function performCalculations(data) {
     };
 
     const scenarios = ['likely', 'worst', 'best'];
-    let maxLife = 0;
+    // Laufzeit wird nur durch T begrenzt (#3); Diagrammachse = längste Szenario-Laufzeit
+    const maxLife = Math.max(0, ...scenarios.map(scen => Math.floor(data.scenarios[scen].life || 0)));
+    const escalation = data.escalationMode || ValeriCore.ESCALATION.YEAR1_ESCALATED;
 
     scenarios.forEach(scen => {
         const sData = data.scenarios[scen];
         const life = sData.life;
-        if (life > maxLife) maxLife = life;
 
         // WACC string is "6.50%", we need 0.065 for math
-        // sData.wacc_disp is "6.50%"
-        let waccVal = parseFloat(sData.wacc_disp) / 100;
+        const waccVal = parseFloat(sData.wacc_disp) / 100;
 
-        const stream = calculateNPVStream(
-            sData.invest,
-            sData.subsidy,
-            sData.ops_cost,
-            sData.other_rev,
-            sData.savings,
-            data.basePrice,
-            sData.p_inc / 100,
-            sData.s_inc / 100,
-            waccVal,
-            life
-        );
+        const stream = ValeriCore.npvStream({
+            invest: sData.invest,
+            subsidy: sData.subsidy,
+            opsCost: sData.ops_cost,
+            otherRev: sData.other_rev,
+            savings: sData.savings,
+            basePrice: data.basePrice,
+            priceInc: sData.p_inc / 100,
+            serviceInc: sData.s_inc / 100,
+            rate: waccVal,
+            life: life,
+            escalation: escalation,
+            horizon: maxLife
+        });
 
         results.cases[scen] = {
-            npv: stream.finalNPV,
+            npv: stream.npv,
             payback: stream.payback,
             life: life,
             savings: sData.savings,
@@ -509,93 +520,25 @@ function performCalculations(data) {
             cashFlows: stream.cashFlows
         };
 
-        // Use chartPoints which now contains Annual Savings Volume
+        // Jährliches Einsparvolumen in € (null nach Laufzeitende)
         results.chartData.datasets[scen] = stream.chartPoints;
     });
 
-    for (let i = 1; i <= 15; i++) results.chartData.labels.push('Jahr ' + i);
+    for (let i = 1; i <= maxLife; i++) results.chartData.labels.push('Jahr ' + i);
 
     return results;
 }
 
-function calculateNPVStream(I0, Subsidy, OpsCost, OtherRev, E_save, P0, i_p, i_s, discount, T) {
-    let npv = -I0 + Subsidy;
-    let cumulative = -I0 + Subsidy;
-    let cumDiscounted = -I0 + Subsidy;
-
-    let paybackPeriod = null;
-    let prevCumDiscounted = cumDiscounted;
-
-    // For the chart, we now track "Annual Savings Volume in Euro"
-    // This is simply: Annual Savings (kWh) * Energy Price (€/kWh)
-    const chartPoints = [];
-    // Note: Volume is an annual flow, so it starts at t=1 (or we can put 0 for t=0, but chart usually shows years 1-20 for flow)
-
-    const cashFlows = [];
-    cashFlows.push({ year: 0, flow: cumulative, disc: cumDiscounted, cum: cumDiscounted });
-
-    if (cumDiscounted >= 0) paybackPeriod = 0;
-
-    const maxCalc = 20;
-
-    for (let t = 1; t <= maxCalc; t++) {
-        let flow = 0;
-        let discFlow = 0;
-        let savingsVolume = 0;
-
-        if (t <= T) {
-            const price = P0 * Math.pow(1 + i_p, t);
-            savingsVolume = E_save * price; // Volume: Savings €
-
-            const costs = OpsCost * Math.pow(1 + i_s, t);
-            const revs = OtherRev * Math.pow(1 + i_s, t);
-
-            flow = savingsVolume - costs + revs;
-            discFlow = flow / Math.pow(1 + discount, t);
-        }
-
-        npv += discFlow;
-        cumulative += flow;
-        cumDiscounted += discFlow;
-
-        // Push Annual Savings Volume for the chart
-        // If project ends, volume is null to break the line
-        if (t <= T) {
-            chartPoints.push(savingsVolume);
-        } else {
-            chartPoints.push(null);
-        }
-
-        if (t <= T) {
-            cashFlows.push({
-                year: t,
-                flow: flow,
-                disc: discFlow,
-                cum: cumDiscounted
-            });
-
-            if (paybackPeriod === null && cumDiscounted >= 0) {
-                // Dynamic Payback Calculation: using discounted values
-                const fraction = Math.abs(prevCumDiscounted) / discFlow;
-                paybackPeriod = (t - 1) + fraction;
-            }
-            prevCumDiscounted = cumDiscounted;
-        }
-    }
-
-    return {
-        finalNPV: npv,
-        payback: paybackPeriod,
-        chartPoints: chartPoints,
-        cashFlows: cashFlows
-    };
+/** Längste Laufzeit über alle Szenarien eines gespeicherten Ergebnisses. */
+function getMaxLife(results) {
+    return Math.max(0, ...['likely', 'worst', 'best'].map(scen => Math.floor((results.cases[scen] && results.cases[scen].life) || 0)));
 }
 
 
 /* --- UI UPDATING LOGIC --- */
 
 function updateIndexTable(results) {
-    const formatCurrency = (val) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(val);
+    const formatCurrency = (val) => ValeriCore.formatEUR(val);
 
     ['likely', 'worst', 'best'].forEach(scen => {
         const r = results.cases[scen];
@@ -636,7 +579,7 @@ function updateIndexTable(results) {
 }
 
 function updateKpiDashboard(results) {
-    const formatCurrency = (val) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(val);
+    const formatCurrency = (val) => ValeriCore.formatEUR(val);
     const formatNum = (val) => new Intl.NumberFormat('de-DE').format(val);
 
     const likely = results.cases.likely;
@@ -663,9 +606,9 @@ function updateKpiDashboard(results) {
 
     const setBar = (scen, role) => {
         const data = results.cases[scen];
-        const pb = data.payback || 15;
-
-        const maxScale = 15; // Chart width represents 15 years
+        // Balkenbreite = mindestens 15 Jahre, sonst längste Laufzeit
+        const maxScale = Math.max(15, getMaxLife(results));
+        const pb = data.payback || maxScale;
 
         const pbPct = Math.min((pb / maxScale) * 100, 100);
         const lifePct = Math.min((data.life / maxScale) * 100, 100);
@@ -731,7 +674,7 @@ function updateNPVNarrative(results) {
     const best = results.cases.best.npv;
     const worst = results.cases.worst.npv;
 
-    const formatCurrency = (val) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(val);
+    const formatCurrency = (val) => ValeriCore.formatEUR(val);
 
     let rank = 50;
     if (best !== worst) {
@@ -918,8 +861,9 @@ function exportCashFlowsToCSV() {
 
 function exportParametersToJSON() {
     const data = {};
-    const inputs = document.querySelectorAll('input');
+    const inputs = document.querySelectorAll('input, select');
     inputs.forEach(input => {
+        if (input.type === 'file') return;
         if (input.id) {
             data[input.id] = input.value;
         } else if (input.dataset.param) {

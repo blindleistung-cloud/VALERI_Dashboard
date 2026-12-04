@@ -26,6 +26,29 @@ The VALERI Dashboard is a web-based tool designed to calculate the economic valu
     *   Review the **Scenario Comparison Table** for NPV and Payback Period.
     *   Check the detailed year-by-year cash flow table for the Likely Case.
 
+## Rechenkern und Konventionen (`valeri_core.js`)
+
+Alle Seiten binden den gemeinsamen Barwert-Kern `valeri_core.js` als klassisches Script ein (globales Objekt `ValeriCore`, kein Build). Er enthält `npvStream()`, `discountFactor()`, `presentValueFactor()`, `annuity()`, `npv()`, `irr()`, `dynamicPayback()` sowie `formatEUR()`/`formatNumber()` (de-DE).
+
+- **Laufzeit:** Der Betrachtungszeitraum wird ausschließlich durch die Laufzeit *T* begrenzt (früher fest 20 Jahre). Diagrammachsen richten sich nach der längsten Szenario-Laufzeit.
+- **Abzinsung:** nachschüssig, Zahlungen des Jahres *t* werden mit (1 + r)<sup>t</sup> abgezinst; Investition und Förderung fallen in *t* = 0 an.
+- **Eskalations-Exponent (Preissteigerung):** wählbar auf der Startseite unter „Gemeinsame Parameter“.
+  - `t` – *Jahr 1 bereits gesteigert*: Preis<sub>t</sub> = P<sub>0</sub> · (1 + i)<sup>t</sup>. Bisheriges Verfahren des Dashboards und Standard, damit bestehende Ergebnisse unverändert bleiben.
+  - `t-1` – *Jahr 1 zum Basispreis*: Preis<sub>t</sub> = P<sub>0</sub> · (1 + i)<sup>t−1</sup>. Entspricht den gängigen Vorlagen für Wirtschaftlichkeitsuntersuchungen (WU nach § 7 BHO); der PV-Campus Analysator verwendet diese Konvention.
+  
+  Die Konvention gilt für Energiepreis, Betriebskosten und sonstige Erträge gleichermaßen und wird in den gespeicherten Eingaben (`escalationMode`) mitgeführt, auch für die Monte-Carlo-Simulation.
+- **Dynamische Amortisation:** erstes Jahr, in dem der kumulierte Barwert ≥ 0 ist, linear innerhalb des Jahres interpoliert.
+
+## Tests
+
+Rechentests laufen ohne Abhängigkeiten mit Node.js:
+
+```bash
+node tests/run.js
+```
+
+Der Regressionstest vergleicht den neuen Kern mit einer eingefrorenen Kopie des alten Startseiten-Kerns (`tests/fixtures/legacy_npv.js`): Bei Laufzeiten ≤ 20 Jahre müssen Kapitalwert, Amortisation und Zahlungsreihe identisch bleiben.
+
 ## Technologies
 
 - **HTML5**: Semantic structure.
