@@ -147,3 +147,21 @@ body.report-mode .pvc-kpi .k-value { color: #000 !important; }
 body.report-mode .pvc-narrative, body.report-mode .pvc-chart-caption, body.report-mode .pvc-kpi .k-label, body.report-mode .pvc-kpi .k-sub { color: #000; }
 body.report-mode .pvc-chart-box { background: #fff; border: 1px solid #ddd; page-break-inside: avoid; }
 @media print { .pvc-chart-box { page-break-inside: avoid; } }
+
+/* ---------- Lastgang (#6) ---------- */
+.pvc-import-row { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; margin: 0.5rem 0 1rem; }
+.pvc-import-row label { margin: 0; font-size: 0.8rem; }
+.pvc-import-row select { padding: 0.45rem 0.6rem; font-size: 0.85rem; width: auto; min-width: 10rem; }
+.pvc-file-btn { flex: none; cursor: pointer; display: inline-block; padding: 0.6rem 1.1rem; margin: 0 !important; color: var(--text-main) !important; font-size: 0.9rem !important; }
+.pvc-two-col { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1.5rem; }
+@media (max-width: 900px) { .pvc-two-col { grid-template-columns: 1fr; } }
+.pvc-heatmap-box { background: rgba(0, 0, 0, 0.15); border-radius: 12px; padding: 0.5rem; margin-top: 0.75rem; }
+.pvc-heatmap-box canvas { width: 100%; height: auto; display: block; }
+.pvc-top10 { width: 100%; font-size: 0.85rem; }
+.pvc-top10 td, .pvc-top10 th { padding: 0.35rem 0.5rem !important; }
+.pvc-btn-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+.pvc-btn-row .btn-secondary { flex: none; font-size: 0.85rem; padding: 0.5rem 0.9rem; }
+.pvc-hinweise { margin: 0.25rem 0 0 1.2rem; }
+.pvc-hinweise li { margin: 0.15rem 0; }
+body.report-mode .pvc-heatmap-box { background: #fff; border: 1px solid #ddd; page-break-inside: avoid; }
+body.report-mode .pvc-btn-row { display: none; }

@@ -163,6 +163,31 @@
             source: 'Modellannahme – Wochenmuster Dienstbetrieb werktags, Wochenende/Feiertage, Sommer/Winter', asOf: HEUTE_DATEN,
             help: 'Form des synthetischen Lastprofils, solange kein gemessener Lastgang vorliegt. Skaliert auf Jahresverbrauch, Höchstleistung und Grundlast.'
         },
+        {
+            id: 'lg_lastquelle', group: 'lg.lastgang', label: 'Rechnen mit', type: 'select', category: 'annahme',
+            default: function (s) { return s && s.lastgang ? 'lastgang' : 'synthetisch'; },
+            options: [
+                { value: 'lastgang', label: 'gemessenem Lastgang (¼ h)' },
+                { value: 'synthetisch', label: 'synthetischem Lastprofil (1 h)' }
+            ],
+            relevant: function (s) { return !!(s && s.lastgang); },
+            source: 'Wahl der Datengrundlage', asOf: HEUTE_DATEN,
+            help: 'Mit dem gemessenen Lastgang werden Eigenverbrauch, Netzspitze und Peak Shaving belastbar bestimmt.'
+        },
+        {
+            id: 'lg_lastgang_faktor', group: 'lg.lastgang', label: 'Skalierung Lastgang', unit: '%', type: 'number',
+            step: 1, min: 0, max: 500, category: 'stellschraube', default: 100,
+            relevant: function (s) { return !!(s && s.lastgang); },
+            source: 'Szenario künftiger Verbrauch (z. B. Wärmepumpen, E-Mobilität)', asOf: HEUTE_DATEN,
+            help: 'Multipliziert jeden Viertelstundenwert. 110 % bilden z. B. einen pauschalen Mehrverbrauch von 10 % ab.'
+        },
+        {
+            id: 'lg_lastgang_zusatz', group: 'lg.lastgang', label: 'Zusätzliche Dauerlast', unit: 'kW', type: 'number',
+            step: 1, min: -100000, max: 100000, category: 'stellschraube', default: 0,
+            relevant: function (s) { return !!(s && s.lastgang); },
+            source: 'Szenario künftiger Verbrauch', asOf: HEUTE_DATEN,
+            help: 'Konstante Zusatzlast in jeder Viertelstunde (z. B. neue Server, Grundlast einer Wärmepumpe). Negative Werte senken die Last.'
+        },
         /* ---------- Tab 5: Preisjahr, Steuern und Umlagen ---------- */
         {
             id: 'preisjahr', group: 'preise.jahr', label: 'Preisjahr', unit: '', type: 'select', category: 'annahme',
@@ -191,6 +216,7 @@
         'lg.last': { label: 'Liegenschaft – Verbrauch und Leistung', tab: 'tab-liegenschaft' },
         'lg.anschluss': { label: 'Liegenschaft – Netzanschluss', tab: 'tab-liegenschaft' },
         'lg.profil': { label: 'Liegenschaft – Lastprofil', tab: 'tab-liegenschaft' },
+        'lg.lastgang': { label: 'Liegenschaft – gemessener Lastgang', tab: 'tab-liegenschaft' },
         'preise.jahr': { label: 'Preisjahr', tab: 'tab-preise' },
         'preise.umlagen': { label: 'Steuern und Umlagen', tab: 'tab-preise' }
     };
@@ -350,6 +376,12 @@
         return { source: resolve(p.source, state) || NUTZER, asOf: resolve(p.asOf, state) || '', eigen: false };
     }
 
+    /** Parameter ohne Bedeutung im aktuellen Zustand (z. B. Lastgang-Skalierung ohne Lastgang) werden ausgeblendet. */
+    function isRelevant(state, id) {
+        var p = def(id);
+        return typeof p.relevant === 'function' ? !!p.relevant(state) : true;
+    }
+
     function byGroup(group) { return PARAMS.filter(function (p) { return p.group === group; }); }
     function byCategory(cat) { return PARAMS.filter(function (p) { return p.category === cat; }); }
 
@@ -385,7 +417,7 @@
 
     /** Zeilen für die Parametertabelle im Report: jeder Wert mit Kategorie, Quelle und Stand. */
     function reportRows(state, filter) {
-        return PARAMS.filter(function (p) { return (!filter || filter(p)) && p.report !== false; }).map(function (p) {
+        return PARAMS.filter(function (p) { return (!filter || filter(p)) && p.report !== false && isRelevant(state, p.id); }).map(function (p) {
             var src = getSource(state, p.id);
             var status = getStatus(state, p.id);
             return {
@@ -439,6 +471,7 @@
         getStatus: getStatus,
         getSource: getSource,
         byGroup: byGroup,
+        isRelevant: isRelevant,
         byCategory: byCategory,
         displayValue: displayValue,
         decimalsFromStep: decimalsFromStep,

@@ -78,7 +78,53 @@
                     <div id="pvc-lg-profil-hinweis"></div>
                     <div class="pvc-chart-box"><canvas id="pvc-lg-woche-chart"></canvas></div>
                     <p class="pvc-chart-caption" id="pvc-lg-woche-caption"></p>
-                    <div id="pvc-lastgang-section"></div>
+
+                    <h4>Gemessener Lastgang (RLM, ¼ h)</h4>
+                    <p class="pvc-intro">CSV- oder XLSX-Export des Netzbetreibers bzw. Energiemanagements einlesen. Die Datei wird nur lokal im Browser verarbeitet und in IndexedDB gespeichert.</p>
+                    <div class="pvc-import-row pvc-no-report">
+                        <label class="pvc-file-btn btn-secondary">📂 Lastgang einlesen …
+                            <input type="file" id="pvc-lg-file" accept=".csv,.txt,.xlsx,text/csv" hidden>
+                        </label>
+                        <label>Einheit
+                            <select id="pvc-lg-opt-unit">
+                                <option value="auto">automatisch</option>
+                                <option value="kW">kW (Leistungsmittelwert)</option>
+                                <option value="kWh">kWh je Intervall</option>
+                            </select>
+                        </label>
+                        <label>Zeitstempel kennzeichnet
+                            <select id="pvc-lg-opt-stamp">
+                                <option value="auto">automatisch</option>
+                                <option value="start">Beginn des Intervalls</option>
+                                <option value="end">Ende des Intervalls</option>
+                            </select>
+                        </label>
+                        <label>Zeitangaben
+                            <select id="pvc-lg-opt-zone">
+                                <option value="auto">automatisch</option>
+                                <option value="lokal">Ortszeit mit Sommerzeit</option>
+                                <option value="mez">MEZ ohne Umstellung</option>
+                                <option value="utc">UTC</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="pvc-lg-info"></div>
+                    <div class="pvc-lastgang-detail" id="pvc-lg-detail" hidden>
+                        <div class="pvc-fields" data-param-group="lg.lastgang"></div>
+                        <div class="pvc-two-col">
+                            <div>
+                                <h4>Jahresdauerlinie</h4>
+                                <div class="pvc-chart-box"><canvas id="pvc-lg-dauer-chart"></canvas></div>
+                            </div>
+                            <div>
+                                <h4>Top-10-Tagesspitzen</h4>
+                                <div id="pvc-lg-top10"></div>
+                            </div>
+                        </div>
+                        <h4>Heatmap Tag × Uhrzeit</h4>
+                        <div class="pvc-heatmap-box"><canvas id="pvc-lg-heatmap" width="1180" height="360"></canvas></div>
+                        <p class="pvc-chart-caption">Viertelstundenleistung über das Jahr (x: Tag, y: Uhrzeit MEZ). Helle Farben = hohe Last.</p>
+                    </div>
                 </div>
 
                 <!-- TAB 2: STANDORT & NETZ -->
@@ -144,6 +190,7 @@
     <script src="valeri_core.js"></script>
     <script src="pv_campus_params.js"></script>
     <script src="pv_campus_math.js"></script>
+    <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>
     <script src="pv_campus_ui.js"></script>
 </body>

@@ -67,7 +67,7 @@ test('Report-Zeilen: jeder Wert mit Kategorie, Quelle, Stand und Status', () => 
     P.startOverride(s, 'ul_ka_sonder');
     P.setValue(s, 'ul_ka_sonder', 0.2);
     const rows = P.reportRows(s);
-    assert.strictEqual(rows.length, P.PARAMS.filter(p => p.report !== false).length);
+    assert.strictEqual(rows.length, P.PARAMS.filter(p => p.report !== false && P.isRelevant(s, p.id)).length);
     for (const r of rows) {
         assert.ok(r.categoryLabel && r.source && r.asOf, r.id);
     }

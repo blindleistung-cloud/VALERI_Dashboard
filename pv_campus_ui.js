@@ -164,7 +164,7 @@
     function renderStellschraubenPanel(state) {
         var box = el('pvc-stellschrauben-fields');
         if (!box) return;
-        var list = P.byCategory('stellschraube').filter(function (p) { return !p.hidden && p.panel !== false; });
+        var list = P.byCategory('stellschraube').filter(function (p) { return !p.hidden && p.panel !== false && P.isRelevant(state, p.id); });
         var html = list.map(function (p) { return fieldHTML(state, p, { mirror: true }); }).join('');
         var extras = (root.PVCUI.panelExtras || []).map(function (fn) { return fn(state) || ''; }).join('');
         box.innerHTML = (html || extras) ? html + extras
@@ -429,4 +429,159 @@
     };
 
     U.renderers.push(renderKennzahlen, renderWoche);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 1 – gemessener Lastgang (#6)                                         */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, L = root.PVCLastgang;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var lastHeatKey = null;
+
+    function bindImport() {
+        var inp = U.el('pvc-lg-file');
+        if (!inp || inp._bound) return;
+        inp._bound = true;
+        inp.addEventListener('change', function () {
+            var f = inp.files && inp.files[0];
+            if (!f) return;
+            var opt = { unit: U.el('pvc-lg-opt-unit').value, stamp: U.el('pvc-lg-opt-stamp').value, zone: U.el('pvc-lg-opt-zone').value };
+            root.PVC.importLastgang(f, opt).catch(function () {}).then(function () { inp.value = ''; });
+        });
+    }
+
+    function infoHTML(state, results) {
+        var lg = state.lastgang;
+        if (!lg) {
+            return '<div class="pvc-note">Noch kein Lastgang importiert. Erwartet wird ein Jahr mit 35.040 Viertelstundenwerten (Zeitstempel + kW oder kWh je ¼ h); ' +
+                'Trennzeichen, Dezimalkomma, Zeitumstellung, Lücken und Duplikate werden automatisch erkannt.</div>';
+        }
+        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang';
+        var st = aktiv ? results.lastprofilStat : null;
+        var i = lg.info || {};
+        var html = '<div class="pvc-kpis">' +
+            kpi('Datei', esc(lg.name), '', 'eingelesen ' + esc(new Date(lg.importedAt).toLocaleString('de-DE')) + ' · Jahr ' + lg.jahr) +
+            kpi('Messwerte', fmt(i.messwerte), '', 'Raster ' + i.rasterMin + ' min · ' + esc(i.einheit) + ' · Abdeckung ' + fmt((i.abdeckung || 0) * 100, 1) + ' %') +
+            kpi('Jahresverbrauch', fmt(st ? st.energieKWh : lg.stats.energieKWh), 'kWh/a', aktiv && results.lastprofil.skaliert ? 'skaliert' : 'gemessen') +
+            kpi('Höchstleistung', fmt(st ? st.peakKW : lg.stats.peakKW, 1), 'kW', st ? esc(L.formatSlot(results.lastprofil.jahr, st.peakIndex)) + ' (MEZ)' : esc(lg.stats.peakZeit)) +
+            kpi('Grundlast (5-%-Quantil)', fmt(st ? st.grundlast5KW : lg.stats.grundlastKW, 1), 'kW', 'Minimum ' + fmt(st ? st.minKW : lg.stats.minKW, 1) + ' kW') +
+            kpi('Benutzungsdauer', fmt(st ? st.benutzungsdauerH : lg.stats.benutzungsdauerH), 'h/a', 'Verbrauch ÷ höchste ¼ h') +
+            '</div>';
+        html += '<p class="pvc-muted">Erkannt: Zeitspalte „' + esc(i.spalten && i.spalten.zeit) + '“, Wertspalte „' + esc(i.spalten && i.spalten.wert) + '“, Zeitstempel = ' +
+            (i.stempel === 'end' ? 'Intervallende' : 'Intervallbeginn') + ', ' + esc(i.zoneText) + '. Alle Zeiten in MEZ ohne Sommerzeit.</p>';
+        if (lg.hinweise && lg.hinweise.length) {
+            html += '<div class="pvc-note warn"><b>Hinweise zur Datenaufbereitung</b><ul class="pvc-hinweise">' +
+                lg.hinweise.map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') + '</ul></div>';
+        }
+        if (!root.PVC.context.lastgang) {
+            html += '<div class="pvc-note danger">Die Messwerte sind in diesem Browser nicht (mehr) gespeichert – bitte die Datei erneut einlesen. Bis dahin wird mit dem synthetischen Profil gerechnet.</div>';
+        }
+        html += '<div class="pvc-btn-row">' +
+            '<button type="button" class="btn-secondary" onclick="PVC.applyLastgangKennzahlen()" title="Jahresverbrauch, Höchstleistung und Grundlast des (skalierten) Lastgangs in die Felder oben übernehmen">⤴ Kennzahlen in Stammdaten übernehmen</button>' +
+            '<button type="button" class="btn-secondary" onclick="PVC.deleteLastgang()">🗑 Lastgang löschen</button></div>';
+        return html;
+    }
+
+    function kpi(label, value, unit, sub) {
+        return '<div class="pvc-kpi"><div class="k-label">' + esc(label) + '</div><div class="k-value" style="font-size:1.1rem">' + value +
+            (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' + (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    /* Farbskala (plasma-ähnlich) */
+    var STOPS = [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]];
+    function farbe(t) {
+        t = Math.max(0, Math.min(1, t)) * (STOPS.length - 1);
+        var i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i, a = STOPS[i], b = STOPS[i + 1];
+        return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+    }
+
+    function drawHeatmap(canvas, werte, jahr) {
+        var ctx = canvas.getContext('2d');
+        var W = canvas.width, H = canvas.height, ml = 44, mb = 24, mt = 6, mr = 110;
+        var pw = W - ml - mr, ph = H - mb - mt;
+        var rep = document.body.classList.contains('report-mode');
+        ctx.clearRect(0, 0, W, H);
+        var min = Infinity, max = -Infinity;
+        for (var i = 0; i < werte.length; i++) { if (werte[i] < min) min = werte[i]; if (werte[i] > max) max = werte[i]; }
+        var img = ctx.createImageData(365, 96);
+        for (var d = 0; d < 365; d++) {
+            for (var q = 0; q < 96; q++) {
+                var c = farbe((werte[d * 96 + q] - min) / ((max - min) || 1));
+                var o = (q * 365 + d) * 4;
+                img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+            }
+        }
+        var tmp = document.createElement('canvas'); tmp.width = 365; tmp.height = 96;
+        tmp.getContext('2d').putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tmp, ml, mt, pw, ph);
+        ctx.fillStyle = rep ? '#222' : 'rgba(255,255,255,0.8)';
+        ctx.font = '12px Inter, sans-serif';
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        for (var h = 0; h <= 24; h += 6) ctx.fillText((h < 10 ? '0' : '') + h + ':00', ml - 6, mt + ph * h / 24);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        var mon = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+        var tageBis = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        for (var m = 0; m < 12; m++) ctx.fillText(mon[m], ml + pw * (tageBis[m] + 15) / 365, mt + ph + 6);
+        // Farblegende rechts
+        var lx = W - mr + 10, lw = 14;
+        for (var y = 0; y < ph; y++) {
+            var cc = farbe(1 - y / ph);
+            ctx.fillStyle = 'rgb(' + cc[0] + ',' + cc[1] + ',' + cc[2] + ')';
+            ctx.fillRect(lx, mt + y, lw, 1);
+        }
+        ctx.fillStyle = rep ? '#222' : 'rgba(255,255,255,0.8)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top'; ctx.fillText(fmt(max) + ' kW', lx + lw + 6, mt);
+        ctx.textBaseline = 'bottom'; ctx.fillText(fmt(min) + ' kW', lx + lw + 6, mt + ph);
+    }
+
+    function render(state, results) {
+        bindImport();
+        var info = U.el('pvc-lg-info');
+        if (info) info.innerHTML = infoHTML(state, results);
+        var detail = U.el('pvc-lg-detail');
+        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang';
+        var vorhanden = !!(state.lastgang && root.PVC.context.lastgang);
+        if (detail) detail.hidden = !state.lastgang;
+        if (!vorhanden) return;
+        var lg = root.PVC.context.lastgang;
+        var werte = aktiv ? results.lastprofil.werte : lg.werte;
+
+        // Dauerlinie
+        var canvas = U.el('pvc-lg-dauer-chart');
+        if (canvas && root.Chart) {
+            var dl = L.dauerlinie(werte, 400).map(function (p) { return { x: p.h, y: p.kw }; });
+            var ds = [{ label: aktiv && results.lastprofil.skaliert ? 'Lastgang (skaliert)' : 'Lastgang', data: dl, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.15)', fill: true, pointRadius: 0, borderWidth: 1.5 }];
+            if (aktiv && results.lastprofil.skaliert) {
+                ds.push({ label: 'Lastgang (gemessen)', data: L.dauerlinie(lg.werte, 400).map(function (p) { return { x: p.h, y: p.kw }; }), borderColor: '#94a3b8', borderDash: [4, 4], pointRadius: 0, borderWidth: 1, fill: false });
+            }
+            var opts = U.chartOptions({ yTitle: 'Leistung [kW]', xTitle: 'Stunden im Jahr [h]' });
+            opts.scales.x.type = 'linear'; opts.scales.x.min = 0; opts.scales.x.max = 8760;
+            opts.scales.x.ticks.callback = function (v) { return fmt(v); };
+            opts.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' h'; };
+            if (charts.dauer) { charts.dauer.data.datasets = ds; charts.dauer.options = opts; charts.dauer.update('none'); }
+            else charts.dauer = new root.Chart(canvas.getContext('2d'), { type: 'line', data: { datasets: ds }, options: opts });
+        }
+
+        // Top-10
+        var top = U.el('pvc-lg-top10');
+        if (top) {
+            var list = L.topSpitzen(werte, lg.jahr, 10);
+            top.innerHTML = '<table class="comparison-table pvc-top10"><thead><tr><th>#</th><th>Zeitpunkt (MEZ)</th><th>Leistung</th></tr></thead><tbody>' +
+                list.map(function (t, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(t.zeit) + '</td><td>' + fmt(t.kw, 1) + ' kW</td></tr>'; }).join('') +
+                '</tbody></table><p class="pvc-chart-caption">Höchste Viertelstunde je Tag. Bereits eine einzige ¼ h setzt die abrechnungsrelevante Jahresspitze.</p>';
+        }
+
+        // Heatmap (nur bei Änderung neu zeichnen)
+        var hm = U.el('pvc-lg-heatmap');
+        var key = [lg.id, aktiv, P.getValue(state, 'lg_lastgang_faktor'), P.getValue(state, 'lg_lastgang_zusatz'), document.body.classList.contains('report-mode')].join('|');
+        if (hm && key !== lastHeatKey) { drawHeatmap(hm, werte, lg.jahr); lastHeatKey = key; }
+    }
+
+    U.renderers.push(render);
+    U.drawHeatmap = drawHeatmap;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

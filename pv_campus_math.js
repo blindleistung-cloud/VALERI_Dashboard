@@ -245,16 +245,32 @@
         };
     }
 
-    /** Lastprofil, mit dem gerechnet wird (synthetisch; Lastgang folgt mit #6). */
+    /**
+     * Lastprofil, mit dem gerechnet wird: gemessener Lastgang (¼ h, skaliert),
+     * sofern vorhanden und gewählt, sonst das synthetische Stundenprofil.
+     * context.lastgang = { id, jahr, werte: Float64Array(35.040) } (aus IndexedDB)
+     */
     function aktivesLastprofil(state, context) {
         var P = root.PVCParams;
         var v = P.getValues(state);
-        var key = [v.lg_verbrauch, v.lg_peak, v.lg_grundlast, v.lg_profiltyp, v.preisjahr].join('|');
         var cache = context && context.cache;
+        var lg = context && context.lastgang;
+        if (v.lg_lastquelle === 'lastgang' && lg && lg.werte) {
+            var f = (Number(v.lg_lastgang_faktor) || 0) / 100, z = Number(v.lg_lastgang_zusatz) || 0;
+            var lkey = [lg.id, f, z].join('|');
+            if (cache && cache.lgKey === lkey) return cache.lg;
+            var werte = new Float64Array(lg.werte.length);
+            for (var i = 0; i < werte.length; i++) werte[i] = lg.werte[i] * f + z;
+            var prof = { werte: werte, schrittH: 0.25, quelle: 'lastgang', ok: true, hinweise: [], tage: kalender(lg.jahr), jahr: lg.jahr, skaliert: f !== 1 || z !== 0 };
+            if (cache) { cache.lgKey = lkey; cache.lg = prof; }
+            return prof;
+        }
+        var key = [v.lg_verbrauch, v.lg_peak, v.lg_grundlast, v.lg_profiltyp, v.preisjahr].join('|');
         if (cache && cache.synthKey === key) return cache.synth;
-        var prof = synthLastprofil({ verbrauchKWh: v.lg_verbrauch, peakKW: v.lg_peak, grundlastKW: v.lg_grundlast, typ: v.lg_profiltyp, jahr: Number(v.preisjahr) });
-        if (cache) { cache.synthKey = key; cache.synth = prof; }
-        return prof;
+        var syn = synthLastprofil({ verbrauchKWh: v.lg_verbrauch, peakKW: v.lg_peak, grundlastKW: v.lg_grundlast, typ: v.lg_profiltyp, jahr: Number(v.preisjahr) });
+        if (v.lg_lastquelle === 'lastgang') syn.hinweise.unshift('Gespeicherter Lastgang nicht verfügbar – es wird mit dem synthetischen Profil gerechnet.');
+        if (cache) { cache.synthKey = key; cache.synth = syn; }
+        return syn;
     }
 
     /**
@@ -267,10 +283,18 @@
         var P = root.PVCParams;
         var v = P.getValues(state);
         var out = {};
-        out.liegenschaft = liegenschaftKennzahlen(v.lg_verbrauch, v.lg_peak, v.lg_grundlast);
         var prof = aktivesLastprofil(state, context);
         out.lastprofil = prof;
         out.lastprofilStat = prof.ok ? lastStatistik(prof.werte, prof.schrittH) : null;
+        if (prof.quelle === 'lastgang') {
+            // Kennzahlen aus dem (skalierten) gemessenen Lastgang
+            var st = out.lastprofilStat;
+            out.liegenschaft = liegenschaftKennzahlen(st.energieKWh, st.peakKW, st.grundlast5KW);
+            out.liegenschaft.quelle = 'lastgang';
+        } else {
+            out.liegenschaft = liegenschaftKennzahlen(v.lg_verbrauch, v.lg_peak, v.lg_grundlast);
+            out.liegenschaft.quelle = 'eingabe';
+        }
         return out;
     }
 
