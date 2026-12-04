@@ -15,7 +15,7 @@ Aktuelles Vorhaben: Unterseite **PV-Campus Analysator** – Übersicht und Reihe
   - Tabs, Report-Ansicht, JSON-Export/-Import, Szenarien Likely/Worst/Best
 - Persistenz je Modul unter eigenem `localStorage`-Key (PV-Campus: `valeri_pvc_inputs`, große Lastgänge in IndexedDB). Eingaben-JSON mit `schemaVersion`.
 - Oberfläche und Texte **auf Deutsch**, Zahlen mit `de-DE` formatieren, Einheiten immer mit angeben.
-- Statische Daten (Netzentgelte, PV-Profile) als JSON unter `data/`, per `fetch` geladen. Zur Laufzeit keine externen APIs außer optional der Energy-Charts-API (Börsenpreise).
+- Statische Daten (Netzentgelte, PV-Profile) als JSON unter `data/`, per `fetch` geladen. Zu jeder JSON-Datei gibt es einen generierten `.js`-Spiegel (`node tools/build_data_js.js`), den `pv_campus_data.js` beim Öffnen per Doppelklick (`file://`) stattdessen lädt. JSON ist die Quelle, Spiegel nie von Hand ändern. Zur Laufzeit keine externen APIs außer optional der Energy-Charts-API (Börsenpreise).
 - Bestehende Module (Startseite, Monte Carlo, Wärmepumpe) nur anfassen, wenn ein Issue es verlangt (v. a. #3).
 
 ## Fachliche Festlegungen PV-Campus

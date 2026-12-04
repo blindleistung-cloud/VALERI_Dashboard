@@ -41,6 +41,15 @@ function loadScripts(files, extraGlobals) {
     return ctx;
 }
 
+/** Dateien des PV-Campus Analysators in Seitenreihenfolge (ohne UI), inkl. Daten-Spiegel. */
+const PVC_FILES = ['valeri_core.js', 'pv_campus_data.js', 'data/netzentgelte/2026.js', 'data/netzentgelte/2027.js',
+    'pv_campus_params.js', 'pv_campus_netz.js', 'pv_campus_pv.js', 'pv_campus_math.js', 'pv_campus_lastgang.js', 'pv_campus.js'];
+
+/** Lädt den PV-Campus Analysator (Rechenteil) in eine VM. */
+function loadPVC(extraGlobals, extraFiles) {
+    return loadScripts(PVC_FILES.concat(extraFiles || []), extraGlobals);
+}
+
 function readJSON(rel) {
     return JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 }
@@ -70,4 +79,4 @@ function prng(seed) {
     };
 }
 
-module.exports = { ROOT, loadScripts, readJSON, near, nearRel, prng, assert };
+module.exports = { ROOT, PVC_FILES, loadPVC, loadScripts, readJSON, near, nearRel, prng, assert };

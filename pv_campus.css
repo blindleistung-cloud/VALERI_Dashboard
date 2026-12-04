@@ -165,3 +165,47 @@ body.report-mode .pvc-chart-box { background: #fff; border: 1px solid #ddd; page
 .pvc-hinweise li { margin: 0.15rem 0; }
 body.report-mode .pvc-heatmap-box { background: #fff; border: 1px solid #ddd; page-break-inside: avoid; }
 body.report-mode .pvc-btn-row { display: none; }
+
+/* ---------- Tab 2: Standort & Netz (#8) ---------- */
+.pvc-netz-gebiet { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1.5rem; align-items: start; }
+@media (max-width: 900px) { .pvc-netz-gebiet { grid-template-columns: 1fr; } }
+.pvc-netz-karte { margin: 0; }
+.pvc-netz-karte svg { width: 100%; height: auto; display: block; }
+.pvc-netz-karte text { fill: #0f172a; font: 600 13px Inter, sans-serif; pointer-events: none; }
+.pvc-netz-karte .pvc-tile { cursor: pointer; }
+.pvc-netz-karte .pvc-tile:hover rect:first-of-type, .pvc-netz-karte .pvc-tile:focus rect:first-of-type { fill-opacity: 0.6; }
+.pvc-netz-karte .pvc-legend-item.aktiv { font-weight: 700; }
+.pvc-netz-erkl { font-size: 0.85rem; }
+.pvc-field.is-readonly input { opacity: 0.85; cursor: not-allowed; }
+.pvc-netz-table th, .pvc-netz-table td { font-size: 0.85rem; }
+.pvc-netz-table td.num { text-align: right; white-space: nowrap; }
+.pvc-netz-table .pvc-vorjahr td { font-style: italic; opacity: 0.85; }
+.pvc-netz-table .pvc-sum-row td { font-weight: 700; border-top: 2px solid rgba(255, 255, 255, 0.25); }
+.pvc-netz-table .pvc-range-row td { color: var(--text-secondary, #94a3b8); }
+.pvc-netz-table a { color: var(--primary-color); }
+.pvc-netz-details summary { cursor: pointer; margin: 1rem 0 0.5rem; font-weight: 600; }
+body.report-mode .pvc-netz-table td, body.report-mode .pvc-netz-table th { color: #000; border-color: #ccc; }
+body.report-mode .pvc-netz-table a { color: #000; }
+body.report-mode .pvc-netz-karte { max-width: 260px; }
+.pvc-field.pvc-wide { grid-column: span 2; }
+@media (max-width: 700px) { .pvc-field.pvc-wide { grid-column: auto; } }
+body.report-mode .pvc-badge { color: #000; background: #e5e5e5; border: 1px solid #999; }
+
+/* ---------- Tab 3: Teilanlagen (#11) ---------- */
+.pvc-anlagen-toolbar { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 1rem; }
+.pvc-anlagen-toolbar label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; }
+.pvc-anlage { margin-bottom: 1rem; padding: 1rem 1.25rem; }
+.pvc-anlage.inaktiv { opacity: 0.6; }
+.pvc-anlage-kopf { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.pvc-anlage-nr { display: inline-flex; width: 1.8rem; height: 1.8rem; border-radius: 50%; align-items: center; justify-content: center; background: rgba(245, 158, 11, 0.25); font-weight: 700; }
+.pvc-anlage-titel { font-size: 1.05rem; }
+.pvc-anlage-aktionen { margin-left: auto; display: flex; gap: 0.4rem; align-items: center; }
+.pvc-anlage-abgeleitet { margin: 0.5rem 0 0; font-size: 0.85rem; }
+body.report-mode .pvc-anlage { border: 1px solid #ccc; page-break-inside: avoid; }
+body.report-mode .pvc-anlage-nr { background: #eee; color: #000; }
+.pvc-anlagen-toolbar .btn-secondary { width: auto; flex: 0 0 auto; }
+.pvc-netz-table td:not(.num), .pvc-netz-table th { text-align: left; }
+
+/* Energiebilanz (#13) */
+#tab-erzeugung h5 { margin: 1rem 0 0.4rem; font-size: 0.95rem; color: var(--text-secondary, #cbd5e1); }
+body.report-mode #tab-erzeugung h5 { color: #000; }

@@ -217,8 +217,8 @@ test('XLSX: Datumszellen (Seriennummern mit Datumsformat), Shared Strings, Leist
 });
 
 test('Rechenkern nutzt den skalierten Lastgang, wenn vorhanden und gewählt', () => {
-    const { loadScripts } = require('./helpers');
-    const ctx = loadScripts(['valeri_core.js', 'pv_campus_params.js', 'pv_campus_math.js', 'pv_campus_lastgang.js', 'pv_campus.js']);
+    const { loadPVC } = require('./helpers');
+    const ctx = loadPVC();
     const s = ctx.PVC.createDefaultState();
     const werte = new Float64Array(35040).fill(100); werte[500] = 400;
     s.lastgang = { id: 'x', name: 'test.csv', jahr: 2026 };

@@ -1,0 +1,11 @@
+{
+ "schemaVersion": 1,
+ "art": "pv-profile-index",
+ "quelle": "ersatzmodell",
+ "standort": { "name": "Hannover", "lat": 52.374, "lon": 9.738 },
+ "hinweis": "Platzhalter: PVGIS-Profile noch nicht erzeugt. Der Analysator rechnet mit dem eingebauten Ersatzmodell. Erzeugen mit: python3 tools/build_pv_profiles.py (überschreibt diese Datei).",
+ "neigungen": [],
+ "azimute": [],
+ "dateien": [],
+ "werkzeug": "tools/build_pv_profiles.py"
+}

@@ -1,8 +1,8 @@
 'use strict';
 /* #4 – Parameter-Modell mit Kategorien, Überschreiben, Umlagen je Jahr */
-const { loadScripts, near, assert } = require('./helpers');
+const { loadScripts, loadPVC, near, assert } = require('./helpers');
 
-function load() { return loadScripts(['valeri_core.js', 'pv_campus_params.js', 'pv_campus_math.js', 'pv_campus.js']); }
+function load() { return loadPVC(); }
 
 test('Jede Definition hat Label, Kategorie, Quelle und Stand', () => {
     const { PVCParams: P, PVC } = load();

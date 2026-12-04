@@ -131,14 +131,105 @@
                 <div id="tab-netz" class="tab-content">
                     <h3>2. Standort &amp; Netz</h3>
                     <p class="pvc-intro">Netzgebiet (Regelzone), Netzentgelte im Jahresleistungspreissystem, Mittelspannung.</p>
-                    <div class="pvc-placeholder">Eingaben folgen (#8, #9, #10).</div>
+
+                    <h4>Netzgebiet</h4>
+                    <div class="pvc-netz-gebiet">
+                        <div>
+                            <div class="pvc-fields" data-param-group="netz.gebiet"></div>
+                            <div class="pvc-fields" data-param-ids="preisjahr,lg_spannungsebene"></div>
+                            <p class="pvc-muted pvc-netz-erkl">Das Übertragungsnetzentgelt ist bundeseinheitlich – die Regelzone ändert es nicht. Sie dient nur als
+                                Regionsschlüssel für die Durchschnittswerte der Verteilnetzbetreiber. Eine Liegenschaft am Mittelspannungsnetz zahlt die Entgelte
+                                ihres Verteilnetzbetreibers; die vorgelagerten Übertragungsnetzkosten sind darin bereits enthalten.</p>
+                        </div>
+                        <figure class="pvc-netz-karte" id="pvc-netz-karte" aria-label="Schematische Karte der Regelzonen"></figure>
+                    </div>
+
+                    <h4>Netzentgelte Mittelspannung (Jahresleistungspreissystem)</h4>
+                    <div id="pvc-netz-hinweis"></div>
+                    <div class="pvc-fields" data-param-group="netz.entgelte.schalter"></div>
+                    <div class="pvc-fields" data-param-group="netz.entgelte"></div>
+                    <p class="pvc-muted">Benutzungsdauer = Netzbezug ÷ Jahreshöchstleistung (höchste ¼ h). Unter 2.500 h/a gilt der Tarif mit hohem Arbeits- und
+                        niedrigem Leistungspreis, ab 2.500 h/a umgekehrt. An der Grenze kosten beide Tarife etwa gleich viel – die Kostenkurve hat dort einen
+                        <b>Knick, keinen Sprung</b>.</p>
+
+                    <h4>Netzkosten heute (ohne Anlage)</h4>
+                    <div class="pvc-kpis" id="pvc-netz-kpis"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div id="pvc-netz-kosten"></div>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-netz-kurve"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-netz-kurve-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-netz-narrativ"></div>
+                    <details class="pvc-netz-details" id="pvc-netz-katalog-box" open>
+                        <summary>Stichprobe des Netzentgelt-Katalogs</summary>
+                        <div id="pvc-netz-katalog"></div>
+                    </details>
                 </div>
 
                 <!-- TAB 3: ERZEUGUNG -->
                 <div id="tab-erzeugung" class="tab-content">
                     <h3>3. Erzeugung</h3>
                     <p class="pvc-intro">Teilanlagen mit eigener Ausrichtung, Ertrag am Referenzstandort Hannover.</p>
-                    <div class="pvc-placeholder">Eingaben folgen (#11, #12, #13).</div>
+
+                    <h4>Teilanlagen</h4>
+                    <div class="pvc-anlagen-toolbar pvc-no-report">
+                        <label>Typ
+                            <select id="pvc-anlage-neu-typ"></select>
+                        </label>
+                        <button type="button" class="btn-secondary" id="pvc-anlage-neu">＋ Teilanlage hinzufügen</button>
+                    </div>
+                    <div id="pvc-anlagen"></div>
+                    <h4>Ertrag am Referenzstandort Hannover</h4>
+                    <div id="pvc-erz-hinweis"></div>
+                    <div class="pvc-fields" data-param-group="erz.standort"></div>
+                    <div class="pvc-kpis" id="pvc-erz-kpis"></div>
+                    <h4>Übersicht</h4>
+                    <div id="pvc-anlagen-summe"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-erz-monate"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-erz-monate-caption"></p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-erz-tag"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-erz-tag-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-erz-narrativ"></div>
+
+                    <h4>Energiebilanz mit der Liegenschaft</h4>
+                    <p class="pvc-intro">Zeitschrittsimulation über ein Jahr: Last (Tab 1) × PV-Erzeugung, je ¼ h mit gemessenem Lastgang, sonst je Stunde.</p>
+                    <div class="pvc-fields" data-param-group="erz.bilanz"></div>
+                    <div id="pvc-bil-spitze"></div>
+                    <div class="pvc-kpis" id="pvc-bil-kpis"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-bil-monate"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-bil-monate-caption"></p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-bil-dauer"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-bil-dauer-caption"></p>
+                        </div>
+                    </div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-bil-sommer"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-bil-sommer-caption"></p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-bil-winter"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-bil-winter-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-bil-narrativ"></div>
+                    <div id="pvc-bil-netzkosten"></div>
+                    <div id="pvc-bil-beitraege"></div>
+                    <div id="pvc-bil-verlauf"></div>
                 </div>
 
                 <!-- TAB 4: SPEICHER -->
@@ -183,12 +274,17 @@
         <section class="glass-card pvc-report-only" id="pvc-report-annahmen">
             <h3>Annahmen und Parameter</h3>
             <p class="pvc-intro">Jeder Wert mit Kategorie, Quelle und Stand. Überschriebene oder geänderte Vorgabewerte sind gekennzeichnet.</p>
+            <div id="pvc-report-netz"></div>
+            <div id="pvc-report-erz"></div>
             <div class="pvc-param-table-box"></div>
         </section>
     </main>
 
     <script src="valeri_core.js"></script>
+    <script src="pv_campus_data.js"></script>
     <script src="pv_campus_params.js"></script>
+    <script src="pv_campus_netz.js"></script>
+    <script src="pv_campus_pv.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>

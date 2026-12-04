@@ -28,10 +28,12 @@
     /** HTML eines Eingabefelds inkl. Kategorie, Quelle/Stand und Aktionen. */
     function fieldHTML(state, p, opts) {
         opts = opts || {};
-        var cat = P.CATEGORIES[p.category];
+        var catId = P.categoryOf(state, p.id);
+        var cat = P.CATEGORIES[catId];
         var uid = cssId(p.id) + (opts.mirror ? '-m' + (++fieldCounter) : '');
         var v = P.getValue(state, p.id);
-        var locked = P.isLocked(p.id) && !P.hasOverride(state, p.id);
+        if (v === null || v === undefined) v = '';
+        var locked = (P.isLocked(p.id) && !P.hasOverride(state, p.id)) || P.isReadonly(state, p.id);
         var input;
         if (p.type === 'select') {
             var options = P.resolve(p.options, state) || [];
@@ -47,7 +49,7 @@
             var attrs = p.type === 'number'
                 ? ' type="number" inputmode="decimal"' + (p.step !== undefined ? ' step="' + p.step + '"' : ' step="any"') +
                   (p.min !== undefined ? ' min="' + p.min + '"' : '') + (p.max !== undefined ? ' max="' + p.max + '"' : '')
-                : ' type="text"' + (p.placeholder ? ' placeholder="' + esc(p.placeholder) + '"' : '');
+                : ' type="' + (p.inputType || 'text') + '"' + (p.placeholder ? ' placeholder="' + esc(p.placeholder) + '"' : '');
             input = '<input id="' + uid + '" data-pid="' + p.id + '"' + attrs + ' value="' + esc(v) + '"' + (locked ? ' disabled' : '') + '>';
         }
         var actions = '';
@@ -57,8 +59,8 @@
         actions += '<button type="button" class="pvc-icon-btn pvc-reset" data-action="reset" data-pid="' + p.id + '" title="Vorgabewert wiederherstellen">↺</button>';
         actions += '<button type="button" class="pvc-icon-btn pvc-info-btn" data-action="info" data-pid="' + p.id + '" title="Hilfe, Quelle und Stand">ⓘ</button>';
 
-        return '<div class="pvc-field cat-' + p.category + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '">' +
-            '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(p.label) +
+        return '<div class="pvc-field cat-' + catId + (p.wide ? ' pvc-wide' : '') + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '"' + (P.isRelevant(state, p.id) ? '' : ' hidden') + '>' +
+            '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(P.categoryLabel(state, p.id)) + '"></span>' + esc(p.label) +
             (p.unit ? ' <span class="pvc-unit">[' + esc(p.unit) + ']</span>' : '') + '</label>' +
             '<div class="pvc-input-row">' + input + '<span class="pvc-actions-inline">' + actions + '</span></div>' +
             '<div class="pvc-meta"></div>' +
@@ -92,14 +94,27 @@
         if (!p) return;
         var status = P.getStatus(state, id);
         var src = P.getSource(state, id);
-        var locked = P.isLocked(id) && !P.hasOverride(state, id);
+        var readonly = P.isReadonly(state, id);
+        var locked = (P.isLocked(id) && !P.hasOverride(state, id)) || readonly;
         var v = P.getValue(state, id);
-        var err = p.type === 'number' ? P.validate(p, typeof v === 'number' ? v : P.parseValue(p, v)) : null;
+        if (v === null || v === undefined) v = '';
+        var catId = P.categoryOf(state, id);
+        var relevant = P.isRelevant(state, id);
+        var err = p.type === 'number' && v !== '' ? P.validate(p, typeof v === 'number' ? v : P.parseValue(p, v)) : null;
         document.querySelectorAll('.pvc-field[data-field="' + id + '"]').forEach(function (f) {
             f.classList.toggle('is-overridden', status === 'ueberschrieben');
             f.classList.toggle('is-modified', status === 'geaendert');
             f.classList.toggle('is-locked', locked);
             f.classList.toggle('is-invalid', !!err);
+            f.classList.toggle('is-readonly', readonly);
+            if (!f.classList.contains('cat-' + catId)) {
+                P.CATEGORY_ORDER.forEach(function (c) { f.classList.remove('cat-' + c); });
+                f.classList.add('cat-' + catId);
+                f.style.setProperty('--cat-color', P.CATEGORIES[catId].color);
+            }
+            var dot = f.querySelector('.pvc-cat-dot');
+            if (dot) dot.title = P.categoryLabel(state, id);
+            f.hidden = !relevant;
             var inp = f.querySelector('[data-pid]');
             if (inp) {
                 inp.disabled = locked;
@@ -134,16 +149,19 @@
     }
 
     function detailsHTML(state, p) {
-        var cat = P.CATEGORIES[p.category];
+        var cat = P.CATEGORIES[P.categoryOf(state, p.id)];
         var src = P.getSource(state, p.id);
-        var editable = !P.isLocked(p.id) || P.hasOverride(state, p.id);
-        var html = '<p><b>' + esc(cat.label) + ':</b> ' + esc(cat.beschreibung) + '</p>';
+        var readonly = P.isReadonly(state, p.id);
+        var editable = (!P.isLocked(p.id) || P.hasOverride(state, p.id)) && !readonly;
+        var html = '<p><b>' + esc(P.categoryLabel(state, p.id)) + ':</b> ' + esc(cat.beschreibung) + '</p>';
         if (p.help) html += '<p>' + esc(p.help) + '</p>';
         if (editable && p.type !== 'fixed') {
             html += '<div class="pvc-source-edit">' +
                 '<label>Quelle <input type="text" data-src-pid="' + p.id + '" data-src-field="source" value="' + esc(src.eigen ? src.source : '') + '" placeholder="' + esc(P.resolve(p.source, state) || 'z. B. Preisblatt VNB 2026') + '"></label>' +
                 '<label>Stand <input type="date" data-src-pid="' + p.id + '" data-src-field="asOf" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(src.asOf) && src.eigen ? src.asOf : '') + '"></label>' +
                 '</div>';
+        } else if (readonly) {
+            html += '<p class="pvc-muted">' + esc(p.readonlyText || 'Regionaler Durchschnitt aus dem Netzentgelt-Katalog – zum Ändern „Eigene Werte vom VNB“ einschalten.') + '</p>';
         } else if (P.isLocked(p.id)) {
             html += '<p class="pvc-muted">Zum Ändern „🔒 Überschreiben“ wählen; der Wert wird dann im Report als überschrieben ausgewiesen.</p>';
         }
@@ -584,4 +602,723 @@
 
     U.renderers.push(render);
     U.drawHeatmap = drawHeatmap;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2 – Standort & Netz: Regelzone und Netzentgelt-Katalog (#8, #9)      */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, N = root.PVCNetz;
+    var fmt = U.fmt, esc = U.esc;
+
+    var HINWEIS_DURCHSCHNITT = 'Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.';
+
+    function regionalwerte(state) {
+        return N ? N.regionalwerte(P.getValue(state, 'preisjahr'), P.getValue(state, 'netz_regelzone')) : null;
+    }
+
+    /** Schematische Kachelkarte: Länder nach überwiegender Regelzone. */
+    function karteSVG(zone) {
+        var w = 62, h = 44, g = 6, ox = 4, oy = 4;
+        var rep = document.body.classList.contains('report-mode');
+        var html = '<svg viewBox="0 0 ' + (ox * 2 + 4 * w + 3 * g) + ' ' + (oy * 2 + 5 * h + 4 * g) + '" role="img">' +
+            '<title>Schematische Zuordnung der Länder zur überwiegenden Regelzone</title>' +
+            '<defs><pattern id="pvc-teil" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
+            '<rect width="3" height="6" fill="' + N.ZONEN_FARBEN.amprion + '" opacity="0.55"></rect></pattern></defs>';
+        N.LAENDER.forEach(function (l) {
+            var x = ox + l.x * (w + g), y = oy + l.y * (h + g);
+            var aktiv = l.zone === zone || l.teil === zone;
+            var farbe = N.ZONEN_FARBEN[l.zone];
+            html += '<g class="pvc-tile' + (aktiv ? ' aktiv' : '') + '" data-zone="' + l.zone + '" tabindex="0">' +
+                '<title>' + esc(l.name) + ': überwiegend ' + esc(N.zoneLabel(l.zone)) + (l.teil ? ', teilweise ' + esc(N.zoneLabel(l.teil)) : '') + '</title>' +
+                '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + farbe + '" fill-opacity="' + (l.zone === zone ? 0.85 : 0.22) + '"' +
+                ' stroke="' + (aktiv ? (rep ? '#000' : '#fff') : farbe) + '" stroke-width="' + (aktiv ? 2 : 1) + '"></rect>' +
+                (l.teil ? '<rect x="' + (x + w - 16) + '" y="' + (y + 4) + '" width="12" height="12" rx="2" fill="url(#pvc-teil)" stroke="' + N.ZONEN_FARBEN[l.teil] + '"></rect>' : '') +
+                '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 5) + '" text-anchor="middle">' + l.k + '</text></g>';
+        });
+        html += '</svg>';
+        var legende = '<div class="pvc-legend">' + N.REGELZONEN.map(function (r) {
+            return '<span class="pvc-legend-item' + (r.id === zone ? ' aktiv' : '') + '" style="--cat-color:' + N.ZONEN_FARBEN[r.id] + '"><span class="pvc-cat-dot"></span>' + esc(r.label) + '</span>';
+        }).join('') + '</div>';
+        return html + legende + '<figcaption class="pvc-chart-caption">Schematisch: Länder nach überwiegender Regelzone; ' +
+            'Ecke schraffiert = teilweise Amprion. Die Grenzen der Regelzonen folgen nicht den Landesgrenzen. Klick auf ein Land wählt dessen Regelzone.</figcaption>';
+    }
+
+    function zahl(x, d) { return fmt(x, d).replace(/^-?$/, '–'); }
+
+    function katalogHTML(d) {
+        if (!d) return '<div class="pvc-note danger">Der Netzentgelt-Katalog konnte nicht geladen werden (data/netzentgelte). Bitte eigene VNB-Werte eintragen.</div>';
+        var statusText = { endgueltig: 'endgültig', vorlaeufig: 'vorläufig', vorjahr: 'Wert ' + (d.jahr - 1) };
+        var html = '<table class="comparison-table pvc-netz-table"><thead><tr>' +
+            '<th rowspan="2">Verteilnetzbetreiber</th><th colspan="2">unter 2.500 h</th><th colspan="2">ab 2.500 h</th><th rowspan="2">Status</th><th rowspan="2">Stand</th><th rowspan="2">Quelle</th></tr>' +
+            '<tr><th>AP [ct/kWh]</th><th>LP [€/(kW·a)]</th><th>AP [ct/kWh]</th><th>LP [€/(kW·a)]</th></tr></thead><tbody>';
+        d.eintraege.forEach(function (e) {
+            html += '<tr' + (e.status === 'vorjahr' ? ' class="pvc-vorjahr"' : '') + '><td>' + esc(e.vnb) + (e.sekundaerquelle ? ' <span class="pvc-badge" title="Werte aus Sekundärquelle, mit Original-Preisblatt abgleichen">Sekundärquelle</span>' : '') + '</td>' +
+                '<td class="num">' + zahl(e.unter.ap, 2) + '</td><td class="num">' + zahl(e.unter.lp, 2) + '</td>' +
+                '<td class="num">' + zahl(e.ab.ap, 2) + '</td><td class="num">' + zahl(e.ab.lp, 2) + '</td>' +
+                '<td>' + esc(statusText[e.status] || e.status) + '</td><td>' + esc(P.formatDate(e.stand)) + '</td>' +
+                '<td class="pvc-src">' + (e.url ? '<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.quelle) + '</a>' : esc(e.quelle)) +
+                (e.hinweis ? '<br><span class="pvc-muted">' + esc(e.hinweis) + '</span>' : '') + '</td></tr>';
+        });
+        var b = d.bandbreite;
+        html += '<tr class="pvc-sum-row"><td>Ø ungewichtet (n = ' + d.n + ')</td>' +
+            '<td class="num">' + zahl(d.unter.ap, 3) + '</td><td class="num">' + zahl(d.unter.lp, 2) + '</td>' +
+            '<td class="num">' + zahl(d.ab.ap, 3) + '</td><td class="num">' + zahl(d.ab.lp, 2) + '</td><td colspan="3">Vorgabewerte der Regelzone ' + esc(d.zoneLabel) + '</td></tr>' +
+            '<tr class="pvc-range-row"><td>Bandbreite (min–max)</td>' +
+            '<td class="num">' + zahl(b.unter.ap[0], 2) + '–' + zahl(b.unter.ap[1], 2) + '</td><td class="num">' + zahl(b.unter.lp[0], 2) + '–' + zahl(b.unter.lp[1], 2) + '</td>' +
+            '<td class="num">' + zahl(b.ab.ap[0], 2) + '–' + zahl(b.ab.ap[1], 2) + '</td><td class="num">' + zahl(b.ab.lp[0], 2) + '–' + zahl(b.ab.lp[1], 2) + '</td>' +
+            '<td colspan="3">speist später das Worst-/Best-Szenario</td></tr></tbody></table>';
+        html += '<p class="pvc-chart-caption">' + esc(d.methode) + ' Messstellenbetrieb: bundesweiter Durchschnitt aus ' + d.msbN + ' Preisblättern (' +
+            fmt(d.msbBandbreite[0], 2) + '–' + fmt(d.msbBandbreite[1], 2) + ' €/a). Alle Preise netto.</p>';
+        return html;
+    }
+
+    /** Hinweisblock: Durchschnitt oder VNB-Werte (erscheint auch im Report). */
+    function hinweisHTML(state, d) {
+        var vnb = !!P.getValue(state, 'netz_vnb_werte');
+        if (vnb) {
+            var q = P.getValue(state, 'netz_vnb_quelle'), st = P.getValue(state, 'netz_vnb_stand');
+            var name = P.getValue(state, 'netz_vnb');
+            return '<div class="pvc-note"><b>Netzentgelte aus dem VNB-Preisblatt</b>' + (name ? ' (' + esc(name) + ')' : '') + ': ' +
+                (q ? esc(q) : '<i>Quelle noch nicht eingetragen</i>') + (st ? ', Stand ' + esc(P.formatDate(st)) : '') + '. Kategorie: standortgegeben (VNB-Preisblatt).</div>';
+        }
+        var html = '<div class="pvc-note warn pvc-netz-durchschnitt"><b>' + esc(HINWEIS_DURCHSCHNITT) + '</b>';
+        if (d) {
+            html += '<br>Regelzone ' + esc(d.zoneLabel) + ', Preisjahr ' + d.jahr + (d.status === 'vorlaeufig' ? ' (vorläufige Preisblätter)' : '') +
+                ': ungewichteter Mittelwert von ' + d.n + ' Verteilnetzbetreiber' + (d.n === 1 ? '' : 'n') + ' (' + esc(d.stichprobe.join(', ')) + ').';
+            if (d.vorjahr.length) html += ' Für ' + esc(d.vorjahr.join(', ')) + ' sind die Preisblätter ' + d.jahr + ' noch nicht erfasst – es gehen die Werte ' + (d.jahr - 1) + ' ein.';
+            if (d.fortgeschrieben) html += ' Für ' + d.jahr + ' liegt kein Katalog vor; Werte ' + d.katalogJahr + ' fortgeschrieben.';
+            if (d.n < 2) html += ' Die Stichprobe ist klein – die Abweichung zum tatsächlichen VNB kann erheblich sein.';
+        }
+        return html + '</div>';
+    }
+
+    function render(state) {
+        var d = regionalwerte(state);
+        var zone = P.getValue(state, 'netz_regelzone');
+        var karte = U.el('pvc-netz-karte');
+        var key = zone + '|' + document.body.classList.contains('report-mode');
+        if (karte && karte._key !== key) { karte.innerHTML = karteSVG(zone); karte._key = key; }
+        var h = U.el('pvc-netz-hinweis');
+        if (h) h.innerHTML = hinweisHTML(state, d);
+        var k = U.el('pvc-netz-katalog');
+        if (k) k.innerHTML = katalogHTML(d);
+        var rep = U.el('pvc-report-netz');
+        if (rep) rep.innerHTML = hinweisHTML(state, d);
+    }
+
+    function onClick(e) {
+        var t = e.target.closest && e.target.closest('#pvc-netz-karte [data-zone]');
+        if (!t) return;
+        root.PVC.updateValue('netz_regelzone', t.getAttribute('data-zone'));
+        document.querySelectorAll('[data-pid="netz_regelzone"]').forEach(function (s) { s.value = t.getAttribute('data-zone'); });
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('click', onClick);
+        document.addEventListener('keydown', function (e) { if (e.key === 'Enter') onClick(e); });
+    }
+
+    U.HINWEIS_DURCHSCHNITT = HINWEIS_DURCHSCHNITT;
+    U.netzHinweisHTML = hinweisHTML;
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2 – Netzkosten heute, Grenzwerte, Kostenkurve (#10)                  */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, N = root.PVCNetz;
+    var fmt = U.fmt, esc = U.esc;
+    var chart = null;
+
+    function eur(x) { return fmt(x, 0) + ' €'; }
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    function kostenTabelle(k, uml) {
+        var ne = k.netzentgelt, ul = k.umlagen;
+        var E = ne.netzbezugKWh;
+        var zeilen = [
+            ['Netzentgelt – Arbeitspreis', fmt(E) + ' kWh × ' + fmt(ne.ap, 3) + ' ct/kWh', ne.arbeitEUR],
+            ['Netzentgelt – Leistungspreis', fmt(ne.hoechstleistungKW, 1) + ' kW × ' + fmt(ne.lp, 2) + ' €/(kW·a)', ne.leistungEUR],
+            ['Stromsteuer', fmt(uml.stromsteuer, 3) + ' ct/kWh', ul.positionen.stromsteuer],
+            ['KWKG-Umlage', fmt(uml.kwkg, 3) + ' ct/kWh', ul.positionen.kwkg],
+            ['Offshore-Netzumlage', fmt(uml.offshore, 3) + ' ct/kWh', ul.positionen.offshore],
+            ['Aufschlag bes. Netznutzung – Kat. A', fmt(ul.mengeA) + ' kWh × ' + fmt(uml.aufschlagA, 3) + ' ct/kWh', ul.positionen.aufschlagA],
+            ['Aufschlag bes. Netznutzung – Kat. B', fmt(ul.mengeB) + ' kWh × ' + fmt(uml.aufschlagB, 3) + ' ct/kWh', ul.positionen.aufschlagB],
+            ['Konzessionsabgabe (Sondervertrag)', fmt(uml.konzession, 3) + ' ct/kWh', ul.positionen.konzession],
+            ['Messstellenbetrieb', 'je Jahr', k.msbEUR]
+        ];
+        return '<table class="comparison-table pvc-netz-table"><thead><tr><th>Bestandteil</th><th>Berechnung</th><th>€/a</th><th>ct/kWh</th></tr></thead><tbody>' +
+            zeilen.map(function (z) {
+                return '<tr><td>' + esc(z[0]) + '</td><td>' + esc(z[1]) + '</td><td class="num">' + eur(z[2]) + '</td><td class="num">' + (E > 0 ? fmt(z[2] / E * 100, 2) : '–') + '</td></tr>';
+            }).join('') +
+            '<tr class="pvc-sum-row"><td colspan="2">Summe netzbezugsabhängige Kosten (netto, ohne Energiebeschaffung)</td><td class="num">' + eur(k.summeEUR) +
+            '</td><td class="num">' + (E > 0 ? fmt(k.summeEUR / E * 100, 2) : '–') + '</td></tr></tbody></table>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-netz-kpis');
+        if (!box) return;
+        var nz = results.netz;
+        if (!nz) {
+            box.innerHTML = '';
+            U.el('pvc-netz-kosten').innerHTML = '<div class="pvc-note danger">Netzentgelte unvollständig – bitte Regelzone wählen bzw. VNB-Werte eintragen.</div>';
+            return;
+        }
+        var k = nz.ohne, g = nz.grenzwerte, ab = g.stufe === 'ab';
+        var lg = results.liegenschaft;
+        box.innerHTML =
+            kpi('Netzkosten heute', fmt(k.summeEUR), '€/a', 'davon Netzentgelt ' + eur(k.netzentgelt.summeEUR)) +
+            kpi('Benutzungsdauer', fmt(g.benutzungsdauerH), 'h/a', 'Tarif ' + (ab ? 'ab' : 'unter') + ' 2.500 h' + (lg.quelle === 'lastgang' ? ' · aus Lastgang' : ''), ab ? 'warn' : 'good') +
+            kpi('Grenzleistung P*', fmt(g.grenzleistungKW), 'kW', 'Netzbezug ÷ 2.500 h') +
+            kpi('Wert der nächsten kW Spitze', fmt(g.naechsteKWEURa, 2), '€/(kW·a)', ab ? 'Leistungspreis ab 2.500 h' : 'nur Leistungspreis unter 2.500 h') +
+            kpi('Wert der nächsten kWh', fmt(g.naechsteKWhCt, 2), 'ct/kWh', 'Netzentgelt ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' + Umlagen/Steuern ' + fmt(g.naechsteKWhUmlagenCt, 2) + ' (Grenzsatz)') +
+            kpi(ab ? 'Eigenverbrauch bis zur Grenze' : 'Spitzenreduktion bis zur Grenze',
+                ab ? fmt(g.eigenverbrauchBisGrenzeKWh) : fmt(g.abstandLeistungKW), ab ? 'kWh/a' : 'kW',
+                ab ? 'darunter gilt der Tarif unter 2.500 h' : 'darunter gilt wieder der Tarif ab 2.500 h');
+        U.el('pvc-netz-kosten').innerHTML = kostenTabelle(k, nz.umlagen);
+
+        var nar = U.el('pvc-netz-narrativ');
+        if (nar) {
+            var t = 'Mit ' + fmt(k.netzentgelt.netzbezugKWh) + ' kWh/a Netzbezug und ' + fmt(k.netzentgelt.hoechstleistungKW) + ' kW Jahreshöchstleistung liegt die Benutzungsdauer bei <b>' +
+                fmt(g.benutzungsdauerH) + ' h/a</b>; es gilt der Tarif <b>' + (ab ? 'ab' : 'unter') + ' 2.500 h</b>. ';
+            if (ab) {
+                t += 'Jede eingesparte kWh Netzbezug spart derzeit ' + fmt(g.naechsteKWhCt, 2) + ' ct (davon nur ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' ct Netzentgelt), jede kW weniger Spitze ' +
+                    fmt(g.naechsteKWEURa, 2) + ' €/a. Sinkt der Netzbezug – etwa durch PV-Eigenverbrauch – um mehr als ' + fmt(g.eigenverbrauchBisGrenzeKWh) +
+                    ' kWh/a, wird die 2.500-h-Grenze unterschritten: Dann steigt der Wert jeder weiteren kWh auf ' + fmt(g.arbeitspreisNachWechselCt, 2) +
+                    ' ct Netzentgelt, während eine kW Spitzenreduktion nur noch ' + fmt(g.leistungspreisNachWechselEURa, 2) + ' €/a bringt. ';
+            } else {
+                t += 'Jede eingesparte kWh spart derzeit ' + fmt(g.naechsteKWhCt, 2) + ' ct (davon ' + fmt(g.naechsteKWhNetzentgeltCt, 2) + ' ct Netzentgelt). Peak Shaving lohnt sich wenig: ' +
+                    'Die ersten ' + fmt(g.abstandLeistungKW) + ' kW Spitzenreduktion bis zur Grenzleistung P* = ' + fmt(g.grenzleistungKW) + ' kW bringen nur ' +
+                    fmt(g.naechsteKWEURa, 2) + ' €/(kW·a), erst darunter ' + fmt(nz.tarif.ab.lp, 2) + ' €/(kW·a). ';
+            }
+            t += 'An der Grenze kosten beide Tarife etwa gleich viel – die Kostenkurve hat einen <b>Knick, keinen Sprung</b>.';
+            nar.innerHTML = t;
+        }
+
+        var canvas = U.el('pvc-netz-kurve');
+        if (!canvas || !root.Chart) return;
+        var E = k.netzentgelt.netzbezugKWh, Pk = k.netzentgelt.hoechstleistungKW;
+        var bis = Math.max(Pk, g.grenzleistungKW) * 1.3;
+        var kurve = N.kostenkurve(E, nz.tarif, Math.max(1, bis * 0.15), bis, 120).map(function (p) { return { x: p.kw, y: p.eur }; });
+        var ds = [
+            { label: 'Netzentgelt bei ' + fmt(E) + ' kWh/a', data: kurve, borderColor: '#38bdf8', pointRadius: 0, borderWidth: 2, fill: false },
+            { label: 'Ist', data: [{ x: Pk, y: k.netzentgelt.summeEUR }], borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 6, showLine: false },
+            { label: 'Grenzleistung P*', data: [{ x: g.grenzleistungKW, y: N.calcGridCharges(E, g.grenzleistungKW, nz.tarif).summeEUR }], borderColor: '#f472b6', backgroundColor: '#f472b6', pointRadius: 5, pointStyle: 'rectRot', showLine: false }
+        ];
+        var opts = U.chartOptions({ yTitle: 'Netzentgelt [€/a]', xTitle: 'Jahreshöchstleistung [kW]', unit: '€' });
+        opts.scales.x.type = 'linear';
+        opts.scales.x.ticks.callback = function (v) { return fmt(v); };
+        opts.interaction = { mode: 'nearest', intersect: false };
+        opts.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' kW'; };
+        if (chart) { chart.data.datasets = ds; chart.options = opts; chart.update('none'); }
+        else chart = new root.Chart(canvas.getContext('2d'), { type: 'line', data: { datasets: ds }, options: opts });
+        var cap = U.el('pvc-netz-kurve-caption');
+        if (cap) cap.textContent = 'Netzentgelt über der Jahreshöchstleistung bei gleichem Netzbezug. Links von P* (' + fmt(g.grenzleistungKW) +
+            ' kW) gilt der Tarif ab 2.500 h (steil: ' + fmt(nz.tarif.ab.lp, 2) + ' €/kW), rechts davon der Tarif unter 2.500 h (flach: ' + fmt(nz.tarif.unter.lp, 2) + ' €/kW). Knick, kein Sprung.';
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Erzeugung: Teilanlagen (#11)                                     */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, A = root.PVCPV;
+    var fmt = U.fmt, esc = U.esc;
+
+    function feldHTML(a, f) {
+        var cat = P.CATEGORIES[f.cat];
+        var v = a[f.key];
+        var attrs = ' data-anlage-id="' + esc(a.id) + '" data-akey="' + f.key + '"';
+        var input;
+        if (f.key === 'typ') {
+            input = '<select' + attrs + '>' + A.TYP_ORDER.map(function (k) {
+                return '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + esc(A.TYPEN[k].label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'select') {
+            input = '<select' + attrs + '>' + f.options.map(function (o) {
+                return '<option value="' + o.value + '"' + (o.value === v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'number') {
+            input = '<input type="number" inputmode="decimal" step="' + f.step + '" min="' + f.min + '" max="' + f.max + '" value="' + esc(v) + '"' + attrs + '>';
+        } else {
+            input = '<input type="text" value="' + esc(v) + '"' + attrs + '>';
+        }
+        return '<div class="pvc-field cat-' + f.cat + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + '>' +
+            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
+            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-ameta="' + f.key + '"></div></div>';
+    }
+
+    function abgeleitetHTML(a) {
+        var tf = A.teilflaechen(a);
+        var t = 'AC-Leistung ' + fmt(A.acLeistung(a), 1) + ' kW · Investition ' + fmt(A.investition(a)) + ' € (' + fmt(A.investition(a) / a.kWp) + ' €/kWp) · Betrieb ' +
+            fmt(a.betriebEURkWpa * a.kWp) + ' €/a';
+        if (tf.length > 1) {
+            t += ' · Ost-West: ' + tf.map(function (f) { return f.seite + ' ' + fmt(f.kWp, 1) + ' kWp (Azimut ' + fmt(f.azimut) + '°)'; }).join(', ');
+        } else {
+            t += ' · Ausrichtung ' + A.azimutText(a.azimut) + ', ' + fmt(a.neigung) + '° Neigung';
+        }
+        return t;
+    }
+
+    function karteHTML(a, i, n) {
+        var felder = A.FELDER.filter(function (f) {
+            if (f.key === 'investEURkWp') return a.investModus === 'kwp';
+            if (f.key === 'investGesamt') return a.investModus === 'gesamt';
+            return true;
+        });
+        return '<div class="pvc-anlage glass-card' + (a.aktiv ? '' : ' inaktiv') + '" data-anlage="' + esc(a.id) + '">' +
+            '<div class="pvc-anlage-kopf"><span class="pvc-anlage-nr">' + (i + 1) + '</span>' +
+            '<b class="pvc-anlage-titel">' + esc(a.name || A.TYPEN[a.typ].label) + '</b>' +
+            '<span class="pvc-muted">' + esc(A.TYPEN[a.typ].label) + ' · ' + fmt(a.kWp, 1) + ' kWp</span>' +
+            '<span class="pvc-anlage-aktionen">' +
+            '<label class="pvc-check pvc-no-report"><input type="checkbox" data-anlage-id="' + esc(a.id) + '" data-akey="aktiv"' + (a.aktiv ? ' checked' : '') + '> aktiv</label>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="hoch" data-id="' + esc(a.id) + '" title="nach oben"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="runter" data-id="' + esc(a.id) + '" title="nach unten"' + (i === n - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="kopie" data-id="' + esc(a.id) + '" title="duplizieren">⧉</button>' +
+            '<button type="button" class="pvc-icon-btn pvc-no-report" data-anlage-aktion="loeschen" data-id="' + esc(a.id) + '" title="löschen">🗑</button>' +
+            (a.aktiv ? '' : '<span class="pvc-badge warn">inaktiv – nicht in der Berechnung</span>') +
+            '</span></div>' +
+            '<div class="pvc-fields">' + felder.map(function (f) { return feldHTML(a, f); }).join('') + '</div>' +
+            '<p class="pvc-muted pvc-anlage-abgeleitet">' + esc(abgeleitetHTML(a)) + '</p></div>';
+    }
+
+    function renderListe(state) {
+        var box = U.el('pvc-anlagen');
+        if (!box) return;
+        var sel = U.el('pvc-anlage-neu-typ');
+        if (sel && !sel.options.length) {
+            sel.innerHTML = A.TYP_ORDER.map(function (k) { return '<option value="' + k + '">' + esc(A.TYPEN[k].label) + '</option>'; }).join('');
+        }
+        var n = state.anlagen.length;
+        box.innerHTML = n ? state.anlagen.map(function (a, i) { return karteHTML(a, i, n); }).join('')
+            : '<div class="pvc-note">Noch keine Teilanlage angelegt. Typ wählen und „＋ Teilanlage hinzufügen“.</div>';
+        renderSumme(state, root.PVC.getResults && root.PVC.getResults());
+    }
+
+    /** Übersichtstabelle; Erträge ergänzt der Ertragsteil (#12) über U.anlagenSpalten. */
+    function renderSumme(state, results) {
+        var box = U.el('pvc-anlagen-summe');
+        if (!box) return;
+        var s = A.summen(state.anlagen);
+        var extra = (U.anlagenSpalten || []);
+        var html = '<table class="comparison-table pvc-netz-table"><thead><tr><th>#</th><th>Teilanlage</th><th>Typ</th><th>Leistung [kWp]</th><th>Neigung / Azimut</th>' +
+            extra.map(function (c) { return '<th>' + c.titel + '</th>'; }).join('') +
+            '<th>Investition [€]</th><th>Betrieb [€/a]</th></tr></thead><tbody>';
+        state.anlagen.forEach(function (a, i) {
+            html += '<tr' + (a.aktiv ? '' : ' class="pvc-vorjahr"') + '><td>' + (i + 1) + '</td><td>' + esc(a.name) + (a.aktiv ? '' : ' (inaktiv)') + '</td><td>' + esc(A.TYPEN[a.typ].label) + '</td>' +
+                '<td class="num">' + fmt(a.kWp, 1) + '</td><td class="num">' + fmt(a.neigung) + '° / ' + fmt(a.azimut) + '°' + (A.TYPEN[a.typ].ostWest ? ' (O/W)' : '') + '</td>' +
+                extra.map(function (c) { return '<td class="num">' + c.wert(a, results) + '</td>'; }).join('') +
+                '<td class="num">' + fmt(A.investition(a)) + '</td><td class="num">' + fmt(a.betriebEURkWpa * a.kWp) + '</td></tr>';
+        });
+        html += '<tr class="pvc-sum-row"><td></td><td colspan="2">Summe aktive Teilanlagen (' + s.aktiv + ' von ' + s.anzahl + ')</td><td class="num">' + fmt(s.kWp, 1) + '</td><td class="num">AC ' + fmt(s.kWac, 1) + ' kW</td>' +
+            extra.map(function (c) { return '<td class="num">' + (c.summe ? c.summe(state, results) : '') + '</td>'; }).join('') +
+            '<td class="num">' + fmt(s.investEUR) + '</td><td class="num">' + fmt(s.betriebEURa) + '</td></tr></tbody></table>' +
+            '<p class="pvc-chart-caption">Investition und Betriebskosten: ' + esc(A.QUELLE_INVEST) + '.</p>';
+        box.innerHTML = html;
+    }
+
+    function refreshKarte(state, id) {
+        var a = state.anlagen.filter(function (x) { return x.id === id; })[0];
+        var k = document.querySelector('.pvc-anlage[data-anlage="' + id + '"]');
+        if (!a || !k) return;
+        k.querySelector('.pvc-anlage-titel').textContent = a.name || A.TYPEN[a.typ].label;
+        k.querySelector('.pvc-anlage-kopf .pvc-muted').textContent = A.TYPEN[a.typ].label + ' · ' + fmt(a.kWp, 1) + ' kWp';
+        k.querySelector('.pvc-anlage-abgeleitet').textContent = abgeleitetHTML(a);
+        // abgeleitete Investitionsfelder nachführen
+        ['investEURkWp', 'investGesamt'].forEach(function (key) {
+            var inp = k.querySelector('[data-akey="' + key + '"]');
+            if (inp && document.activeElement !== inp) inp.value = a[key];
+        });
+        document.querySelectorAll('[data-anlage-id="' + id + '"][data-akey="kWp"]').forEach(function (inp) {
+            if (document.activeElement !== inp) inp.value = a.kWp;
+        });
+    }
+
+    function onInput(e) {
+        var t = e.target;
+        var id = t.getAttribute && t.getAttribute('data-anlage-id');
+        if (!id) return;
+        var key = t.getAttribute('data-akey');
+        if (t.type === 'text' && e.type === 'change') return;
+        if (t.type === 'number' && t.value === '') return;
+        if ((t.tagName === 'SELECT' || t.type === 'checkbox') && e.type === 'input') return; // nur change
+        var raw = t.type === 'checkbox' ? t.checked : t.value;
+        var res = root.PVC.updateAnlage(id, key, raw);
+        var meta = t.closest('.pvc-field') && t.closest('.pvc-field').querySelector('.pvc-meta');
+        if (meta) meta.innerHTML = res.ok ? '' : '<span class="pvc-err">' + esc(res.error) + '</span>';
+        if (t.closest('.pvc-field')) t.closest('.pvc-field').classList.toggle('is-invalid', !res.ok);
+        if (res.ok) {
+            refreshKarte(root.PVC.getState(), id);
+            renderSumme(root.PVC.getState(), root.PVC.getResults());
+        }
+    }
+
+    function onClick(e) {
+        var b = e.target.closest && e.target.closest('[data-anlage-aktion]');
+        if (b) {
+            var id = b.getAttribute('data-id'), act = b.getAttribute('data-anlage-aktion');
+            if (act === 'hoch') root.PVC.moveAnlage(id, -1);
+            else if (act === 'runter') root.PVC.moveAnlage(id, 1);
+            else if (act === 'kopie') root.PVC.duplicateAnlage(id);
+            else if (act === 'loeschen') root.PVC.deleteAnlage(id);
+            return;
+        }
+        if (e.target.id === 'pvc-anlage-neu') {
+            var a = root.PVC.addAnlage(U.el('pvc-anlage-neu-typ').value);
+            var k = document.querySelector('.pvc-anlage[data-anlage="' + a.id + '"]');
+            if (k && k.scrollIntoView) k.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    /** Stellschrauben-Panel: Leistung je aktiver Teilanlage. */
+    function panelExtra(state) {
+        var aktiv = state.anlagen.filter(function (a) { return a.aktiv; });
+        if (!aktiv.length) return '';
+        var cat = P.CATEGORIES.stellschraube;
+        return aktiv.map(function (a) {
+            return '<div class="pvc-field cat-stellschraube" style="--cat-color:' + cat.color + '"><label><span class="pvc-cat-dot"></span>PV ' + esc(a.name) +
+                ' <span class="pvc-unit">[kWp]</span></label><div class="pvc-input-row"><input type="number" step="1" min="0.1" value="' + esc(a.kWp) +
+                '" data-anlage-id="' + esc(a.id) + '" data-akey="kWp"></div><div class="pvc-meta">Teilanlage in Tab 3 · ' + esc(A.TYPEN[a.typ].label) + '</div></div>';
+        }).join('');
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('input', onInput);
+        document.addEventListener('change', onInput);
+        document.addEventListener('click', onClick);
+    }
+
+    U.panelExtras.push(panelExtra);
+    U.afterRenderInputs.push(renderListe);
+    U.renderers.push(function (state, results) { renderSumme(state, results); });
+    U.renderSummeAnlagen = renderSumme;
+    U.anlagenSpalten = U.anlagenSpalten || [];
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Ertrag der Teilanlagen (#12)                                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, A = root.PVCPV;
+    if (!U || !A) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    var FARBEN = ['#f59e0b', '#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fb923c', '#60a5fa', '#facc15', '#4ade80', '#c084fc'];
+    var ERSATZ_HINWEIS = 'Ersatzmodell – PVGIS-Profile noch nicht erzeugt (tools/build_pv_profiles.py). Die Erträge sind eine Näherung aus Sonnenstand und Monatssummen der Globalstrahlung; für ein belastbares Ergebnis die PVGIS-Profile erzeugen.';
+
+    function ergebnisVon(results, id) {
+        var e = results && results.erzeugung;
+        if (!e) return null;
+        for (var i = 0; i < e.anlagen.length; i++) if (e.anlagen[i].id === id) return e.anlagen[i];
+        return null;
+    }
+
+    // Ertragsspalten in der Übersichtstabelle (#11 stellt die Tabelle bereit)
+    U.anlagenSpalten = (U.anlagenSpalten || []).concat([
+        {
+            titel: 'Ertrag Jahr 1 [kWh/a]',
+            wert: function (a, r) { var e = ergebnisVon(r, a.id); return e ? fmt(e.ertragKWh) : '–'; },
+            summe: function (s, r) { return r && r.erzeugung ? fmt(r.erzeugung.ertragKWh) : ''; }
+        },
+        {
+            titel: 'Spez. Ertrag [kWh/kWp]',
+            wert: function (a, r) { var e = ergebnisVon(r, a.id); return e ? fmt(e.spezKWhkWp) : '–'; },
+            summe: function (s, r) { return r && r.erzeugung ? fmt(r.erzeugung.spezKWhkWp) : ''; }
+        }
+    ]);
+
+    function hinweisHTML(e) {
+        if (!e) return '';
+        var t = '<b>Datengrundlage PV-Ertrag:</b> ' + esc(A.quelltext(e)) + '.';
+        if (e.quelle === 'pvgis') {
+            var p = e.index.pvgis || {};
+            var tm = p.tmy_monate ? Object.keys(p.tmy_monate).map(function (m) { return MONATE[m - 1] + ' ' + p.tmy_monate[m]; }).join(', ') : '';
+            t += ' Typisches Jahr aus den Monaten ' + esc(tm) + '. Profile ohne Verluste (loss = 0 %); Systemverluste, Verschattung, Wechselrichter-Kappung, Degradation und Standortfaktor rechnet der Analysator.';
+            return '<div class="pvc-note">' + t + '</div>';
+        }
+        return '<div class="pvc-note warn"><b>' + esc(ERSATZ_HINWEIS.split(' – ')[0]) + '</b> – ' + esc(ERSATZ_HINWEIS.split(' – ').slice(1).join(' – ')) +
+            (e.unvollstaendig ? ' (PVGIS-Index vorhanden, aber nicht alle Profildateien geladen.)' : '') + '</div>';
+    }
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+
+    /** Mittlerer Tagesgang (kW) eines Monats. */
+    function tagesgang(stunden, monat) {
+        var out = new Array(24).fill(0), n = 0;
+        for (var i = 0; i < A.STUNDEN; i++) {
+            if (A.MONAT_JE_STUNDE[i] !== monat) continue;
+            out[i % 24] += stunden[i];
+            if (i % 24 === 0) n++;
+        }
+        return out.map(function (x) { return n ? x / n : 0; });
+    }
+
+    function render(state, results) {
+        var e = results && results.erzeugung;
+        var hin = U.el('pvc-erz-hinweis');
+        if (hin) hin.innerHTML = hinweisHTML(e);
+        var rep = U.el('pvc-report-erz');
+        if (rep) rep.innerHTML = hinweisHTML(e);
+        var box = U.el('pvc-erz-kpis');
+        if (!box || !e) return;
+        var hinweise = [];
+        e.anlagen.forEach(function (r) { r.hinweise.forEach(function (h) { if (hinweise.indexOf(h) < 0) hinweise.push(h); }); });
+        box.innerHTML =
+            kpi('PV-Ertrag Jahr 1', fmt(e.ertragKWh), 'kWh/a', fmt(e.kWp, 1) + ' kWp aktiv', e.quelle === 'pvgis' ? 'good' : 'warn') +
+            kpi('Spezifischer Ertrag', fmt(e.spezKWhkWp), 'kWh/kWp', 'nach Verlusten, Verschattung und Kappung') +
+            kpi('Höchste PV-Leistung', fmt(e.spitzeKW, 1), 'kW', 'Stundenmittel, Summe aller Teilanlagen (AC)') +
+            kpi('Wechselrichter-Kappung', fmt(e.kappungKWh), 'kWh/a', e.ertragKWh + e.kappungKWh > 0 ? fmt(e.kappungKWh / (e.ertragKWh + e.kappungKWh) * 100, 1) + ' % des DC-Ertrags' : '');
+        if (hinweise.length) box.innerHTML += '<div class="pvc-note warn" style="grid-column:1/-1">' + hinweise.map(esc).join('<br>') + '</div>';
+
+        var nar = U.el('pvc-erz-narrativ');
+        if (nar) {
+            if (!e.anlagen.length) nar.innerHTML = 'Noch keine aktive Teilanlage – ohne Anlage gibt es keinen Ertrag.';
+            else {
+                var so = e.monate.slice(3, 9).reduce(function (a, b) { return a + b; }, 0);
+                nar.innerHTML = 'Die ' + e.anlagen.length + ' aktive' + (e.anlagen.length > 1 ? 'n Teilanlagen' : ' Teilanlage') + ' mit zusammen ' + fmt(e.kWp, 1) +
+                    ' kWp erzeugen im ersten Betriebsjahr rund <b>' + fmt(e.ertragKWh) + ' kWh</b> (' + fmt(e.spezKWhkWp) + ' kWh/kWp). ' +
+                    fmt(e.ertragKWh > 0 ? so / e.ertragKWh * 100 : 0) + ' % davon fallen von April bis September an. ' +
+                    'Wie viel davon in der Liegenschaft selbst verbraucht wird und welche Spitze verbleibt, zeigt die Energiebilanz weiter unten. ' +
+                    (Math.abs((Number(root.PVCParams.getValue(state, 'erz_standortfaktor')) || 1) - 1) > 1e-9 ? 'Standortfaktor ' + fmt(root.PVCParams.getValue(state, 'erz_standortfaktor'), 2) + ' gegenüber Hannover berücksichtigt. ' : '') +
+                    (e.quelle === 'pvgis' ? '' : '<b>Achtung:</b> Näherung aus dem Ersatzmodell, nicht aus PVGIS.');
+            }
+        }
+        if (!root.Chart) return;
+        var namen = {};
+        state.anlagen.forEach(function (a) { namen[a.id] = a.name || A.TYPEN[a.typ].label; });
+
+        var cm = U.el('pvc-erz-monate');
+        if (cm) {
+            var ds = e.anlagen.map(function (r, i) {
+                return { label: namen[r.id], data: r.monate, backgroundColor: FARBEN[i % FARBEN.length], borderWidth: 0, stack: 'pv' };
+            });
+            var om = U.chartOptions({ yTitle: 'Ertrag [kWh]', unit: 'kWh' });
+            om.scales.x.stacked = true; om.scales.y.stacked = true;
+            if (charts.monate) { charts.monate.data = { labels: MONATE, datasets: ds }; charts.monate.options = om; charts.monate.update('none'); }
+            else charts.monate = new root.Chart(cm.getContext('2d'), { type: 'bar', data: { labels: MONATE, datasets: ds }, options: om });
+            var c1 = U.el('pvc-erz-monate-caption');
+            if (c1) c1.textContent = 'Monatlicher PV-Ertrag im ersten Betriebsjahr, gestapelt nach Teilanlage (AC, nach Verlusten und Kappung).';
+        }
+        var ct = U.el('pvc-erz-tag');
+        if (ct) {
+            var labels = []; for (var h = 0; h < 24; h++) labels.push((h < 10 ? '0' : '') + h + ':00');
+            var dt = [
+                { label: 'Juni', data: tagesgang(e.stunden, 5), borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.15)', fill: true, pointRadius: 0, borderWidth: 2, tension: 0.3 },
+                { label: 'März', data: tagesgang(e.stunden, 2), borderColor: '#34d399', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.3 },
+                { label: 'Dezember', data: tagesgang(e.stunden, 11), borderColor: '#38bdf8', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.3 }
+            ];
+            var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
+            if (charts.tag) { charts.tag.data = { labels: labels, datasets: dt }; charts.tag.update('none'); }
+            else charts.tag = new root.Chart(ct.getContext('2d'), { type: 'line', data: { labels: labels, datasets: dt }, options: ot });
+            var c2 = U.el('pvc-erz-tag-caption');
+            if (c2) c2.textContent = 'Mittlerer Tagesgang aller aktiven Teilanlagen (Stundenmittel, MEZ ohne Sommerzeit). Ost-West-Anlagen liefern einen breiteren, flacheren Verlauf als Südanlagen.';
+        }
+    }
+
+    U.ERSATZ_HINWEIS = ERSATZ_HINWEIS;
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3 – Energiebilanz Last × Erzeugung (#13)                            */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, M = root.PVCMath, P = root.PVCParams, A = root.PVCPV;
+    if (!U || !M) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    var F = { last: '#94a3b8', pv: '#f59e0b', bezug: '#38bdf8', ev: '#34d399', ein: '#a78bfa', ab: '#f87171' };
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+    function pct(x) { return fmt(x * 100, 1) + ' %'; }
+    function eur(x) { return fmt(x, 0) + ' €'; }
+
+    /** Zeitpunkt eines Simulationsschritts als Text (Datum, Uhrzeit MEZ). */
+    function zeitpunkt(prof, i) {
+        var spD = Math.round(24 / prof.schrittH);
+        var d = Math.floor(i / spD), min = Math.round((i % spD) * prof.schrittH * 60);
+        var t = prof.tage && prof.tage[d];
+        var hh = Math.floor(min / 60), mm = min % 60;
+        var wt = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+        return (t ? wt[t.wochentag] + ' ' + P.formatDate(t.iso) : 'Tag ' + (d + 1)) + ', ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + ' Uhr';
+    }
+
+    function spitzeHTML(b, prof, results) {
+        var red = b.spitzeVorherKW - b.spitzeNachherKW;
+        var lgK = results.liegenschaft;
+        var synth = prof.quelle !== 'lastgang';
+        var t;
+        if (red < 0.5) {
+            t = '<b>Die PV senkt die Jahreshöchstleistung nicht.</b> Die Spitze tritt am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' auf; die PV liefert dann ' +
+                fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW. Der Leistungspreis bleibt unverändert.';
+        } else {
+            t = '<b>Die PV senkt die Jahreshöchstleistung um ' + fmt(red / b.spitzeVorherKW * lgK.peakKW, 1) + ' kW</b> (von ' + fmt(lgK.peakKW, 1) + ' auf ' + fmt(b.mit.hoechstleistungKW, 1) + ' kW). ' +
+                'Die bisherige Spitze lag am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' (PV dann ' + fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW); die neue Spitze liegt am ' + esc(zeitpunkt(prof, b.spitzeNachherIndex)) + '.';
+        }
+        if (synth) t += ' <i>Mit dem synthetischen Lastprofil ist die Lage der Spitze nur grob bekannt – für eine belastbare Aussage den gemessenen ¼-h-Lastgang importieren (Tab 1).</i>';
+        return '<div class="pvc-note' + (red < 0.5 ? ' warn' : '') + '">' + t + '</div>';
+    }
+
+    function netzkostenHTML(v) {
+        if (!v) return '';
+        return '<h5>Netzkosten ohne und mit PV</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Bestandteil</th><th>ohne PV [€/a]</th><th>mit PV [€/a]</th><th>Vorteil [€/a]</th></tr></thead><tbody>' +
+            v.zeilen.map(function (z) {
+                return '<tr><td>' + esc(z.label) + '</td><td class="num">' + eur(z.ohneEUR) + '</td><td class="num">' + eur(z.mitEUR) + '</td><td class="num">' + eur(z.vorteilEUR) + '</td></tr>';
+            }).join('') +
+            '<tr class="pvc-sum-row"><td>Summe</td><td class="num">' + eur(v.ohne.summeEUR) + '</td><td class="num">' + eur(v.mit.summeEUR) + '</td><td class="num">' + eur(v.vorteilEUR) + '</td></tr></tbody></table>' +
+            '<p class="pvc-chart-caption">Tarif ' + (v.ohne.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h ohne PV, ' + (v.mit.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h mit PV' +
+            (v.tarifwechsel ? ' – <b>Tarifwechsel</b>.' : '.') + ' Netzentgelt-Vorteil je eingesparter kWh: ' + fmt(v.netzentgeltVorteilCtJeKWh, 2) + ' ct/kWh, gesamt ' + fmt(v.gesamtVorteilCtJeKWh, 2) +
+            ' ct/kWh. Ohne Energiebeschaffung und Einspeiseerlöse (folgen mit #18).</p>';
+    }
+
+    function beitraegeHTML(b, state) {
+        if (!b.beitraege || !b.beitraege.length) return '';
+        var namen = {};
+        state.anlagen.forEach(function (a) { namen[a.id] = a.name || A.TYPEN[a.typ].label; });
+        return '<h5>Beitrag je Teilanlage (inkrementell)</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Teilanlage</th><th>Erzeugung [kWh/a]</th><th>Eigenverbrauch [kWh/a]</th><th>EV-Quote</th><th>Einspeisung [kWh/a]</th><th>Spitze − [kW]</th></tr></thead><tbody>' +
+            b.beitraege.map(function (r) {
+                return '<tr><td>' + esc(namen[r.id] || r.id) + '</td><td class="num">' + fmt(r.erzeugungKWh) + '</td><td class="num">' + fmt(r.eigenverbrauchKWh) + '</td><td class="num">' + pct(r.eigenverbrauchsquote) +
+                    '</td><td class="num">' + fmt(r.einspeisungKWh) + '</td><td class="num">' + fmt(r.spitzeMinusKW, 1) + '</td></tr>';
+            }).join('') + '</tbody></table>' +
+            '<p class="pvc-chart-caption">Inkrementell: Bilanz mit allen aktiven Teilanlagen minus Bilanz ohne die jeweilige Teilanlage. Die Summe der Beiträge kann von der Gesamtbilanz abweichen, weil sich Teilanlagen den Eigenverbrauch teilen.</p>';
+    }
+
+    function verlaufHTML(b) {
+        if (!b.verlauf) return '';
+        return '<h5>Degradation: Neusimulation in Stützjahren</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Betriebsjahr</th><th>Erzeugung [kWh/a]</th><th>Eigenverbrauch [kWh/a]</th><th>Einspeisung [kWh/a]</th><th>Netzbezug [kWh/a]</th></tr></thead><tbody>' +
+            b.verlauf.map(function (j) {
+                return '<tr><td>' + j.jahr + '</td><td class="num">' + fmt(j.erzeugungKWh) + '</td><td class="num">' + fmt(j.eigenverbrauchKWh) + '</td><td class="num">' + fmt(j.einspeisungKWh) + '</td><td class="num">' + fmt(j.netzbezugKWh) + '</td></tr>';
+            }).join('') + '</tbody></table><p class="pvc-chart-caption">Zwischen den Stützjahren linear interpoliert (Grundlage für die Wirtschaftlichkeit).</p>';
+    }
+
+    function chart(id, cfg) {
+        var c = U.el(id);
+        if (!c || !root.Chart) return;
+        if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update('none'); }
+        else charts[id] = new root.Chart(c.getContext('2d'), cfg);
+    }
+    function caption(id, t) { var c = U.el(id); if (c) c.textContent = t; }
+
+    function leeren() {
+        ['pvc-bil-spitze', 'pvc-bil-kpis', 'pvc-bil-narrativ', 'pvc-bil-netzkosten', 'pvc-bil-beitraege', 'pvc-bil-verlauf'].forEach(function (id) { var e = U.el(id); if (e) e.innerHTML = ''; });
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-bil-kpis');
+        if (!box) return;
+        var b = results.bilanz, prof = results.lastprofil;
+        if (!b) {
+            leeren();
+            box.innerHTML = '<div class="pvc-note" style="grid-column:1/-1">Für die Energiebilanz werden ein gültiges Lastprofil (Tab 1) und mindestens eine aktive Teilanlage benötigt.</div>';
+            return;
+        }
+        var lgK = results.liegenschaft, v = results.netz && results.netz.vergleich;
+        U.el('pvc-bil-spitze').innerHTML = spitzeHTML(b, prof, results);
+        var hV = lgK.benutzungsdauerH, hN = b.mit.benutzungsdauerH;
+        box.innerHTML =
+            kpi('Eigenverbrauchsquote', pct(b.eigenverbrauchsquote), '', fmt(b.eigenverbrauchKWh) + ' kWh/a von ' + fmt(b.erzeugungKWh) + ' kWh/a', 'good') +
+            kpi('Autarkiegrad', pct(b.autarkiegrad), '', 'Anteil PV am Verbrauch') +
+            kpi('Netzbezug mit PV', fmt(b.mit.netzbezugKWh), 'kWh/a', '−' + fmt(b.eigenverbrauchKWh) + ' kWh/a') +
+            kpi('Einspeisung', fmt(b.einspeisungKWh), 'kWh/a', 'höchste Einspeiseleistung ' + fmt(b.hoechsteEinspeisungKW, 1) + ' kW') +
+            kpi('Abregelung', fmt(b.abregelungKWh), 'kWh/a', 'Einspeisegrenze ' + (isFinite(b.grenzeKW) ? fmt(b.grenzeKW, 1) + ' kW' : 'keine'), b.abregelungKWh > 0 ? 'warn' : '') +
+            kpi('Jahreshöchstleistung', fmt(lgK.peakKW, 1) + ' → ' + fmt(b.mit.hoechstleistungKW, 1), 'kW', b.spitzeVorherKW - b.spitzeNachherKW < 0.5 ? 'PV senkt die Spitze nicht' : 'Spitze sinkt') +
+            kpi('Benutzungsdauer', fmt(hV) + ' → ' + fmt(hN), 'h/a', 'Tarif ' + (hV >= 2500 ? 'ab' : 'unter') + ' → ' + (hN >= 2500 ? 'ab' : 'unter') + ' 2.500 h', (hV >= 2500) !== (hN >= 2500) ? 'warn' : '') +
+            (v ? kpi('Netzkosten-Vorteil', fmt(v.vorteilEUR), '€/a', 'davon Netzentgelt ' + eur(v.vorteilNetzentgeltEUR) + ', Umlagen/Steuern ' + eur(v.vorteilUmlagenEUR), 'good') : '');
+
+        U.el('pvc-bil-netzkosten').innerHTML = netzkostenHTML(v);
+        U.el('pvc-bil-beitraege').innerHTML = beitraegeHTML(b, state);
+        U.el('pvc-bil-verlauf').innerHTML = verlaufHTML(b);
+
+        var nar = U.el('pvc-bil-narrativ');
+        if (nar) {
+            var t = 'Von ' + fmt(b.erzeugungKWh) + ' kWh PV-Strom im ersten Jahr verbraucht die Liegenschaft <b>' + pct(b.eigenverbrauchsquote) + '</b> selbst; das deckt ' + pct(b.autarkiegrad) + ' des Verbrauchs. ';
+            t += b.einspeisungKWh > 0 ? fmt(b.einspeisungKWh) + ' kWh werden eingespeist' + (b.abregelungKWh > 0 ? ', ' + fmt(b.abregelungKWh) + ' kWh wegen der Einspeisegrenze abgeregelt. ' : '. ') : 'Es wird praktisch nichts eingespeist. ';
+            t += 'Der Netzbezug sinkt auf ' + fmt(b.mit.netzbezugKWh) + ' kWh/a; die Benutzungsdauer ' + (hN < hV ? 'fällt' : 'ändert sich') + ' von ' + fmt(hV) + ' auf ' + fmt(hN) + ' h/a. ';
+            if ((hV >= 2500) && (hN < 2500)) t += '<b>Die 2.500-h-Grenze wird unterschritten</b>: Es gilt der Tarif mit hohem Arbeits- und niedrigem Leistungspreis (Knick, kein Sprung in den Kosten). ';
+            if (v) t += 'Bei Netzentgelten, Umlagen und Steuern spart die Liegenschaft rund <b>' + eur(v.vorteilEUR) + ' pro Jahr</b>, im Mittel ' + fmt(v.gesamtVorteilCtJeKWh, 2) + ' ct je eingesparter kWh.';
+            nar.innerHTML = t;
+        }
+
+        // Monatsbilanz
+        var mon = b.monate;
+        var om = U.chartOptions({ yTitle: 'Energie [kWh]', unit: 'kWh' });
+        om.scales.x.stacked = true; om.scales.y.stacked = true;
+        chart('pvc-bil-monate', {
+            type: 'bar', options: om,
+            data: {
+                labels: MONATE, datasets: [
+                    { label: 'Eigenverbrauch', data: mon.map(function (m) { return m.eigenverbrauch; }), backgroundColor: F.ev, stack: 'last' },
+                    { label: 'Netzbezug', data: mon.map(function (m) { return m.netzbezug; }), backgroundColor: F.bezug, stack: 'last' },
+                    { label: 'Einspeisung', data: mon.map(function (m) { return m.einspeisung; }), backgroundColor: F.ein, stack: 'pv' },
+                    { label: 'Abregelung', data: mon.map(function (m) { return m.abregelung; }), backgroundColor: F.ab, stack: 'pv' }
+                ]
+            }
+        });
+        caption('pvc-bil-monate-caption', 'Monatsbilanz: linker Balken = Verbrauch (Eigenverbrauch + Netzbezug), rechter Balken = PV-Überschuss (Einspeisung + Abregelung).');
+
+        // Dauerlinie Netzbezug
+        var dv = M.dauerlinie(prof.werte, prof.schrittH, 300), dn = M.dauerlinie(b.netzbezugReihe, prof.schrittH, 300);
+        var od = U.chartOptions({ yTitle: 'Netzbezug [kW]', xTitle: 'Stunden im Jahr [h]' });
+        od.scales.x.type = 'linear'; od.scales.x.max = 8760;
+        od.scales.x.ticks.callback = function (x) { return fmt(x); };
+        od.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' h'; };
+        chart('pvc-bil-dauer', {
+            type: 'line', options: od,
+            data: {
+                datasets: [
+                    { label: 'ohne PV', data: dv.map(function (p) { return { x: p.h, y: p.kw }; }), borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'mit PV', data: dn.map(function (p) { return { x: p.h, y: p.kw }; }), borderColor: F.bezug, pointRadius: 0, borderWidth: 2, fill: false }
+                ]
+            }
+        });
+        caption('pvc-bil-dauer-caption', 'Dauerlinie des Netzbezugs: alle ' + (prof.schrittH < 1 ? 'Viertelstunden' : 'Stunden') + ' des Jahres nach Höhe sortiert. Ganz links die Jahreshöchstleistung – sie bestimmt den Leistungspreis.');
+
+        // typische Tage
+        var tage = prof.tage || [];
+        function tagbild(id, capId, monate, titel) {
+            var filt = function (d) { return tage[d] && monate.indexOf(tage[d].monat) >= 0 && tage[d].typ === 'werktag'; };
+            var pvR = new Float64Array(prof.werte.length), spH = Math.round(1 / prof.schrittH);
+            for (var i = 0; i < pvR.length; i++) pvR[i] = results.erzeugung.stunden[Math.floor(i / spH)] || 0;
+            var labels = []; for (var h = 0; h < 24; h++) labels.push((h < 10 ? '0' : '') + h + ':00');
+            chart(id, {
+                type: 'line', options: U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 }),
+                data: {
+                    labels: labels, datasets: [
+                        { label: 'Last', data: M.mittlererTag(prof.werte, prof.schrittH, filt), borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false },
+                        { label: 'PV', data: M.mittlererTag(pvR, prof.schrittH, filt), borderColor: F.pv, backgroundColor: 'rgba(245,158,11,0.15)', pointRadius: 0, borderWidth: 2, fill: true },
+                        { label: 'Netzbezug', data: M.mittlererTag(b.netzbezugReihe, prof.schrittH, filt), borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false }
+                    ]
+                }
+            });
+            caption(capId, titel + ': Mittel aller Werktage, Stundenwerte MEZ ohne Sommerzeit.');
+        }
+        tagbild('pvc-bil-sommer', 'pvc-bil-sommer-caption', [6, 7, 8], 'Typischer Sommertag (Juni–August)');
+        tagbild('pvc-bil-winter', 'pvc-bil-winter-caption', [12, 1, 2], 'Typischer Wintertag (Dezember–Februar)');
+    }
+
+    U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
