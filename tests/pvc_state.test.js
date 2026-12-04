@@ -2,7 +2,7 @@
 /* #2 – Grundgerüst: Zustand, Persistenz, Export/Import mit schemaVersion */
 const { loadScripts, assert } = require('./helpers');
 
-function load() { return loadScripts(['valeri_core.js', 'pv_campus_math.js', 'pv_campus.js']); }
+function load() { return loadScripts(['valeri_core.js', 'pv_campus_params.js', 'pv_campus_math.js', 'pv_campus.js']); }
 
 test('Ausgangszustand hat schemaVersion und alle Bereiche', () => {
     const { PVC } = load();
@@ -45,7 +45,7 @@ test('Fehlende Felder werden ergänzt, unbekannter Tab korrigiert', () => {
 test('Persistenz: Speichern und Laden über localStorage-Key valeri_pvc_inputs', () => {
     const store = {};
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
-    const ctx = loadScripts(['valeri_core.js', 'pv_campus_math.js', 'pv_campus.js'], { localStorage: ls });
+    const ctx = loadScripts(['valeri_core.js', 'pv_campus_params.js', 'pv_campus_math.js', 'pv_campus.js'], { localStorage: ls });
     const s = ctx.PVC.createDefaultState();
     s.values.lg_peak = 777;
     ctx.PVC.setState(s);

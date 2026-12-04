@@ -33,7 +33,8 @@
         return {
             schemaVersion: SCHEMA_VERSION,
             values: {},          // parameterId → Wert (nur Abweichungen von der Vorgabe)
-            overrides: {},       // parameterId → { source, asOf } für überschriebene Vorgabewerte
+            overrides: {},       // parameterId → { value, source, asOf } für überschriebene gesperrte Vorgabewerte
+            sources: {},         // parameterId → { source, asOf } eigene Quellenangaben (z. B. VNB-Preisblatt)
             anlagen: [],         // Teilanlagen (#11)
             lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
             szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
@@ -47,6 +48,7 @@
         var out = Object.assign({}, d, s);
         out.values = isPlainObject(s.values) ? s.values : {};
         out.overrides = isPlainObject(s.overrides) ? s.overrides : {};
+        out.sources = isPlainObject(s.sources) ? s.sources : {};
         out.anlagen = Array.isArray(s.anlagen) ? s.anlagen : [];
         out.lastgang = isPlainObject(s.lastgang) ? s.lastgang : null;
         out.szenarien = isPlainObject(s.szenarien) ? s.szenarien : d.szenarien;
@@ -245,6 +247,37 @@
         showStatus('Eingaben zurückgesetzt.', 'info');
     }
 
+    /* ---------- Parameteränderungen aus der Oberfläche (#4) ---------- */
+
+    function afterParamChange(id) {
+        save();
+        // Abhängige Vorgaben (z. B. Umlagen je Preisjahr) mitaktualisieren
+        if (root.PVCUI && root.PVCUI.refreshAll) root.PVCUI.refreshAll(state);
+        scheduleRecalculate();
+    }
+
+    /** Wert aus einem Eingabefeld übernehmen. */
+    function updateValue(id, raw) {
+        var res = root.PVCParams.setValue(state, id, raw);
+        if (res.value !== null && res.value !== undefined) afterParamChange(id);
+        return res;
+    }
+
+    function overrideParam(id) {
+        root.PVCParams.startOverride(state, id);
+        afterParamChange(id);
+    }
+
+    function resetParam(id) {
+        root.PVCParams.resetValue(state, id);
+        afterParamChange(id);
+    }
+
+    function updateSource(id, source, asOf) {
+        root.PVCParams.setSource(state, id, source, asOf);
+        afterParamChange(id);
+    }
+
     /** Baut die Eingabefelder neu auf (nach Import/Reset). */
     function renderAll() {
         if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
@@ -287,7 +320,11 @@
         exportJSON: exportJSON,
         importJSON: importJSON,
         resetAll: resetAll,
-        renderAll: renderAll
+        renderAll: renderAll,
+        updateValue: updateValue,
+        overrideParam: overrideParam,
+        resetParam: resetParam,
+        updateSource: updateSource
     };
 
     if (hasDOM && typeof document.addEventListener === 'function') {

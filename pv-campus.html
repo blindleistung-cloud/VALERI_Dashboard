@@ -34,6 +34,14 @@
 
         <div id="pvc-status" class="pvc-status" role="status" aria-live="polite"></div>
 
+        <section class="glass-card pvc-panel pvc-no-report" id="pvc-stellschrauben">
+            <details open>
+                <summary><h3>Ihre Stellschrauben</h3><span class="pvc-muted">Alle Größen, die Sie gestalten können, an einer Stelle</span></summary>
+                <div id="pvc-legend"></div>
+                <div class="pvc-fields" id="pvc-stellschrauben-fields"></div>
+            </details>
+        </section>
+
         <section class="glass-card full-width">
             <nav class="tabs-nav" id="pvc-tabs">
                 <button type="button" class="tab-link active" data-tab="tab-liegenschaft">1. Liegenschaft</button>
@@ -79,7 +87,18 @@
                 <div id="tab-preise" class="tab-content">
                     <h3>5. Preise &amp; Abgaben</h3>
                     <p class="pvc-intro">Energiepreise, Einspeiseerlöse, Steuern und Umlagen mit Quelle und Stand.</p>
-                    <div class="pvc-placeholder">Eingaben folgen (#4, #18).</div>
+                    <div class="pvc-fields" data-param-group="preise.jahr"></div>
+
+                    <h4>Steuern und Umlagen (je bezogener kWh, netto)</h4>
+                    <p class="pvc-intro">Bundeseinheitliche Werte des gewählten Preisjahres – gesperrt, bei Bedarf per 🔒 überschreibbar.</p>
+                    <div class="pvc-fields" data-param-group="preise.umlagen"></div>
+
+                    <div class="pvc-placeholder">Energiepreise und Einspeiseerlöse folgen (#18).</div>
+
+                    <details class="pvc-param-details pvc-no-report">
+                        <summary>Alle Parameter mit Kategorie, Quelle und Stand</summary>
+                        <div class="pvc-param-table-box"></div>
+                    </details>
                 </div>
 
                 <!-- TAB 6: ERGEBNISSE -->
@@ -95,9 +114,16 @@
                 </div>
             </form>
         </section>
+
+        <section class="glass-card pvc-report-only" id="pvc-report-annahmen">
+            <h3>Annahmen und Parameter</h3>
+            <p class="pvc-intro">Jeder Wert mit Kategorie, Quelle und Stand. Überschriebene oder geänderte Vorgabewerte sind gekennzeichnet.</p>
+            <div class="pvc-param-table-box"></div>
+        </section>
     </main>
 
     <script src="valeri_core.js"></script>
+    <script src="pv_campus_params.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus.js"></script>
     <script src="pv_campus_ui.js"></script>
