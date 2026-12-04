@@ -49,6 +49,12 @@ node tests/run.js
 
 Der Regressionstest vergleicht den neuen Kern mit einer eingefrorenen Kopie des alten Startseiten-Kerns (`tests/fixtures/legacy_npv.js`): Bei Laufzeiten ≤ 20 Jahre müssen Kapitalwert, Amortisation und Zahlungsreihe identisch bleiben.
 
+## Statische Daten (`data/`)
+
+Datensätze wie der Netzentgelt-Katalog liegen als JSON unter `data/` und werden per `fetch` geladen. Zu jeder JSON-Datei erzeugt `node tools/build_data_js.js` einen `.js`-Spiegel. Den lädt die Seite beim Öffnen per Doppelklick (`file://`), weil Browser dort `fetch` auf lokale Dateien sperren. Mit `node tools/build_data_js.js --check` lässt sich prüfen, ob alle Spiegel aktuell sind.
+
+Pflege der Mittelspannungs-Netzentgelte je Regelzone: [docs/netzentgelte-pflegen.md](docs/netzentgelte-pflegen.md).
+
 ## Technologies
 
 - **HTML5**: Semantic structure.
