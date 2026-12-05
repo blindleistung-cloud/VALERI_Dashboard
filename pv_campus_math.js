@@ -507,6 +507,17 @@
                 if (cacheS) { cacheS.spKey = skey; cacheS.sp = out.speicher; }
             }
         }
+        // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
+        if (out.netz) {
+            var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];
+            if (out.netz.mit) var23.push({ key: 'pv', titel: 'mit PV', netzbezugKWh: out.netz.mit.netzbezugKWh, hoechstleistungKW: out.netz.mit.hoechstleistungKW });
+            if (out.speicher && out.speicher.mit) var23.push({ key: 'speicher', titel: 'mit PV + Speicher', netzbezugKWh: out.speicher.mit.netzbezugKWh, hoechstleistungKW: out.speicher.mit.hoechstleistungKW });
+            var23.forEach(function (x) {
+                x.grenzwerte = N2.grenzwerte(x.netzbezugKWh, x.hoechstleistungKW, out.netz.tarif, out.netz.umlagen);
+                x.netzentgeltEUR = N2.calcGridCharges(x.netzbezugKWh, x.hoechstleistungKW, out.netz.tarif).summeEUR;
+            });
+            out.netz.varianten = var23;
+        }
         return out;
     }
 

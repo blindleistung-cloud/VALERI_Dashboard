@@ -764,6 +764,33 @@
             '</td><td class="num">' + (E > 0 ? fmt(k.summeEUR / E * 100, 2) : '–') + '</td></tr></tbody></table>';
     }
 
+    function vz(x, d) { return (x > 0 ? '+' : x < 0 ? '−' : '') + fmt(Math.abs(x), d || 0); }
+
+    /** 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand, Wert der nächsten kW/kWh. */
+    function variantenGrenzeHTML(nz) {
+        var vs = nz && nz.varianten;
+        if (!vs || !vs.length) return '';
+        var G = nz.tarif.grenzeH || 2500;
+        var zeilen = [
+            ['Netzbezug [kWh/a]', function (x) { return fmt(x.netzbezugKWh); }],
+            ['Jahreshöchstleistung [kW]', function (x) { return fmt(x.hoechstleistungKW, 1); }],
+            ['Benutzungsdauer [h/a]', function (x) { return '<b>' + fmt(x.grenzwerte.benutzungsdauerH) + '</b>'; }],
+            ['Angewandter Tarif', function (x) { var t = nz.tarif[x.grenzwerte.stufe]; return (x.grenzwerte.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h<br><small>' + fmt(t.ap, 2) + ' ct/kWh · ' + fmt(t.lp, 2) + ' €/kW·a</small>'; }],
+            ['Grenzleistung P* [kW]', function (x) { return fmt(x.grenzwerte.grenzleistungKW, 1); }],
+            ['Abstand Spitze − P* [kW]', function (x) { return vz(x.grenzwerte.abstandLeistungKW, 1); }],
+            ['Abstand Netzbezug − Grenze [kWh/a]', function (x) { return vz(x.grenzwerte.eigenverbrauchBisGrenzeKWh); }],
+            ['Wert der nächsten kW Spitzenreduktion [€/kW·a]', function (x) { return fmt(x.grenzwerte.naechsteKWEURa, 2); }],
+            ['Wert der nächsten kWh Eigenverbrauch [ct/kWh]', function (x) { return fmt(x.grenzwerte.naechsteKWhCt, 2) + '<br><small>Netzentgelt ' + fmt(x.grenzwerte.naechsteKWhNetzentgeltCt, 2) + ' + Umlagen ' + fmt(x.grenzwerte.naechsteKWhUmlagenCt, 2) + '</small>'; }],
+            ['Netzentgelt [€/a]', function (x) { return eur(x.netzentgeltEUR); }]
+        ];
+        return '<table class="comparison-table pvc-netz-table pvc-grenze-table"><thead><tr><th>2.500-h-Grenze</th>' + vs.map(function (x) { return '<th>' + esc(x.titel) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            zeilen.map(function (z) { return '<tr><td>' + esc(z[0]) + '</td>' + vs.map(function (x) { return '<td class="num">' + z[1](x) + '</td>'; }).join('') + '</tr>'; }).join('') +
+            '</tbody></table><p class="pvc-chart-caption">P* = Netzbezug ÷ ' + fmt(G) + ' h. Abstand in kW positiv: Die Spitze liegt über P* (Tarif unter 2.500 h) – so viel Spitzenreduktion bis zur Grenze. ' +
+            'Abstand in kWh positiv: So viel Netzbezug kann noch entfallen (z. B. durch Eigenverbrauch), bevor h unter 2.500 h fällt. PV senkt den Netzbezug (h sinkt), Peak Shaving senkt die Spitze (h steigt). ' +
+            'An der Grenze kosten beide Tarife etwa gleich viel – Knick, kein Sprung; es ändert sich der Wert jeder weiteren kW und kWh.</p>';
+    }
+    U.variantenGrenzeHTML = variantenGrenzeHTML;
+
     function render(state, results) {
         var box = U.el('pvc-netz-kpis');
         if (!box) return;
@@ -785,6 +812,8 @@
                 ab ? fmt(g.eigenverbrauchBisGrenzeKWh) : fmt(g.abstandLeistungKW), ab ? 'kWh/a' : 'kW',
                 ab ? 'darunter gilt der Tarif unter 2.500 h' : 'darunter gilt wieder der Tarif ab 2.500 h');
         U.el('pvc-netz-kosten').innerHTML = kostenTabelle(k, nz.umlagen);
+        var vbox = U.el('pvc-netz-varianten');
+        if (vbox) vbox.innerHTML = nz.varianten && nz.varianten.length > 1 ? '<h4>2.500-h-Grenze je Variante</h4>' + variantenGrenzeHTML(nz) : '';
 
         var nar = U.el('pvc-netz-narrativ');
         if (nar) {
@@ -807,23 +836,34 @@
         var canvas = U.el('pvc-netz-kurve');
         if (!canvas || !root.Chart) return;
         var E = k.netzentgelt.netzbezugKWh, Pk = k.netzentgelt.hoechstleistungKW;
-        var bis = Math.max(Pk, g.grenzleistungKW) * 1.3;
-        var kurve = N.kostenkurve(E, nz.tarif, Math.max(1, bis * 0.15), bis, 120).map(function (p) { return { x: p.kw, y: p.eur }; });
-        var ds = [
-            { label: 'Netzentgelt bei ' + fmt(E) + ' kWh/a', data: kurve, borderColor: '#38bdf8', pointRadius: 0, borderWidth: 2, fill: false },
-            { label: 'Ist', data: [{ x: Pk, y: k.netzentgelt.summeEUR }], borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 6, showLine: false },
-            { label: 'Grenzleistung P*', data: [{ x: g.grenzleistungKW, y: N.calcGridCharges(E, g.grenzleistungKW, nz.tarif).summeEUR }], borderColor: '#f472b6', backgroundColor: '#f472b6', pointRadius: 5, pointStyle: 'rectRot', showLine: false }
-        ];
+        var vs = nz.varianten && nz.varianten.length ? nz.varianten : [{ key: 'ohne', titel: 'Ist', netzbezugKWh: E, hoechstleistungKW: Pk, grenzwerte: g }];
+        var bis = 0;
+        vs.forEach(function (x) { bis = Math.max(bis, x.hoechstleistungKW, x.grenzwerte.grenzleistungKW); });
+        bis *= 1.3;
+        var FARBE = { ohne: '#38bdf8', pv: '#f59e0b', speicher: '#34d399' }, NAME = { ohne: 'Ist', pv: 'mit PV', speicher: 'mit PV + Speicher' };
+        var ds = [];
+        vs.forEach(function (x, ix) {
+            var f = FARBE[x.key] || '#38bdf8';
+            ds.push({ label: (NAME[x.key] || x.titel) + ': ' + fmt(x.netzbezugKWh) + ' kWh/a', data: N.kostenkurve(x.netzbezugKWh, nz.tarif, Math.max(1, bis * 0.15), bis, 120).map(function (p) { return { x: p.kw, y: p.eur }; }),
+                borderColor: f, pointRadius: 0, borderWidth: ix === 0 ? 2 : 1.5, borderDash: ix === 0 ? [] : ix === 1 ? [6, 3] : [2, 3], fill: false });
+            ds.push({ label: NAME[x.key] || x.titel, marker: true, data: [{ x: x.hoechstleistungKW, y: N.calcGridCharges(x.netzbezugKWh, x.hoechstleistungKW, nz.tarif).summeEUR }],
+                borderColor: f, backgroundColor: f, pointRadius: 6, showLine: false });
+            ds.push({ label: 'P* ' + (NAME[x.key] || ''), marker: true, data: [{ x: x.grenzwerte.grenzleistungKW, y: N.calcGridCharges(x.netzbezugKWh, x.grenzwerte.grenzleistungKW, nz.tarif).summeEUR }],
+                borderColor: f, backgroundColor: 'transparent', pointRadius: 5, pointStyle: 'rectRot', borderWidth: 2, showLine: false });
+        });
         var opts = U.chartOptions({ yTitle: 'Netzentgelt [€/a]', xTitle: 'Jahreshöchstleistung [kW]', unit: '€' });
         opts.scales.x.type = 'linear';
         opts.scales.x.ticks.callback = function (v) { return fmt(v); };
         opts.interaction = { mode: 'nearest', intersect: false };
         opts.plugins.tooltip.callbacks.title = function (c) { return fmt(c[0].parsed.x) + ' kW'; };
+        opts.plugins.legend = opts.plugins.legend || {};
+        opts.plugins.legend.labels = Object.assign({}, opts.plugins.legend.labels, { filter: function (it, data) { return !data.datasets[it.datasetIndex].marker; } });
         if (chart) { chart.data.datasets = ds; chart.options = opts; chart.update('none'); }
         else chart = new root.Chart(canvas.getContext('2d'), { type: 'line', data: { datasets: ds }, options: opts });
         var cap = U.el('pvc-netz-kurve-caption');
-        if (cap) cap.textContent = 'Netzentgelt über der Jahreshöchstleistung bei gleichem Netzbezug. Links von P* (' + fmt(g.grenzleistungKW) +
-            ' kW) gilt der Tarif ab 2.500 h (steil: ' + fmt(nz.tarif.ab.lp, 2) + ' €/kW), rechts davon der Tarif unter 2.500 h (flach: ' + fmt(nz.tarif.unter.lp, 2) + ' €/kW). Knick, kein Sprung.';
+        if (cap) cap.textContent = 'Netzentgelt über der Jahreshöchstleistung, je Kurve bei festem Netzbezug der Variante (Punkt = Variante, Raute = Grenzleistung P*). Links von P* (heute ' + fmt(g.grenzleistungKW) +
+            ' kW) gilt der Tarif ab 2.500 h (steil: ' + fmt(nz.tarif.ab.lp, 2) + ' €/kW), rechts davon der Tarif unter 2.500 h (flach: ' + fmt(nz.tarif.unter.lp, 2) + ' €/kW). Knick, kein Sprung. ' +
+            (vs.length > 1 ? 'PV senkt den Netzbezug und verschiebt P* nach links; Peak Shaving bewegt den Punkt auf der Kurve nach links.' : '');
     }
 
     U.renderers.push(render);
@@ -1465,7 +1505,9 @@
         html += '<p class="pvc-chart-caption">Peak Shaving hat Vorrang vor dem Eigenverbrauch; der Vorlade-Ladezustand (' + fmt(cfgP.vorhalt * 100) + ' %) bleibt für Spitzen reserviert' +
             (cfgP.netzladen ? ' und wird unterhalb der Grenze aus dem Netz nachgeladen.' : '; nachgeladen wird nur aus PV-Überschuss.') +
             ' Die Simulation kennt den Lastverlauf vorab; im Betrieb braucht es eine Lastprognose oder einen Sicherheitsabstand.</p>' +
-            '<div class="pvc-note warn">Risiko: Eine einzige verfehlte Viertelstunde setzt die Jahreshöchstleistung für das ganze Jahr. Ein Speicherausfall oder eine ungewöhnliche Lastspitze kann den Vorteil eines Jahres zunichtemachen.</div>';
+            '<div class="pvc-note warn">Risiko: Eine einzige verfehlte Viertelstunde setzt die Jahreshöchstleistung für das ganze Jahr. Ein Speicherausfall oder eine ungewöhnliche Lastspitze kann den Vorteil eines Jahres zunichtemachen.' +
+            (sp.peakRisiko ? ' Bei ' + fmt(sp.peakRisiko.ausfallP * 100) + ' % Ausfallrisiko je Jahr: Erwartungswert Peak Shaving ' + eur(sp.peakRisiko.erwartungEUR) + '/a statt ' + eur(sp.peakRisiko.vorteilPeakEUR) +
+                '/a; Worst Case (Ausfall zur Spitze) 0 €/a – der Speicher bringt dann nur noch ' + eur(sp.peakRisiko.speicherVorteilWorstEUR) + '/a.' : '') + '</div>';
         return html;
     }
 
@@ -1481,6 +1523,104 @@
             root.PVC.updateValue('sp_peak_grenze', wert);
             if (root.PVC.showStatus) root.PVC.showStatus('Kleinste haltbare Grenze: ' + fmt(k.grenzeKW / (sp.skala || 1), 1) + ' kW, mit Sicherheitsabstand ' + fmt(wert) + ' kW übernommen.', 'info');
         };
+    }
+
+    /* ---------- 2.500-h-Grenze: Dimensionierung und PV-Varianten (#23) ---------- */
+    var EMPF = {
+        keins: 'Bei diesen Speicherkosten lohnt sich Peak Shaving nicht: Jede gekappte kW kostet mehr Speicher, als sie an Netzkosten spart.',
+        bis_grenze: 'Peak Shaving lohnt sich nur bis in die Nähe der Grenzleistung P*. Das Überschreiten der 2.500-h-Grenze lohnt sich bei diesen Speicherkosten nicht.',
+        unter_grenze: 'Es lohnt sich, die Spitze unter die Grenzleistung P* zu drücken: Unterhalb von P* bringt jede kW den hohen Leistungspreis und deckt die zusätzlichen Speicherkosten.',
+        oberhalb: 'Die Benutzungsdauer liegt schon über 2.500 h – jede kW Spitzenreduktion bringt den hohen Leistungspreis. Die beste Grenze liegt dort, wo die Grenzkosten des Speichers diesen Wert übersteigen.'
+    };
+
+    function grenzeHTML(sp, results) {
+        var dm = sp.dimensionierung, nz = results.netz;
+        if (!dm || !nz) return '';
+        var b = dm.beste, aP = dm.anGrenze;
+        var html = '<h5>2.500-h-Grenze: PV, Speicher und Tarif</h5>' + (U.variantenGrenzeHTML ? U.variantenGrenzeHTML(nz) : '');
+        html += '<h5>Wirtschaftlich beste Peak-Grenze (Speicher dafür bemessen)</h5><div class="pvc-kpis">' +
+            kpi('Grenzleistung P* nach PV', fmt(dm.grenzleistungKW, 1), 'kW', 'Spitze nach PV ' + fmt(dm.peakKW, 1) + ' kW · Netzbezug ' + fmt(dm.netzbezugKWh) + ' kWh/a') +
+            kpi('Beste Grenze', b.reduktionKW > 0 ? fmt(b.grenzeKW, 1) : '–', b.reduktionKW > 0 ? 'kW' : '', b.reduktionKW > 0 ? '−' + fmt(b.reduktionKW, 1) + ' kW · ' + fmt(b.kapazitaetKWh) + ' kWh / ' + fmt(b.leistungKW) + ' kW Speicher' : 'kein Peak Shaving',
+                b.nettoEURa > 0 ? 'good' : '') +
+            kpi('Netto bei bester Grenze', fmt(b.nettoEURa), '€/a', 'Netzkosten-Ersparnis ' + eur(b.nutzenEURa) + ' − Speicherkosten ' + eur(b.kostenEURa), b.nettoEURa > 0 ? 'good' : '') +
+            (aP ? kpi('Bis zur Grenze P*', fmt(aP.nettoEURa), '€/a', 'Ersparnis ' + eur(aP.nutzenEURa) + ' (je kW nur ' + fmt(dm.wertUnterEURkW, 2) + ' €/a) − Speicher ' + eur(aP.kostenEURa) + ' für ' + fmt(aP.kapazitaetKWh) + ' kWh', aP.nettoEURa > 0 ? 'good' : 'warn') : '') +
+            (dm.grenzkostenUnterPEURkW !== null ? kpi('Grenzkosten je kW unter P*', fmt(dm.grenzkostenUnterPEURkW, 2), '€/kW·a', 'Wert ab 2.500 h: ' + fmt(dm.wertAbEURkW, 2) + ' €/kW·a',
+                dm.grenzkostenUnterPEURkW < dm.wertAbEURkW ? 'good' : 'warn') : '') +
+            '</div><div class="pvc-note' + (dm.empfehlung === 'keins' ? ' warn' : '') + '"><b>Empfehlung:</b> ' + esc(EMPF[dm.empfehlung]) + '</div>';
+        if (b.reduktionKW > 0) {
+            html += '<div class="pvc-btn-row"><button type="button" class="btn-secondary" id="pvc-sp-beste-grenze" title="Peak Shaving einschalten und die beste Grenze (plus Sicherheitsabstand) übernehmen">⤴ Beste Grenze übernehmen</button>' +
+                '<button type="button" class="btn-secondary" id="pvc-sp-beste-groesse" title="Zusätzlich Kapazität und Lade-/Entladeleistung auf die bemessenen Werte setzen">⤴ Grenze und Speichergröße übernehmen</button></div>';
+        }
+        html += '<div class="pvc-two-col"><div><div class="pvc-chart-box"><canvas id="pvc-sp-dim"></canvas></div><p class="pvc-chart-caption" id="pvc-sp-dim-caption"></p></div><div>';
+        if (sp.variantenPV) {
+            html += '<table class="comparison-table pvc-netz-table"><thead><tr><th>PV [kWp]</th><th>h [h/a]</th><th>P* [kW]</th><th>Spitze − P* [kW]</th><th>Speicher bis P*</th><th>beste Grenze [kW]</th><th>Netto [€/a]</th></tr></thead><tbody>' +
+                sp.variantenPV.map(function (x) {
+                    var g = x.grenzwerte, d = x.dimensionierung, an = d.anGrenze;
+                    return '<tr' + (x.faktor === 1 ? ' class="pvc-sum-row"' : '') + '><td class="num">' + fmt(x.kWp) + (x.faktor === 1 ? ' (aktuell)' : '') + '</td><td class="num">' + fmt(g.benutzungsdauerH) +
+                        ' (' + (g.stufe === 'ab' ? 'ab' : 'unter') + ')</td><td class="num">' + fmt(g.grenzleistungKW) + '</td><td class="num">' + (g.abstandLeistungKW > 0 ? fmt(g.abstandLeistungKW) : '–') +
+                        '</td><td class="num">' + (an ? fmt(an.kapazitaetKWh) + ' kWh / ' + fmt(an.leistungKW) + ' kW' : '–') + '</td><td class="num">' + (d.beste.reduktionKW > 0 ? fmt(d.beste.grenzeKW) : '–') +
+                        '</td><td class="num">' + eur(d.beste.nettoEURa) + '</td></tr>';
+                }).join('') + '</tbody></table><p class="pvc-chart-caption">Wechselwirkung PV ↔ Speicher: Mehr PV senkt den Netzbezug und verschiebt P* nach unten, die Abendspitze bleibt meist. ' +
+                'Bis zur Grenze muss dann mehr Spitze für nur ' + fmt(dm.wertUnterEURkW, 2) + ' €/kW·a gekappt werden – Peak Shaving wird teurer erkauft.</p>';
+        }
+        html += '</div></div><p class="pvc-chart-caption">Bemessung mit idealer Lastkenntnis: Der Speicher wird je Grenze so groß gewählt, dass er die Spitzen gerade abdeckt und unterhalb der Grenze aus dem Netz nachlädt. ' +
+            'Speicherkosten vereinfacht als Investition ÷ ' + fmt(sp.kosten.lebensdauerA) + ' Jahre + Betrieb, ohne Zins und Eigenverbrauchsnutzen; die volle Wirtschaftlichkeit folgt in Tab 6 (#19).</p>';
+        return html;
+    }
+
+    function grenzeChart(sp) {
+        var dm = sp.dimensionierung;
+        if (!dm || !U.el('pvc-sp-dim')) return;
+        var pk = dm.punkte.slice().sort(function (x, y) { return x.grenzeKW - y.grenzeKW; });
+        var line = function (fn) { return pk.map(function (q) { return { x: q.grenzeKW, y: fn(q) }; }); };
+        var o = U.chartOptions({ yTitle: '€/a', xTitle: 'Peak-Grenze [kW]', unit: '€' });
+        o.scales.x.type = 'linear';
+        o.scales.x.ticks.callback = function (v) { return fmt(v); };
+        o.interaction = { mode: 'nearest', intersect: false };
+        o.plugins.tooltip.callbacks.title = function (c) { return 'Grenze ' + fmt(c[0].parsed.x) + ' kW'; };
+        o.animation = false;
+        var maxN = 1;
+        pk.forEach(function (q) { if (q.nutzenEURa > maxN) maxN = q.nutzenEURa; });
+        var stufe = Math.pow(10, Math.floor(Math.log10(maxN))) / 2;
+        o.scales.y.min = -Math.ceil(maxN * 0.6 / stufe) * stufe;      // sehr teure, tiefe Grenzen abschneiden
+        o.scales.y.max = Math.ceil(maxN * 1.2 / stufe) * stufe;
+        var ns = U.el('pvc-sp-dim'); if (charts['pvc-sp-dim'] && charts['pvc-sp-dim'].canvas !== ns) { charts['pvc-sp-dim'].destroy(); delete charts['pvc-sp-dim']; }
+        chart('pvc-sp-dim', {
+            type: 'line', options: o,
+            data: {
+                datasets: [
+                    { label: 'Netzkosten-Ersparnis', data: line(function (q) { return q.nutzenEURa; }), borderColor: F.bezug, pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'Speicherkosten', data: line(function (q) { return q.kostenEURa; }), borderColor: F.ent, pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'Netto', data: line(function (q) { return q.nettoEURa; }), borderColor: F.soc, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false },
+                    { label: 'Beste Grenze', data: [{ x: dm.beste.grenzeKW, y: dm.beste.nettoEURa }], borderColor: F.soc, backgroundColor: F.soc, pointRadius: 6, showLine: false }
+                ].concat(dm.anGrenze ? [{ label: 'Grenzleistung P*', data: [{ x: dm.grenzleistungKW, y: dm.anGrenze.nutzenEURa }], borderColor: '#f472b6', backgroundColor: 'transparent', pointRadius: 6, pointStyle: 'rectRot', borderWidth: 2, showLine: false }] : [])
+            }
+        });
+        caption('pvc-sp-dim-caption', 'Nutzen und Kosten über der Peak-Grenze (rechts: heutige Spitze nach PV, ' + fmt(dm.peakKW) + ' kW). ' + (dm.peakKW > dm.grenzleistungKW ?
+            'Die Ersparnis knickt bei P* = ' + fmt(dm.grenzleistungKW) + ' kW: rechts davon ' + fmt(dm.wertUnterEURkW, 2) + ' €/kW·a, links ' + fmt(dm.wertAbEURkW, 2) + ' €/kW·a.' :
+            'Die Spitze liegt bereits unter P* = ' + fmt(dm.grenzleistungKW) + ' kW: Jede kW bringt ' + fmt(dm.wertAbEURkW, 2) + ' €/kW·a.'));
+    }
+
+    function grenzeBinden(sp, state) {
+        var dm = sp.dimensionierung;
+        if (!dm) return;
+        function uebernehmen(groesse) {
+            var b = dm.beste, sicherheit = Number(P.getValue(state, 'sp_peak_sicherheit')) || 0;
+            root.PVC.updateValue('sp_strat_peak', true);
+            root.PVC.updateValue('sp_peak_modus', 'grenze');
+            root.PVC.updateValue('sp_peak_grenze', Math.ceil(b.grenzeKW + sicherheit));
+            if (groesse) {
+                var bisher = Number(P.getValue(state, 'sp_kapazitaet'));
+                root.PVC.updateValue('sp_kapazitaet', Math.max(bisher, Math.ceil(b.kapazitaetKWh / 10) * 10));
+                root.PVC.updateValue('sp_entladeleistung', Math.max(Number(P.getValue(state, 'sp_entladeleistung')), Math.ceil(b.leistungKW / 5) * 5));
+                root.PVC.updateValue('sp_ladeleistung', Math.max(Number(P.getValue(state, 'sp_ladeleistung')), Math.ceil(b.leistungKW / 5) * 5));
+            }
+            if (root.PVC.showStatus) root.PVC.showStatus('Peak-Grenze ' + fmt(Math.ceil(b.grenzeKW + sicherheit)) + ' kW übernommen (beste Grenze ' + fmt(b.grenzeKW, 1) + ' kW + Sicherheitsabstand)' +
+                (groesse ? ', Speicher mindestens ' + fmt(Math.ceil(b.kapazitaetKWh / 10) * 10) + ' kWh / ' + fmt(Math.ceil(b.leistungKW / 5) * 5) + ' kW.' : '.'), 'info');
+        }
+        var b1 = U.el('pvc-sp-beste-grenze'), b2 = U.el('pvc-sp-beste-groesse');
+        if (b1) b1.onclick = function () { uebernehmen(false); };
+        if (b2) b2.onclick = function () { uebernehmen(true); };
     }
 
     /** Kennzahlen der Eigenverbrauchsstrategie (#15). */
@@ -1520,6 +1660,8 @@
         U.el('pvc-sp-reserve').innerHTML = reserveHTML(sp, results);
         var pe = U.el('pvc-sp-peak');
         if (pe) { pe.innerHTML = peakHTML(sp, results); peakSucheBinden(sp); }
+        var gr = U.el('pvc-sp-grenze');
+        if (gr) { gr.innerHTML = grenzeHTML(sp, results); grenzeChart(sp); grenzeBinden(sp, state); }
         U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
         U.el('pvc-sp-beitraege').innerHTML = beitraegeHTML(sp);
         U.el('pvc-sp-verlauf').innerHTML = verlaufHTML(sp);

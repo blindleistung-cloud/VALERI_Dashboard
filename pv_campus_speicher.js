@@ -558,6 +558,11 @@
                 id: 'sp_peak_netzladen', group: 'sp.peak', label: 'Nachladen aus dem Netz', type: 'bool', category: 'stellschraube', default: true, wide: true,
                 checkLabel: 'Unterhalb der Grenze aus dem Netz auf den Vorlade-Ladezustand laden', relevant: peakAn, source: 'Gestaltungsvariante', asOf: STAND,
                 help: 'Ein: Der Speicher lädt aus dem Netz nach, ohne die Grenze zu überschreiten. Aus: nur aus PV-Überschuss.'
+            },
+            {
+                id: 'sp_peak_ausfall', group: 'sp.peak', label: 'Ausfallrisiko zur Jahresspitze', unit: '%/a', type: 'number', step: 1, min: 0, max: 100,
+                category: 'annahme', default: 5, relevant: peakAn, source: 'Annahme: Speicher- oder Regelungsausfall in mindestens einer Spitzen-Viertelstunde', asOf: STAND,
+                help: 'Wahrscheinlichkeit, dass der Speicher in einem Jahr mindestens eine Spitze verpasst (Störung, Wartung, Prognosefehler). Dann gilt die Jahreshöchstleistung ohne Speicher – der Vorteil des Peak Shavings entfällt für dieses Jahr (Worst Case).'
             }
         ]);
     }
@@ -661,6 +666,78 @@
             aequivalenteStunden: aequivH, spread: spread, ampel: ampel };
     }
 
+
+    /* ---------- 2.500-h-Grenze und Peak-Dimensionierung (#23) ---------- */
+
+    /**
+     * Kapazität und Leistung, die nötig sind, um den Netzbezug auf T zu begrenzen
+     * (ideale Prognose; unterhalb von T wird mit höchstens der Entladeleistung nachgeladen).
+     * @param {Float64Array} netto  Netzbezug ohne Speicher [kW], Liegenschaftsmaßstab
+     * @returns {{ inhaltKWh, leistungKW, energieUeberKWh }} inhaltKWh = nötiger Energieinhalt im Speicher
+     */
+    function bedarfFuerGrenze(netto, dt, T, eta) {
+        var ec = Math.sqrt(eta), ed = Math.sqrt(eta), n = netto.length, i, P = 0, ueber = 0;
+        for (i = 0; i < n; i++) { var x0 = netto[i] - T; if (x0 > P) P = x0; if (x0 > 0) ueber += x0 * dt; }
+        var def = 0, maxDef = 0;
+        for (i = 0; i < n; i++) {
+            var x = netto[i] - T;
+            if (x > 0) def += x * dt / ed;
+            else if (def > 0) def = Math.max(0, def + Math.max(x, -P) * dt * ec);
+            if (def > maxDef) maxDef = def;
+        }
+        return { inhaltKWh: maxDef, leistungKW: P, energieUeberKWh: ueber };
+    }
+
+    /**
+     * Wirtschaftlich beste Peak-Grenze bei gleicher Arbeit (Netzbezug): Nutzen aus Netzkosten
+     * (Knick bei P*) gegen Jahreskosten eines dafür bemessenen Speichers (vereinfacht ohne Zins).
+     * @param {object} a { netto (kW, Liegenschaft), schrittH, netzbezugKWh, peakKW, v, tarif, umlagen }
+     */
+    function peakDimensionierung(a) {
+        var N = root.PVCNetz, v = a.v, tarif = a.tarif;
+        var eta = Number(v.sp_wirkungsgrad) / 100, spanne = Math.max(0.05, (Number(v.sp_soc_max) - Number(v.sp_soc_min)) / 100);
+        var L = Math.max(1, Number(v.sp_lebensdauer)), betrieb = Number(v.sp_betrieb) / 100;
+        var G = tarif.grenzeH || 2500, pStern = a.netzbezugKWh / G, peak = a.peakKW;
+        var basis = N.netzkosten(a.netzbezugKWh, peak, tarif, a.umlagen, 0).summeEUR;
+        var Tmin = peak * 0.4, schritte = 40, Ts = [];
+        for (var k = 0; k <= schritte; k++) Ts.push(peak - (peak - Tmin) * k / schritte);
+        if (pStern > Tmin && pStern < peak) Ts.push(pStern);
+        Ts.sort(function (x, y) { return y - x; });
+        var punkte = Ts.map(function (T) {
+            var b = bedarfFuerGrenze(a.netto, a.schrittH, T, eta);
+            var K = b.inhaltKWh / spanne;
+            var invest = K * Number(v.sp_invest_kwh) + b.leistungKW * Number(v.sp_invest_kw);
+            var kostenA = invest / L + invest * betrieb;
+            var verlust = b.energieUeberKWh * (1 / eta - 1);
+            var nutzen = basis - N.netzkosten(a.netzbezugKWh + verlust, T, tarif, a.umlagen, 0).summeEUR;
+            return { grenzeKW: T, reduktionKW: peak - T, kapazitaetKWh: K, leistungKW: b.leistungKW, investEUR: invest, kostenEURa: kostenA,
+                nutzenEURa: nutzen, nettoEURa: nutzen - kostenA, benutzungsdauerH: (a.netzbezugKWh + verlust) / Math.max(1e-9, T) };
+        });
+        var best = punkte[0];
+        punkte.forEach(function (q) { if (q.nettoEURa > best.nettoEURa + 1e-9) best = q; });
+        var anP = null;
+        punkte.forEach(function (q) { if (Math.abs(q.grenzeKW - pStern) < 1e-9) anP = q; });
+        // Grenzkosten des Speichers je kW unterhalb von P* (nächster Rasterpunkt) gegen den Leistungspreis ab 2.500 h
+        var grenzkostenUnterP = null, ix = anP ? punkte.indexOf(anP) : -1;
+        if (ix >= 0 && ix + 1 < punkte.length) {
+            var q1 = punkte[ix + 1];
+            grenzkostenUnterP = (q1.kostenEURa - anP.kostenEURa) / Math.max(1e-9, anP.grenzeKW - q1.grenzeKW);
+        }
+        var empfehlung;
+        if (best.reduktionKW < 1e-6) empfehlung = 'keins';
+        else if (peak > pStern && best.grenzeKW < pStern - 1e-6) empfehlung = 'unter_grenze';
+        else if (peak > pStern) empfehlung = 'bis_grenze';
+        else empfehlung = 'oberhalb';
+        return { grenzleistungKW: pStern, peakKW: peak, netzbezugKWh: a.netzbezugKWh, punkte: punkte, beste: best, anGrenze: anP, empfehlung: empfehlung, grenzkostenUnterPEURkW: grenzkostenUnterP,
+            wertUnterEURkW: tarif.unter.lp, wertAbEURkW: tarif.ab.lp };
+    }
+
+    /** Netzbezug nach PV (ohne Speicher) im Liegenschaftsmaßstab. */
+    function nettoReihe(prof, pv, faktorPV, skala) {
+        var n = prof.werte.length, sph = Math.round(1 / prof.schrittH), r = new Float64Array(n);
+        for (var i = 0; i < n; i++) r[i] = Math.max(0, prof.werte[i] - faktorPV * (pv[Math.floor(i / sph)] || 0)) / skala;
+        return r;
+    }
     /* ------------------------------------------------------------------ */
     /* Alterung                                                             */
     /* ------------------------------------------------------------------ */
@@ -780,6 +857,34 @@
             out.peakStruktur = spitzenStruktur(netto, prof.schrittH, red, Number(v.lg_grundlast) * ko.skala);
             out.peakStruktur.belastbar = prof.quelle === 'lastgang';
         }
+        // 2.500-h-Grenze (#23): beste Peak-Grenze bei aktueller PV, Varianten mit mehr/weniger PV
+        if (a.netz) {
+            var lgK = a.liegenschaft, dimFuer = function (f, sk, mitPV) {
+                return peakDimensionierung({ netto: nettoReihe(prof, pv, f, ko.skala), schrittH: prof.schrittH, netzbezugKWh: mitPV.netzbezugKWh,
+                    peakKW: mitPV.hoechstleistungKW, v: v, tarif: a.netz.tarif, umlagen: a.netz.umlagen });
+            };
+            out.dimensionierung = dimFuer(1, ko.skala, nurPVmit);
+            var kWp = a.erzeugung ? a.erzeugung.kWp : 0;
+            if (kWp > 0) {
+                out.variantenPV = [0, 0.5, 1, 1.5, 2].map(function (f) {
+                    var pvF = pv.map(function (x) { return x * f; });
+                    var bf = f === 1 ? nurPV : M.energiebilanz(prof.werte, prof.schrittH, pvF, a.grenzeKW);
+                    var mf = mitWerte(bf, lgK);
+                    var dm = dimFuer(f, ko.skala, mf);
+                    return { faktor: f, kWp: kWp * f, netzbezugKWh: mf.netzbezugKWh, hoechstleistungKW: mf.hoechstleistungKW,
+                        grenzwerte: N.grenzwerte(mf.netzbezugKWh, mf.hoechstleistungKW, a.netz.tarif, a.netz.umlagen),
+                        netzkostenEUR: N.netzkosten(mf.netzbezugKWh, mf.hoechstleistungKW, a.netz.tarif, a.netz.umlagen, v.netz_msb).summeEUR,
+                        dimensionierung: { beste: dm.beste, anGrenze: dm.anGrenze, empfehlung: dm.empfehlung, grenzleistungKW: dm.grenzleistungKW } };
+                });
+            }
+        }
+        // Ausfallrisiko Peak Shaving (#23): Worst Case = Jahresspitze ohne Speicher
+        if (cfg.peak && a.netz) {
+            var bp = out.beitraege.filter(function (x) { return x.strategie === 'peak'; })[0];
+            var vp = bp ? bp.vorteilEUR : 0, pA = Math.min(1, Math.max(0, Number(v.sp_peak_ausfall) / 100));
+            out.peakRisiko = { ausfallP: pA, vorteilPeakEUR: vp, erwartungEUR: (1 - pA) * vp, worstCaseEUR: 0,
+                speicherVorteilWorstEUR: (out.speicherVorteilEUR || 0) - vp };
+        }
         // Kosten der Reserve (#16): gleiche Konfiguration ohne Reserve
         if (cfg.reserve) {
             var ohneRes = simuliere(d, Object.assign({}, cfg, { reserve: null }));
@@ -821,6 +926,8 @@
         peakGrenzeKW: peakGrenzeKW,
         kleinsteGrenze: kleinsteGrenze,
         spitzenStruktur: spitzenStruktur,
+        bedarfFuerGrenze: bedarfFuerGrenze,
+        peakDimensionierung: peakDimensionierung,
         tagesSchwelle: tagesSchwelle,
         kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,
