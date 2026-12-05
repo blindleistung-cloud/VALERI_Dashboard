@@ -492,6 +492,32 @@
                     out.netz.tarif, out.netz.umlagen, v.netz_msb);
             }
         }
+        // Batteriespeicher (#14): eigene Simulation mit Ladezustand, Vergleich ohne/mit Speicher
+        if (root.PVCSpeicher && v.sp_aktiv && prof.ok) {
+            var cacheS = context && context.cache;
+            var skey = JSON.stringify([ekey || null, cacheS && (prof === cacheS.lg ? cacheS.lgKey : cacheS.synthKey),
+                root.PVCParams.PARAMS.filter(function (p) { return /^(sp_|lg_einspeise|erz_einspeise|netz_|ul_|preisjahr)/.test(p.id); }).map(function (p) { return v[p.id]; })]);
+            if (cacheS && cacheS.spKey === skey) out.speicher = cacheS.sp;
+            else {
+                var kWpS = out.erzeugung ? out.erzeugung.kWp : 0;
+                out.speicher = root.PVCSpeicher.auswertung({
+                    prof: prof, v: v, erzeugung: out.erzeugung && out.erzeugung.anlagen.length ? out.erzeugung : null,
+                    anlagen: state.anlagen, liegenschaft: out.liegenschaft, netz: out.netz || null, grenzeKW: einspeisegrenzeKW(v, kWpS)
+                });
+                if (cacheS) { cacheS.spKey = skey; cacheS.sp = out.speicher; }
+            }
+        }
+        // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
+        if (out.netz) {
+            var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];
+            if (out.netz.mit) var23.push({ key: 'pv', titel: 'mit PV', netzbezugKWh: out.netz.mit.netzbezugKWh, hoechstleistungKW: out.netz.mit.hoechstleistungKW });
+            if (out.speicher && out.speicher.mit) var23.push({ key: 'speicher', titel: 'mit PV + Speicher', netzbezugKWh: out.speicher.mit.netzbezugKWh, hoechstleistungKW: out.speicher.mit.hoechstleistungKW });
+            var23.forEach(function (x) {
+                x.grenzwerte = N2.grenzwerte(x.netzbezugKWh, x.hoechstleistungKW, out.netz.tarif, out.netz.umlagen);
+                x.netzentgeltEUR = N2.calcGridCharges(x.netzbezugKWh, x.hoechstleistungKW, out.netz.tarif).summeEUR;
+            });
+            out.netz.varianten = var23;
+        }
         return out;
     }
 
