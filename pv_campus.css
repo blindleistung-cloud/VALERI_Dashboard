@@ -207,5 +207,6 @@ body.report-mode .pvc-anlage-nr { background: #eee; color: #000; }
 .pvc-netz-table td:not(.num), .pvc-netz-table th { text-align: left; }
 
 /* Energiebilanz (#13) */
-#tab-erzeugung h5 { margin: 1rem 0 0.4rem; font-size: 0.95rem; color: var(--text-secondary, #cbd5e1); }
-body.report-mode #tab-erzeugung h5 { color: #000; }
+#tab-erzeugung h5, #tab-speicher h5 { margin: 1rem 0 0.4rem; font-size: 0.95rem; color: var(--text-secondary, #cbd5e1); }
+body.report-mode #tab-erzeugung h5, body.report-mode #tab-speicher h5 { color: #000; }
+#tab-speicher .pvc-param-details { margin-bottom: 1.25rem; }

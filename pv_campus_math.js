@@ -492,6 +492,21 @@
                     out.netz.tarif, out.netz.umlagen, v.netz_msb);
             }
         }
+        // Batteriespeicher (#14): eigene Simulation mit Ladezustand, Vergleich ohne/mit Speicher
+        if (root.PVCSpeicher && v.sp_aktiv && prof.ok) {
+            var cacheS = context && context.cache;
+            var skey = JSON.stringify([ekey || null, cacheS && (prof === cacheS.lg ? cacheS.lgKey : cacheS.synthKey),
+                root.PVCParams.PARAMS.filter(function (p) { return /^(sp_|lg_einspeise|erz_einspeise|netz_|ul_|preisjahr)/.test(p.id); }).map(function (p) { return v[p.id]; })]);
+            if (cacheS && cacheS.spKey === skey) out.speicher = cacheS.sp;
+            else {
+                var kWpS = out.erzeugung ? out.erzeugung.kWp : 0;
+                out.speicher = root.PVCSpeicher.auswertung({
+                    prof: prof, v: v, erzeugung: out.erzeugung && out.erzeugung.anlagen.length ? out.erzeugung : null,
+                    anlagen: state.anlagen, liegenschaft: out.liegenschaft, netz: out.netz || null, grenzeKW: einspeisegrenzeKW(v, kWpS)
+                });
+                if (cacheS) { cacheS.spKey = skey; cacheS.sp = out.speicher; }
+            }
+        }
         return out;
     }
 

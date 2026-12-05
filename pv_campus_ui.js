@@ -1324,3 +1324,157 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 4 – Batteriespeicher (#14)                                          */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, S = root.PVCSpeicher, P = root.PVCParams, M = root.PVCMath;
+    if (!U || !S) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var F = { last: '#94a3b8', pv: '#f59e0b', bezug: '#38bdf8', soc: '#34d399', lad: '#a78bfa', ent: '#f472b6' };
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+    function pct(x) { return fmt(x * 100, 1) + ' %'; }
+    function eur(x) { return fmt(x, 0) + ' €'; }
+    function chart(id, cfg) {
+        var c = U.el(id);
+        if (!c || !root.Chart) return;
+        if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update('none'); }
+        else charts[id] = new root.Chart(c.getContext('2d'), cfg);
+    }
+    function caption(id, t) { var c = U.el(id); if (c) c.textContent = t; }
+
+    /** Tabelle ohne Anlage | nur PV | PV + Speicher. */
+    function vergleichHTML(results, sp) {
+        var lg = results.liegenschaft;
+        var spalten = [
+            { titel: 'ohne PV und Speicher', sim: null, mit: { netzbezugKWh: lg.verbrauchKWh, hoechstleistungKW: lg.peakKW, benutzungsdauerH: lg.benutzungsdauerH }, v: null },
+            { titel: 'nur PV', sim: sp.nurPV.sim, mit: sp.nurPV.mit, v: sp.nurPV.vergleich },
+            { titel: 'PV + Speicher', sim: sp.sim, mit: sp.mit, v: sp.vergleich }
+        ];
+        var zeilen = [
+            ['Netzbezug [kWh/a]', function (c) { return fmt(c.mit.netzbezugKWh); }],
+            ['Jahreshöchstleistung [kW]', function (c) { return fmt(c.mit.hoechstleistungKW, 1); }],
+            ['Benutzungsdauer [h/a]', function (c) { return fmt(c.mit.benutzungsdauerH) + ' (' + (c.mit.benutzungsdauerH >= 2500 ? 'ab' : 'unter') + ' 2.500 h)'; }],
+            ['Eigenverbrauchsquote', function (c) { return c.sim && c.sim.erzeugungKWh > 0 ? pct(c.sim.eigenverbrauchsquote) : '–'; }],
+            ['Autarkiegrad', function (c) { return c.sim ? pct(c.sim.autarkiegrad) : '–'; }],
+            ['Einspeisung [kWh/a]', function (c) { return c.sim ? fmt(c.sim.einspeisungKWh) : '–'; }],
+            ['Abregelung [kWh/a]', function (c) { return c.sim ? fmt(c.sim.abregelungKWh) : '–'; }],
+            ['Netzkosten [€/a]', function (c) { return c.v ? eur(c.v.mit.summeEUR) : results.netz ? eur(results.netz.ohne.summeEUR) : '–'; }],
+            ['Vorteil gegenüber heute [€/a]', function (c) { return c.v ? eur(c.v.vorteilEUR) : '–'; }]
+        ];
+        return '<table class="comparison-table pvc-netz-table"><thead><tr><th></th>' + spalten.map(function (c) { return '<th>' + esc(c.titel) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            zeilen.map(function (z) { return '<tr><td>' + esc(z[0]) + '</td>' + spalten.map(function (c) { return '<td class="num">' + z[1](c) + '</td>'; }).join('') + '</tr>'; }).join('') +
+            '</tbody></table><p class="pvc-chart-caption">Netzkosten = Netzentgelte, Umlagen, Steuern und Messstellenbetrieb (ohne Energiebeschaffung und Einspeiseerlöse, folgen mit #18).</p>';
+    }
+
+    function beitraegeHTML(sp) {
+        if (!sp.beitraege.length) return '<div class="pvc-note warn">Keine Strategie gewählt – der Speicher bleibt ungenutzt.</div>';
+        return '<h5>Beitrag je Strategie (in Prioritätsreihenfolge hinzugenommen)</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Strategie</th><th>Eigenverbrauch + [kWh/a]</th><th>Netzbezug − [kWh/a]</th><th>Spitze − [kW]</th><th>Entladung [kWh/a]</th><th>Vorteil [€/a]</th></tr></thead><tbody>' +
+            sp.beitraege.map(function (b) {
+                return '<tr><td>' + esc(b.label) + '</td><td class="num">' + fmt(b.eigenverbrauchPlusKWh) + '</td><td class="num">' + fmt(b.netzbezugMinusKWh) + '</td><td class="num">' + fmt(b.spitzeMinusKW, 1) +
+                    '</td><td class="num">' + fmt(b.entladungKWh) + '</td><td class="num">' + eur(b.vorteilEUR) + '</td></tr>';
+            }).join('') + '</tbody></table>';
+    }
+
+    function verlaufHTML(sp) {
+        if (!sp.verlauf) return '';
+        return '<h5>Alterung und Ersatz: Neusimulation in Stützjahren</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Betriebsjahr</th><th>Kapazität [kWh]</th><th>Vollzyklen</th><th>Eigenverbrauch [kWh/a]</th><th>Netzbezug [kWh/a]</th><th>Spitze [kW]</th><th>Vorteil [€/a]</th></tr></thead><tbody>' +
+            sp.verlauf.map(function (j) {
+                return '<tr><td>' + j.jahr + '</td><td class="num">' + fmt(j.kapazitaetKWh) + '</td><td class="num">' + fmt(j.vollzyklen) + '</td><td class="num">' + fmt(j.eigenverbrauchKWh) +
+                    '</td><td class="num">' + fmt(j.netzbezugKWh) + '</td><td class="num">' + fmt(j.spitzeNachherKW, 1) + '</td><td class="num">' + eur(j.vorteilEUR) + '</td></tr>';
+            }).join('') + '</tbody></table><p class="pvc-chart-caption">PV-Degradation und Speicheralterung (kalendarisch und zyklisch); nach ' + fmt(sp.kosten.lebensdauerA) +
+            ' Jahren wird der Speicher ersetzt. Zwischen den Stützjahren linear interpoliert.</p>';
+    }
+
+    function render(state, results) {
+        var inhalt = U.el('pvc-sp-inhalt');
+        if (!inhalt) return;
+        var an = !!P.getValue(state, 'sp_aktiv');
+        inhalt.hidden = !an;
+        var sp = results.speicher;
+        if (!an || !sp) return;
+        var x = sp.sim, k = sp.kosten;
+        var hin = U.el('pvc-sp-hinweis');
+        var notes = [];
+        if (!results.erzeugung || !results.erzeugung.anlagen.length) notes.push('Keine aktive PV-Teilanlage – der Speicher kann nur aus dem Netz laden (Reserve, Peak Shaving).');
+        if (results.lastprofil.quelle !== 'lastgang') notes.push('Gerechnet mit dem synthetischen Stundenprofil. Speicherergebnisse – vor allem Peak Shaving – sind erst mit dem gemessenen ¼-h-Lastgang belastbar.');
+        if (hin) hin.innerHTML = notes.map(function (t) { return '<div class="pvc-note warn">' + esc(t) + '</div>'; }).join('');
+        U.el('pvc-sp-kpis').innerHTML =
+            kpi('Vorteil durch den Speicher', fmt(sp.speicherVorteilEUR || 0), '€/a', 'Netzkosten PV + Speicher gegenüber nur PV', (sp.speicherVorteilEUR || 0) > 0 ? 'good' : 'warn') +
+            kpi('Vollzyklen', fmt(x.vollzyklen), '1/a', 'Entladung ' + fmt(x.entladungKWh) + ' kWh/a ÷ nutzbare ' + fmt(x.nutzbarKWh) + ' kWh') +
+            kpi('Mittlerer Ladezustand', pct(x.mittlererSoc), '', 'Spanne ' + fmt(P.getValue(state, 'sp_soc_min')) + '–' + fmt(P.getValue(state, 'sp_soc_max')) + ' %') +
+            kpi('Speicherverluste', fmt(x.verlusteKWh), 'kWh/a', 'Rundlauf-Wirkungsgrad ' + fmt(P.getValue(state, 'sp_wirkungsgrad'), 1) + ' %') +
+            kpi('Ladung aus PV / Netz', fmt(x.ladungPVKWh) + ' / ' + fmt(x.ladungNetzKWh), 'kWh/a', '') +
+            kpi('Investition Speicher', fmt(k.investEUR), '€', 'Betrieb ' + eur(k.betriebEURa) + '/a · Ersatz nach ' + fmt(k.lebensdauerA) + ' a: ' + eur(k.ersatzEUR));
+        U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
+        U.el('pvc-sp-beitraege').innerHTML = beitraegeHTML(sp);
+        U.el('pvc-sp-verlauf').innerHTML = verlaufHTML(sp);
+        var nar = U.el('pvc-sp-narrativ');
+        if (nar) {
+            nar.innerHTML = 'Der Speicher mit ' + fmt(x.kapazitaetKWh) + ' kWh (' + fmt(x.nutzbarKWh) + ' kWh nutzbar) durchläuft rund <b>' + fmt(x.vollzyklen) + ' Vollzyklen im Jahr</b> und gibt ' +
+                fmt(x.entladungKWh) + ' kWh ab; ' + fmt(x.verlusteKWh) + ' kWh gehen als Verluste verloren. ' +
+                (sp.vergleich ? 'Zusammen mit der PV sinken die Netzkosten um ' + eur(sp.vergleich.vorteilEUR) + ' pro Jahr, davon <b>' + eur(sp.speicherVorteilEUR) + '</b> durch den Speicher. ' : '') +
+                'Ob sich das bei ' + eur(k.investEUR) + ' Investition rechnet, zeigt die Wirtschaftlichkeit (Tab 6, #19).';
+        }
+
+        // Ladezustand im Jahresverlauf (Wochenmittel, Minimum, Maximum)
+        var prof = results.lastprofil, spD = Math.round(24 / prof.schrittH), soc = x.socReihe;
+        var tage = Math.floor(soc.length / spD), mit = [], mn = [], mx = [], labels = [];
+        for (var wo = 0; wo * 7 < tage; wo++) {
+            var s0 = 0, n0 = 0, lo = 1, hi = 0;
+            for (var d = wo * 7; d < Math.min(tage, wo * 7 + 7); d++) {
+                for (var q = 0; q < spD; q++) { var w = soc[d * spD + q]; s0 += w; n0++; if (w < lo) lo = w; if (w > hi) hi = w; }
+            }
+            mit.push(s0 / n0 * 100); mn.push(lo * 100); mx.push(hi * 100);
+            labels.push(prof.tage && prof.tage[wo * 7] ? P.formatDate(prof.tage[wo * 7].iso).slice(0, 6) : 'KW ' + (wo + 1));
+        }
+        var os = U.chartOptions({ yTitle: 'Ladezustand [%]', unit: '%', xTicks: 12 });
+        os.scales.y.max = 100;
+        chart('pvc-sp-soc', {
+            type: 'line', options: os,
+            data: {
+                labels: labels, datasets: [
+                    { label: 'Maximum', data: mx, borderColor: 'rgba(52,211,153,0.4)', backgroundColor: 'rgba(52,211,153,0.15)', pointRadius: 0, borderWidth: 1, fill: '+1' },
+                    { label: 'Minimum', data: mn, borderColor: 'rgba(52,211,153,0.4)', pointRadius: 0, borderWidth: 1, fill: false },
+                    { label: 'Wochenmittel', data: mit, borderColor: F.soc, pointRadius: 0, borderWidth: 2, fill: false }
+                ]
+            }
+        });
+        caption('pvc-sp-soc-caption', 'Ladezustand im Jahresverlauf: Wochenmittel mit Spanne zwischen Minimum und Maximum der Woche.');
+
+        // Beispieltag: Tag mit der höchsten Entladung
+        var ent = x.entladungReihe, best = 0, bestD = 0;
+        for (var dd = 0; dd < tage; dd++) { var e2 = 0; for (var q2 = 0; q2 < spD; q2++) e2 += ent[dd * spD + q2]; if (e2 > best) { best = e2; bestD = dd; } }
+        var spH = Math.round(1 / prof.schrittH), lab = [], dl = [], dpv = [], db = [], dsoc = [];
+        for (var q3 = 0; q3 < spD; q3++) {
+            var ii = bestD * spD + q3, min = Math.round(q3 * prof.schrittH * 60);
+            lab.push((Math.floor(min / 60) < 10 ? '0' : '') + Math.floor(min / 60) + ':' + (min % 60 < 10 ? '0' : '') + (min % 60));
+            dl.push(prof.werte[ii]); dpv.push(results.erzeugung && results.erzeugung.anlagen.length ? results.erzeugung.stunden[Math.floor(ii / spH)] : 0);
+            db.push(x.netzbezugReihe[ii]); dsoc.push(soc[ii] * 100);
+        }
+        var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
+        ot.scales.y2 = { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { color: os.scales.y.ticks.color, callback: function (v) { return v + ' %'; } }, title: { display: true, text: 'Ladezustand [%]', color: os.scales.y.ticks.color } };
+        chart('pvc-sp-tag', {
+            type: 'line', options: ot,
+            data: {
+                labels: lab, datasets: [
+                    { label: 'Last', data: dl, borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'PV', data: dpv, borderColor: F.pv, backgroundColor: 'rgba(245,158,11,0.15)', pointRadius: 0, borderWidth: 2, fill: true },
+                    { label: 'Netzbezug', data: db, borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false },
+                    { label: 'Ladezustand', data: dsoc, borderColor: F.soc, pointRadius: 0, borderWidth: 2, fill: false, yAxisID: 'y2' }
+                ]
+            }
+        });
+        caption('pvc-sp-tag-caption', 'Beispieltag mit der höchsten Entladung' + (prof.tage && prof.tage[bestD] ? ' (' + P.formatDate(prof.tage[bestD].iso) + ')' : '') + ': Last, PV, Netzbezug und Ladezustand.');
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
