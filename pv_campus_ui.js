@@ -1394,6 +1394,17 @@
             ' Jahren wird der Speicher ersetzt. Zwischen den Stützjahren linear interpoliert.</p>';
     }
 
+    /** Kennzahlen der Eigenverbrauchsstrategie (#15). */
+    function evKPIs(sp) {
+        var kz = sp.kennzahlen;
+        if (!kz || !sp.cfg.ev) return '';
+        return kpi('Zusätzlicher Eigenverbrauch', fmt(kz.zusatzEigenverbrauchKWh), 'kWh/a', '+' + fmt(kz.zusatzEigenverbrauchsquote * 100, 1) + ' Prozentpunkte Eigenverbrauchsquote' +
+                (sp.cfg.ev.prognose ? ' · prognosebasiert' : ''), 'good') +
+            kpi('Wert je kWh Speicherdurchsatz', kz.wertJeKWhCt === null ? '–' : fmt(kz.wertJeKWhCt, 2), 'ct/kWh', 'nur Netzkosten-Anteil; Energiepreis folgt mit #18') +
+            kpi('Speicher-Gestehungskosten', kz.gestehungskostenCt === null ? '–' : fmt(kz.gestehungskostenCt, 1), 'ct/kWh', 'vereinfacht: (Investition ÷ Lebensdauer + Betrieb) ÷ Entladung, ohne Zins',
+                kz.wertJeKWhCt !== null && kz.gestehungskostenCt !== null && kz.wertJeKWhCt < kz.gestehungskostenCt ? 'warn' : '');
+    }
+
     function render(state, results) {
         var inhalt = U.el('pvc-sp-inhalt');
         if (!inhalt) return;
@@ -1413,7 +1424,10 @@
             kpi('Mittlerer Ladezustand', pct(x.mittlererSoc), '', 'Spanne ' + fmt(P.getValue(state, 'sp_soc_min')) + '–' + fmt(P.getValue(state, 'sp_soc_max')) + ' %') +
             kpi('Speicherverluste', fmt(x.verlusteKWh), 'kWh/a', 'Rundlauf-Wirkungsgrad ' + fmt(P.getValue(state, 'sp_wirkungsgrad'), 1) + ' %') +
             kpi('Ladung aus PV / Netz', fmt(x.ladungPVKWh) + ' / ' + fmt(x.ladungNetzKWh), 'kWh/a', '') +
-            kpi('Investition Speicher', fmt(k.investEUR), '€', 'Betrieb ' + eur(k.betriebEURa) + '/a · Ersatz nach ' + fmt(k.lebensdauerA) + ' a: ' + eur(k.ersatzEUR));
+            kpi('Investition Speicher', fmt(k.investEUR), '€', 'Betrieb ' + eur(k.betriebEURa) + '/a · Ersatz nach ' + fmt(k.lebensdauerA) + ' a: ' + eur(k.ersatzEUR)) +
+            evKPIs(sp);
+        var kz = sp.kennzahlen;
+        if (hin && kz && kz.hinweise.length) hin.innerHTML += kz.hinweise.map(function (t) { return '<div class="pvc-note warn">' + esc(t) + '</div>'; }).join('');
         U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
         U.el('pvc-sp-beitraege').innerHTML = beitraegeHTML(sp);
         U.el('pvc-sp-verlauf').innerHTML = verlaufHTML(sp);

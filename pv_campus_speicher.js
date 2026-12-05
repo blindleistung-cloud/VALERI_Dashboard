@@ -118,6 +118,12 @@
                 id: 'sp_strat_ev', group: 'sp.strategie', label: 'Eigenverbrauch', type: 'bool', category: 'stellschraube', default: true,
                 checkLabel: '3. Eigenverbrauch: PV-Überschuss laden, bei Netzbezug entladen', relevant: aktiv, source: 'Gestaltungsvariante', asOf: STAND, wide: true,
                 help: 'Dritte Priorität. Nutzt nur den Energieinhalt, den Reserve und Peak Shaving nicht beanspruchen (#15).'
+            },
+            {
+                id: 'sp_ev_prognose', group: 'sp.strategie', label: 'Prognosebasiertes Laden', type: 'bool', category: 'stellschraube', default: false,
+                checkLabel: 'Mittagsspitze laden statt morgens voll werden (ideale Tagesprognose)', wide: true,
+                relevant: function (s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_ev'); }, source: 'Gestaltungsvariante', asOf: STAND,
+                help: 'Der Speicher lädt nur den Teil des PV-Überschusses oberhalb einer Tagesschwelle, sodass er erst zur Mittagsspitze voll wird. Das verringert die Abregelung bei einer Einspeisegrenze. Gerechnet mit idealer Prognose (Tagesverlauf von PV und Last bekannt) – reale Prognosen erreichen etwas weniger. Lohnt sich nur, wenn sonst abgeregelt würde; ohne Abregelung kann der Eigenverbrauch leicht sinken, weil der Speicher später voll wird.'
             }
         ]);
     }
@@ -145,7 +151,7 @@
             K: K, Pl: Number(v.sp_ladeleistung), Pe: Number(v.sp_entladeleistung),
             eta: Number(v.sp_wirkungsgrad) / 100,
             socMin: Number(v.sp_soc_min) / 100, socMax: Number(v.sp_soc_max) / 100,
-            ev: v.sp_strat_ev ? { prognose: false } : null,
+            ev: v.sp_strat_ev ? { prognose: !!v.sp_ev_prognose } : null,
             reserve: null,
             peak: null
         };
@@ -312,6 +318,54 @@
         return r;
     }
 
+
+    /* ------------------------------------------------------------------ */
+    /* Strategie Eigenverbrauch: prognosebasiertes Laden (#15)              */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Schwelle θ des Tages: Der Speicher lädt nur max(0, Überschuss − θ). θ wird beim
+     * ersten Überschuss des Tages so bestimmt, dass die geladene Energie gerade den
+     * freien Platz füllt (Bisektion über den restlichen Tagesverlauf, ideale Prognose).
+     */
+    function tagesSchwelle(ctx) {
+        var d = ctx.d, cfg = ctx.cfg, dt = ctx.dt, spH = ctx.spH;
+        var ende = (ctx.tag + 1) * ctx.spD;
+        var U = [];
+        for (var i = ctx.i; i < ende; i++) {
+            var L = d.last[i] > 0 ? d.last[i] : 0, G = d.pv[Math.floor(i / spH)] || 0;
+            if (G > L) U.push(G - L);
+        }
+        var frei = (ctx.Emax - ctx.E) / ctx.ec;           // kWh Ladeenergie (AC), die noch passt
+        function geladen(th) {
+            var e = 0;
+            for (var j = 0; j < U.length; j++) e += Math.min(cfg.Pl, Math.max(0, U[j] - th)) * dt;
+            return e;
+        }
+        if (geladen(0) <= frei) return 0;
+        var lo = 0, hi = Math.max.apply(null, U);
+        for (var it = 0; it < 40; it++) {
+            var mid = (lo + hi) / 2;
+            if (geladen(mid) > frei) lo = mid; else hi = mid;
+        }
+        return hi;
+    }
+
+    var STRATEGIE_PROGNOSE = {
+        name: 'ev-prognose',
+        start: function (ctx) { ctx.prognoseTag = -1; ctx.prognoseSchwelle = undefined; },
+        untergrenze: function (ctx) {
+            if (!ctx.cfg.ev || !ctx.cfg.ev.prognose) return null;
+            if (ctx.tag !== ctx.prognoseTag) { ctx.prognoseTag = ctx.tag; ctx.prognoseSchwelle = undefined; }
+            if (ctx.prognoseSchwelle === undefined && ctx.U > 0) ctx.prognoseSchwelle = tagesSchwelle(ctx);
+            return null;
+        },
+        nachSchritt: function (ctx) {
+            // nach einer Entladung ist wieder Platz: Schwelle für den Rest des Tages neu bestimmen
+            if (ctx.dis > 0 && ctx.prognoseSchwelle !== undefined) ctx.prognoseSchwelle = undefined;
+        }
+    };
+
     /* ------------------------------------------------------------------ */
     /* Alterung                                                             */
     /* ------------------------------------------------------------------ */
@@ -331,6 +385,36 @@
     /* ------------------------------------------------------------------ */
     /* Auswertung für den Rechenkern                                        */
     /* ------------------------------------------------------------------ */
+
+
+    /**
+     * Kennzahlen Eigenverbrauch (#15): zusätzlicher Eigenverbrauch, Wert je kWh
+     * Speicherdurchsatz (nur Netzkosten-Anteil), vereinfachte Speicher-
+     * Stromgestehungskosten (ohne Zins: Investition ÷ Lebensdauer + Betrieb, je kWh Entladung).
+     */
+    function kennzahlenEV(out, v) {
+        var x = out.sim, k = out.kosten;
+        var ev = out.beitraege.filter(function (b) { return b.strategie === 'ev'; })[0];
+        var lcos = x.entladungKWh > 0 ? (k.investEUR / k.lebensdauerA + k.betriebEURa) / x.entladungKWh * 100 : null;
+        var r = {
+            zusatzEigenverbrauchKWh: x.eigenverbrauchKWh - out.nurPV.sim.eigenverbrauchKWh,
+            zusatzEigenverbrauchsquote: x.eigenverbrauchsquote - out.nurPV.sim.eigenverbrauchsquote,
+            wertJeKWhCt: ev && ev.entladungKWh > 0 ? ev.vorteilEUR / ev.entladungKWh * 100 : null,
+            gestehungskostenCt: lcos,
+            direktQuoteOhneSpeicher: out.nurPV.sim.eigenverbrauchsquote,
+            hinweise: []
+        };
+        if (ev && out.nurPV.sim.erzeugungKWh > 0 && (out.nurPV.sim.eigenverbrauchsquote > 0.9 || x.vollzyklen < 100)) {
+            r.hinweise.push('Hohe Tageslast: Ohne Speicher werden bereits ' + Math.round(out.nurPV.sim.eigenverbrauchsquote * 100) +
+                ' % des PV-Stroms direkt verbraucht. Für den Speicher bleibt wenig Überschuss (' + Math.round(x.vollzyklen) +
+                ' Vollzyklen/a) – über Eigenverbrauch allein rechnet er sich bei großen Liegenschaften meist nicht.');
+        }
+        if (r.wertJeKWhCt !== null && lcos !== null && r.wertJeKWhCt < lcos) {
+            r.hinweise.push('Jede entladene kWh kostet rund ' + lcos.toFixed(1).replace('.', ',') + ' ct (vereinfacht, ohne Zins), bringt über die Netzkosten aber nur ' +
+                r.wertJeKWhCt.toFixed(1).replace('.', ',') + ' ct. Die Differenz müsste der vermiedene Energiebezug abzüglich entgangener Einspeiseerlöse decken (Preise folgen mit #18).');
+        }
+        return r;
+    }
 
     var STRATEGIE_LABEL = { reserve: 'Reserve', peak: 'Peak Shaving', ev: 'Eigenverbrauch' };
 
@@ -386,6 +470,7 @@
             vorher = { sim: sk, vorteil: vk, mit: mk };
             return b;
         });
+        out.kennzahlen = kennzahlenEV(out, v);
         // Stützjahre: PV-Degradation und Speicheralterung (Ersatz nach Lebensdauer)
         if (M.STUETZJAHRE) {
             out.verlauf = M.STUETZJAHRE.map(function (j) {
@@ -410,7 +495,9 @@
         auswertung: auswertung,
         konfiguration: konfiguration,
         konfigurationErweitern: [],      // fn(cfg, v, o) – Strategie-Parameter (#15–#17)
-        strategien: [],                  // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        strategien: [STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        tagesSchwelle: tagesSchwelle,
+        kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,
         kosten: kosten,
         kapazitaetImJahr: kapazitaetImJahr

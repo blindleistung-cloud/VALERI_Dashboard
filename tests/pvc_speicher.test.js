@@ -105,3 +105,49 @@ test('Rechenkern: Vergleich ohne/nur PV/PV+Speicher, Beitrag je Strategie, Stüt
     const r2 = M.computeAll(s, { cache: {} });
     near(r2.speicher.sim.entladungKWh, 0, 1e-9);
 });
+
+/* ---------- #15 Eigenverbrauchsoptimierung ---------- */
+
+function pvGlocke(peak) {
+    const pv = new Float64Array(8760);
+    for (let i = 0; i < 8760; i++) { const h = i % 24; if (h >= 6 && h < 18) pv[i] = peak * Math.sin((h + 0.5 - 6) / 12 * Math.PI); }
+    return pv;
+}
+
+test('#15 Eigenverbrauchsquote mit Speicher nie unter dem Wert ohne Speicher', () => {
+    for (const [K, kWp] of [[100, 300], [500, 800], [2000, 1500]]) {
+        const c = Object.assign({}, CFG, { K, Pl: K / 2, Pe: K / 2, eta: 0.9 });
+        const d = { last: lastKonst(120), schrittH: 1, pv: pvGlocke(kWp), grenzeKW: 200 };
+        const mit = S.simuliere(d, c), mitP = S.simuliere(d, Object.assign({}, c, { ev: { prognose: true } }));
+        const ohne = M.energiebilanz(d.last, 1, d.pv, 200);
+        assert.ok(mit.eigenverbrauchsquote >= ohne.eigenverbrauchsquote - 1e-12);
+        assert.ok(mitP.eigenverbrauchsquote >= ohne.eigenverbrauchsquote - 1e-12);
+        assert.ok(mitP.bilanzfehler < 1e-9);
+    }
+});
+
+test('#15 Prognosebasiertes Laden: Speicher füllt sich zur Mittagsspitze, weniger Abregelung', () => {
+    const c = Object.assign({}, CFG, { K: 600, Pl: 300, Pe: 300, eta: 0.9 });
+    const d = { last: lastKonst(80), schrittH: 1, pv: pvGlocke(450), grenzeKW: 250 };
+    const basis = S.simuliere(d, c, { reihen: true });
+    const prog = S.simuliere(d, Object.assign({}, c, { ev: { prognose: true } }), { reihen: true });
+    assert.ok(basis.abregelungKWh > 0);
+    assert.ok(prog.abregelungKWh < 0.5 * basis.abregelungKWh, prog.abregelungKWh + ' vs. ' + basis.abregelungKWh);
+    assert.ok(prog.eigenverbrauchKWh >= basis.eigenverbrauchKWh - 1e-6);
+    // um 10 Uhr ist der Speicher mit Prognose leerer als ohne (Tag 180)
+    const i = 180 * 24 + 10;
+    assert.ok(prog.socReihe[i] < basis.socReihe[i]);
+    // Tagesschwelle: genau der freie Platz wird geladen
+    assert.ok(S.tagesSchwelle({ d, cfg: c, dt: 1, spH: 1, spD: 24, tag: 0, i: 7, Emax: 600, E: 600, ec: Math.sqrt(0.9) }) > 0);
+});
+
+test('#15 Kennzahlen: zusätzlicher Eigenverbrauch, Wert je kWh, Speicher-Gestehungskosten, Hinweis', () => {
+    const s = PVC.createDefaultState();
+    P.setValue(s, 'sp_aktiv', true);
+    const r = M.computeAll(s, { cache: {} });     // 250 kWp Beispiel, 2,2 GWh: kaum Überschuss
+    const k = r.speicher.kennzahlen;
+    near(k.zusatzEigenverbrauchKWh, r.speicher.sim.eigenverbrauchKWh - r.bilanz.eigenverbrauchKWh, 1e-6);
+    const x = r.speicher.sim, ko = r.speicher.kosten;
+    if (x.entladungKWh > 0) near(k.gestehungskostenCt, (ko.investEUR / ko.lebensdauerA + ko.betriebEURa) / x.entladungKWh * 100, 1e-9);
+    assert.ok(k.hinweise.some(h => /Hohe Tageslast/.test(h)), 'Hinweis bei hoher Tageslast');
+});
