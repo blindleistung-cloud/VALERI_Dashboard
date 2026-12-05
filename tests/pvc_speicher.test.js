@@ -151,3 +151,44 @@ test('#15 Kennzahlen: zusätzlicher Eigenverbrauch, Wert je kWh, Speicher-Gesteh
     if (x.entladungKWh > 0) near(k.gestehungskostenCt, (ko.investEUR / ko.lebensdauerA + ko.betriebEURa) / x.entladungKWh * 100, 1e-9);
     assert.ok(k.hinweise.some(h => /Hohe Tageslast/.test(h)), 'Hinweis bei hoher Tageslast');
 });
+
+/* ---------- #16 Reserve / Backup ---------- */
+
+function zustandReserve(netz, extra) {
+    const s = PVC.createDefaultState();
+    s.anlagen.push(ctx.PVCPV.createAnlage('freiflaeche', { kWp: 600 }));
+    P.setValue(s, 'sp_aktiv', true); P.setValue(s, 'sp_strat_reserve', true); P.setValue(s, 'sp_res_netz', netz);
+    for (const [k, v] of Object.entries(extra || {})) P.setValue(s, k, v);
+    return s;
+}
+
+test('#16 Mit Netznachladung wird das Ziel an jedem Tag erreicht, Mehrkosten ausgewiesen', () => {
+    const s = zustandReserve(true, { sp_res_uhrzeit: 18, sp_res_soc: 70, sp_res_monate: 'ganzjaehrig' });
+    const sp = M.computeAll(s, { cache: {} }).speicher;
+    const r = sp.sim.reserve;
+    assert.strictEqual(r.tageAktiv, 365);
+    assert.strictEqual(r.tageVerfehlt, 0);
+    for (let d = 0; d < 365; d++) assert.ok(sp.sim.socReihe[d * 24 + 17] >= 0.7 - 1e-6, 'Tag ' + d);
+    assert.ok(sp.reserveKosten.netzladungKWh > 0);
+    assert.ok(sp.reserveKosten.mehrkostenEUR > 0);
+    assert.ok(sp.sim.bilanzfehler < 1e-9);
+});
+
+test('#16 Reserve wird im Vorhaltefenster nicht angetastet; Zeitraum Oktober–März', () => {
+    const s = zustandReserve(true, { sp_res_uhrzeit: 18, sp_res_bis: 6, sp_res_soc: 50, sp_res_monate: 'winter' });
+    const sp = M.computeAll(s, { cache: {} }).speicher;
+    const soc = sp.sim.socReihe;
+    // Januar: von 18 bis 6 Uhr nie unter 50 %
+    for (let d = 0; d < 31; d++) for (const h of [18, 20, 23, 2, 5]) { const i = (h < 6 ? d + 1 : d) * 24 + h; assert.ok(soc[i] >= 0.5 - 1e-6, d + '/' + h); }
+    assert.strictEqual(sp.sim.reserve.tageAktiv, 31 + 28 + 31 + 31 + 30 + 31);   // Jan–Mär, Okt–Dez
+});
+
+test('#16 Ohne Netznachladung: keine Netzladung, verfehlte Tage werden gezählt; überbrückbare Zeit', () => {
+    const s = zustandReserve(false, { sp_res_soc: 90, sp_res_monate: 'winter', sp_strat_ev: true, sp_res_notlast: 100 });
+    const sp = M.computeAll(s, { cache: {} }).speicher;
+    near(sp.sim.ladungNetzKWh, 0, 1e-9);
+    assert.ok(sp.sim.reserve.tageVerfehlt > 0, 'im Winter reicht der PV-Überschuss nicht');
+    const v = P.getValues(s);
+    near(sp.sim.reserve.ueberbrueckungH, (0.9 - 0.05) * 500 * Math.sqrt(0.9) / 100, 1e-6);
+    assert.ok(v.sp_res_notlast === 100);
+});

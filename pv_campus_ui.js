@@ -1394,6 +1394,28 @@
             ' Jahren wird der Speicher ersetzt. Zwischen den Stützjahren linear interpoliert.</p>';
     }
 
+    var HINWEIS_NOTSTROM = 'Notstrom- bzw. Inselbetrieb braucht passende Hardware (Netztrennung, Schwarzstartfähigkeit, Ersatznetzbildung, Schutzkonzept). Hier wird nur der vorgehaltene Energieinhalt bewertet, kein echter Netzausfall simuliert.';
+
+    /** Auswertung der Reserve-Strategie (#16). */
+    function reserveHTML(sp, results) {
+        var r = sp.sim.reserve, k = sp.reserveKosten;
+        if (!r) return '';
+        var tage = results.lastprofil.tage || [];
+        var liste = r.verfehlt.slice(0, 12).map(function (f) { return tage[f.tag] ? P.formatDate(tage[f.tag].iso) : 'Tag ' + (f.tag + 1); }).join(', ');
+        var cfgR = sp.cfg.reserve;
+        return '<h5>Reserve / Backup</h5><div class="pvc-kpis">' +
+            kpi('Reserve zur Zieluhrzeit', fmt(r.zielKWh), 'kWh', fmt(r.zielSoc * 100) + ' % um ' + (cfgR.uhrzeit < 10 ? '0' : '') + cfgR.uhrzeit + ':00 Uhr') +
+            kpi('Ziel erreicht', fmt(r.tageAktiv - r.tageVerfehlt) + ' von ' + fmt(r.tageAktiv), 'Tagen', r.tageVerfehlt ? fmt(r.tageVerfehlt) + ' Tage verfehlt' : 'an jedem Tag', r.tageVerfehlt ? 'warn' : 'good') +
+            kpi('Überbrückbare Zeit', r.ueberbrueckungH === null ? '–' : fmt(r.ueberbrueckungH, 1), 'h', 'bei ' + fmt(cfgR.notlastKW) + ' kW Notlast (Reserve bis Mindest-Ladezustand)') +
+            (k ? kpi('Kosten der Reserve', fmt(k.mehrkostenEUR), '€/a', 'entgangener Eigenverbrauch ' + fmt(k.entgangenerEigenverbrauchKWh) + ' kWh · Netzladung ' + fmt(k.netzladungKWh) + ' kWh', k.mehrkostenEUR > 0 ? 'warn' : '') : '') +
+            '</div>' +
+            (r.tageVerfehlt ? '<div class="pvc-note warn">Ziel verfehlt am ' + esc(liste) + (r.tageVerfehlt > 12 ? ' und an ' + fmt(r.tageVerfehlt - 12) + ' weiteren Tagen' : '') +
+                (cfgR.netz ? '.' : '. Mit „Nachladen aus dem Netz“ wird das Ziel an jedem Tag erreicht.') + '</div>' : '') +
+            '<p class="pvc-chart-caption">Kosten der Reserve = Netzkosten mit Reserve minus Netzkosten mit gleicher Konfiguration ohne Reserve (entgangener Eigenverbrauch, Netzladung; Energiebeschaffung folgt mit #18). ' +
+            (cfgR.netz ? 'Nachgeladen wird so spät wie möglich, damit PV-Überschuss Vorrang hat.' : 'Ohne Netzladung nutzt der Speicher die Reserve nur, soweit PV-Überschuss sie bis zur Zieluhrzeit wieder füllt (ideale Prognose).') + '</p>' +
+            '<div class="pvc-note">' + esc(HINWEIS_NOTSTROM) + '</div>';
+    }
+
     /** Kennzahlen der Eigenverbrauchsstrategie (#15). */
     function evKPIs(sp) {
         var kz = sp.kennzahlen;
@@ -1428,6 +1450,7 @@
             evKPIs(sp);
         var kz = sp.kennzahlen;
         if (hin && kz && kz.hinweise.length) hin.innerHTML += kz.hinweise.map(function (t) { return '<div class="pvc-note warn">' + esc(t) + '</div>'; }).join('');
+        U.el('pvc-sp-reserve').innerHTML = reserveHTML(sp, results);
         U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
         U.el('pvc-sp-beitraege').innerHTML = beitraegeHTML(sp);
         U.el('pvc-sp-verlauf').innerHTML = verlaufHTML(sp);

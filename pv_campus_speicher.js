@@ -25,6 +25,7 @@
     /* ------------------------------------------------------------------ */
 
     function aktiv(s) { return !!P.getValue(s, 'sp_aktiv'); }
+    var api_erweitern = [];          // Strategie-Parameter → Konfiguration (#15–#17)
 
     if (P && P.register) {
         P.registerGroups({
@@ -155,7 +156,7 @@
             reserve: null,
             peak: null
         };
-        root.PVCSpeicher.konfigurationErweitern.forEach(function (fn) { fn(cfg, v, o); });
+        api_erweitern.forEach(function (fn) { fn(cfg, v, o); });
         return cfg;
     }
 
@@ -197,9 +198,11 @@
         var ec = Math.sqrt(cfg.eta), ed = Math.sqrt(cfg.eta);
         var E = Math.min(Emax, Math.max(Emin, opt.startE));
         var startE = E;
-        var hooks = root.PVCSpeicher.strategien;
+        var hooks = root.PVCSpeicher.strategien.filter(function (hk) { return !hk.aktiv || hk.aktiv(cfg); });
+        var hU = hooks.filter(function (hk) { return hk.untergrenze; }), hN = hooks.filter(function (hk) { return hk.netzladung; });
+        var hS = hooks.filter(function (hk) { return hk.nachSchritt; }), nU = hU.length, nN = hN.length, nS = hS.length, j;
         var ctx = { cfg: cfg, d: d, dt: dt, spD: spD, spH: spH, Emin: Emin, Emax: Emax, ec: ec, ed: ed, K: K };
-        hooks.forEach(function (h) { if (h.start) h.start(ctx); });
+        hooks.forEach(function (hk) { if (hk.start) hk.start(ctx); });
 
         var monatJeStunde = root.PVCPV ? root.PVCPV.MONAT_JE_STUNDE : null;
         var monate = [];
@@ -219,13 +222,11 @@
 
             // Untergrenzen (am Ende des Schritts einzuhalten)
             var floorReserve = Emin, floorPeakVorhalt = Emin;
-            hooks.forEach(function (hk) {
-                if (hk.untergrenze) {
-                    var f = hk.untergrenze(ctx);
-                    if (f && f.reserve !== undefined) floorReserve = Math.max(floorReserve, f.reserve);
-                    if (f && f.peak !== undefined) floorPeakVorhalt = Math.max(floorPeakVorhalt, f.peak);
-                }
-            });
+            for (j = 0; j < nU; j++) {
+                var f = hU[j].untergrenze(ctx);
+                if (f && f.reserve !== undefined && f.reserve > floorReserve) floorReserve = f.reserve;
+                if (f && f.peak !== undefined && f.peak > floorPeakVorhalt) floorPeakVorhalt = f.peak;
+            }
             floorReserve = Math.min(floorReserve, Emax);
             var floorEV = Math.min(Emax, Math.max(floorReserve, floorPeakVorhalt));
 
@@ -260,14 +261,13 @@
             // 5. Netzladung (Reserve / Peak-Vorhalt)
             var ladNetz = 0;
             if (dis === 0) {
-                hooks.forEach(function (hk) {
-                    if (!hk.netzladung) return;
-                    var w = hk.netzladung(ctx, E, D);
+                for (j = 0; j < nN; j++) {
+                    var w = hN[j].netzladung(ctx, E, D);
                     if (w > 0) {
                         var l = Math.max(0, Math.min(w, ladMax, (Emax - E) / ec / dt));
                         E += l * dt * ec; ladMax -= l; ladNetz += l; D += l;
                     }
-                });
+                }
             }
             // 6. Einspeisung / Abregelung
             var ein = U < grenze ? U : grenze;
@@ -287,7 +287,7 @@
             M.abregelung += ab * dt; M.netzbezug += b * dt; M.ladung += lad * dt; M.entladung += dis * dt;
             if (R) { R.netzbezug[i] = b; R.einspeisung[i] = ein; R.soc[i] = K > 0 ? E / K : 0; R.entladung[i] = dis; R.ladung[i] = lad; }
             ctx.E = E; ctx.dis = dis; ctx.lad = lad; ctx.b = b;
-            hooks.forEach(function (hk) { if (hk.nachSchritt) hk.nachSchritt(ctx); });
+            for (j = 0; j < nS; j++) hS[j].nachSchritt(ctx);
         }
 
         var nutzbar = Math.max(1e-9, Emax - Emin);
@@ -353,6 +353,7 @@
 
     var STRATEGIE_PROGNOSE = {
         name: 'ev-prognose',
+        aktiv: function (cfg) { return !!(cfg.ev && cfg.ev.prognose); },
         start: function (ctx) { ctx.prognoseTag = -1; ctx.prognoseSchwelle = undefined; },
         untergrenze: function (ctx) {
             if (!ctx.cfg.ev || !ctx.cfg.ev.prognose) return null;
@@ -365,6 +366,152 @@
             if (ctx.dis > 0 && ctx.prognoseSchwelle !== undefined) ctx.prognoseSchwelle = undefined;
         }
     };
+
+
+    /* ---------- Reserve / Backup (#16) ---------- */
+    var STUNDEN_OPT = [];
+    for (var hh = 0; hh < 24; hh++) STUNDEN_OPT.push({ value: hh, label: (hh < 10 ? '0' : '') + hh + ':00 Uhr' });
+    function reserveAn(s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_reserve'); }
+    if (P && P.register) {
+        P.registerGroups({ 'sp.reserve': { label: 'Speicher – Reserve / Backup', tab: 'tab-speicher' } });
+        P.register([
+            {
+                id: 'sp_res_uhrzeit', group: 'sp.reserve', label: 'Zieluhrzeit', type: 'select', category: 'stellschraube', default: 18,
+                options: STUNDEN_OPT, relevant: reserveAn, source: 'Gestaltungsvariante (Versorgungssicherheit)', asOf: STAND,
+                help: 'Zu dieser Uhrzeit (MEZ) soll der Speicher mindestens den Reserve-Ladezustand haben.'
+            },
+            {
+                id: 'sp_res_bis', group: 'sp.reserve', label: 'Reserve vorhalten bis', type: 'select', category: 'stellschraube', default: 8,
+                options: STUNDEN_OPT, relevant: reserveAn, source: 'Gestaltungsvariante (Versorgungssicherheit)', asOf: STAND,
+                help: 'Von der Zieluhrzeit bis zu dieser Uhrzeit (ggf. am Folgetag) wird die Reserve nicht angetastet. Danach darf der Speicher sie nutzen, muss sie bis zur nächsten Zieluhrzeit aber wieder aufbauen. Gleiche Uhrzeit wie das Ziel = ganztägig vorhalten.'
+            },
+            {
+                id: 'sp_res_einheit', group: 'sp.reserve', label: 'Mindest-Ladezustand angeben als', type: 'select', category: 'stellschraube', default: 'prozent',
+                options: [{ value: 'prozent', label: '% der Kapazität' }, { value: 'kwh', label: 'kWh' }], relevant: reserveAn,
+                source: 'Gestaltungsvariante', asOf: STAND, help: 'Reserve als Anteil der aktuellen Kapazität oder als fester Energieinhalt.'
+            },
+            {
+                id: 'sp_res_soc', group: 'sp.reserve', label: 'Mindest-Ladezustand', unit: '%', type: 'number', step: 1, min: 0, max: 100,
+                category: 'stellschraube', default: 60, source: 'Gestaltungsvariante (Versorgungssicherheit)', asOf: STAND,
+                relevant: function (s) { return reserveAn(s) && P.getValue(s, 'sp_res_einheit') === 'prozent'; },
+                help: 'Ladezustand, der zur Zieluhrzeit mindestens erreicht sein soll (z. B. 18:00 Uhr ≥ 60 %).'
+            },
+            {
+                id: 'sp_res_kwh', group: 'sp.reserve', label: 'Mindest-Energieinhalt', unit: 'kWh', type: 'number', step: 10, min: 0, max: 100000,
+                category: 'stellschraube', default: 300, source: 'Gestaltungsvariante (Versorgungssicherheit)', asOf: STAND,
+                relevant: function (s) { return reserveAn(s) && P.getValue(s, 'sp_res_einheit') === 'kwh'; },
+                help: 'Energieinhalt, der zur Zieluhrzeit mindestens gespeichert sein soll. Begrenzt auf den maximalen Ladezustand.'
+            },
+            {
+                id: 'sp_res_monate', group: 'sp.reserve', label: 'Zeitraum', type: 'select', category: 'stellschraube', default: 'ganzjaehrig',
+                options: [{ value: 'ganzjaehrig', label: 'ganzjährig' }, { value: 'winter', label: 'Oktober–März' }, { value: 'sommer', label: 'April–September' }],
+                relevant: reserveAn, source: 'Gestaltungsvariante', asOf: STAND, help: 'In welchen Monaten die Reserve vorgehalten wird.'
+            },
+            {
+                id: 'sp_res_netz', group: 'sp.reserve', label: 'Nachladen aus dem Netz', type: 'bool', category: 'stellschraube', default: false, wide: true,
+                checkLabel: 'Reserve bei zu wenig PV aus dem Netz nachladen (so spät wie möglich)', relevant: reserveAn, source: 'Gestaltungsvariante', asOf: STAND,
+                help: 'Ein: Das Ziel wird an jedem Tag erreicht; die Netzladung erhöht Netzbezug und Kosten. Aus: Reicht der PV-Überschuss nicht, wird das Ziel an manchen Tagen verfehlt.'
+            },
+            {
+                id: 'sp_res_notlast', group: 'sp.reserve', label: 'Definierte Notlast', unit: 'kW', type: 'number', step: 5, min: 1, max: 100000,
+                category: 'standort', default: 100, relevant: reserveAn, source: 'Annahme: Notlast der Liegenschaft (kritische Verbraucher) – bitte eintragen', asOf: STAND,
+                help: 'Leistung der Verbraucher, die im Notfall aus der Reserve versorgt werden sollen. Ergibt die überbrückbare Zeit.'
+            }
+        ]);
+    }
+
+    function reserveMonatAktiv(modus, monat) {
+        if (modus === 'winter') return monat >= 9 || monat <= 2;      // 0 = Januar
+        if (modus === 'sommer') return monat >= 3 && monat <= 8;
+        return true;
+    }
+
+    /** Hook Reserve: Untergrenze (Vorhaltefenster bzw. Rampe bis zur Zieluhrzeit), Netznachladung, Auswertung. */
+    var STRATEGIE_RESERVE = {
+        name: 'reserve',
+        aktiv: function (cfg) { return !!cfg.reserve; },
+        start: function (ctx) {
+            var r = ctx.cfg.reserve;
+            if (!r) return;
+            ctx.res = {
+                ziel: Math.min(ctx.Emax, Math.max(ctx.Emin, r.einheit === 'kwh' ? r.kwh : r.soc / 100 * ctx.K)),
+                kT: Math.round(r.uhrzeit / ctx.dt), kBis: Math.round(r.bis / ctx.dt), tageAktiv: 0, verfehlt: []
+            };
+            {
+                // Energie, die bis zur nächsten Zieluhrzeit noch aus PV-Überschuss geladen werden kann
+                // (ideale Prognose) – nur so viel Reserve darf vorher genutzt werden. Netzladung ist nur
+                // Rückfallebene und füllt so spät wie möglich auf (sonst Kreislauf Netz → Speicher → Last).
+                var d = ctx.d, n = d.last.length, nach = new Float64Array(n), acc = 0;
+                for (var i = n - 1; i >= 0; i--) {
+                    nach[i] = acc;
+                    if (i % ctx.spD === ctx.res.kT) { acc = 0; continue; }
+                    var L = d.last[i] > 0 ? d.last[i] : 0, G = d.pv[Math.floor(i / ctx.spH)] || 0;
+                    acc += Math.min(ctx.cfg.Pl, Math.max(0, G - L)) * ctx.dt * ctx.ec;
+                }
+                ctx.res.ladbarNach = nach;
+            }
+        },
+        /** Untergrenze am Ende des Schritts außerhalb des Vorhaltefensters. */
+        rampe: function (ctx) {
+            return ctx.res.ziel - ctx.res.ladbarNach[ctx.i];
+        },
+        /** Spätester Netzlade-Pfad: was mit voller Ladeleistung bis zum Ziel noch nachgeladen werden kann. */
+        netzRampe: function (ctx, l) {
+            return ctx.res.ziel - ctx.cfg.Pl * ctx.ec * ctx.dt * (l.schritte - 1);
+        },
+        /** Stellung im Tageslauf: halten (Fenster) oder Schritte bis zur Zieluhrzeit. */
+        lage: function (ctx) {
+            var R = ctx.res, k = ctx.k, spD = ctx.spD;
+            var imFenster = R.kBis === R.kT ? true : R.kBis > R.kT ? (k >= R.kT && k < R.kBis) : (k >= R.kT || k < R.kBis);
+            var tagZiel = k < R.kT ? ctx.tag : ctx.tag + 1;
+            var monat = root.PVCPV ? root.PVCPV.MONAT_JE_STUNDE[Math.min(8759, Math.floor(Math.min(tagZiel, 364) * 24))] : 0;
+            var aktivM = reserveMonatAktiv(ctx.cfg.reserve.monate, monat);
+            var bis = k < R.kT ? R.kT - k : spD - k + R.kT;        // Schritte bis zum Zielzeitpunkt (inkl. diesem)
+            return { halten: imFenster, aktiv: aktivM, schritte: bis };
+        },
+        untergrenze: function (ctx) {
+            if (!ctx.cfg.reserve) return null;
+            var l = STRATEGIE_RESERVE.lage(ctx), R = ctx.res;
+            ctx.resLage = l;
+            if (!l.aktiv) return null;
+            if (l.halten) return { reserve: R.ziel };
+            return { reserve: STRATEGIE_RESERVE.rampe(ctx) };
+        },
+        netzladung: function (ctx, E, D) {
+            var r = ctx.cfg.reserve;
+            if (!r || !r.netz || !ctx.resLage || !ctx.resLage.aktiv) return 0;
+            var l = ctx.resLage, R = ctx.res;
+            var soll = l.halten ? R.ziel : STRATEGIE_RESERVE.netzRampe(ctx, l);
+            var w = Math.max(0, soll - E) / ctx.ec / ctx.dt;
+            if (ctx.cfg.peak) w = Math.min(w, Math.max(0, ctx.cfg.peak.zielKW - D));   // keine neue Spitze durch Reserveladung
+            return w;
+        },
+        nachSchritt: function (ctx) {
+            if (!ctx.cfg.reserve || !ctx.resLage || !ctx.resLage.aktiv) return;
+            var R = ctx.res;
+            if (ctx.resLage.schritte === 1) {                            // Ende des Schritts = Zielzeitpunkt
+                R.tageAktiv++;
+                if (ctx.E < R.ziel - 1e-6) R.verfehlt.push({ tag: ctx.k + 1 >= ctx.spD ? ctx.tag + 1 : ctx.tag, socKWh: ctx.E });
+            }
+        },
+        ergebnis: function (ctx, r) {
+            if (!ctx.cfg.reserve) return;
+            var R = ctx.res, notlast = ctx.cfg.reserve.notlastKW;
+            r.reserve = {
+                zielKWh: R.ziel, zielSoc: ctx.K > 0 ? R.ziel / ctx.K : 0, tageAktiv: R.tageAktiv, tageVerfehlt: R.verfehlt.length,
+                verfehlt: R.verfehlt.slice(0, 60),
+                ueberbrueckungH: notlast > 0 ? Math.max(0, R.ziel - ctx.Emin) * ctx.ed / notlast : null
+            };
+        }
+    };
+
+    api_erweitern.push(function (cfg, v) {
+        if (!v.sp_strat_reserve) return;
+        cfg.reserve = {
+            uhrzeit: Number(v.sp_res_uhrzeit), bis: Number(v.sp_res_bis), einheit: v.sp_res_einheit,
+            soc: Number(v.sp_res_soc), kwh: Number(v.sp_res_kwh), monate: v.sp_res_monate, netz: !!v.sp_res_netz, notlastKW: Number(v.sp_res_notlast)
+        };
+    });
 
     /* ------------------------------------------------------------------ */
     /* Alterung                                                             */
@@ -471,12 +618,25 @@
             return b;
         });
         out.kennzahlen = kennzahlenEV(out, v);
+        // Kosten der Reserve (#16): gleiche Konfiguration ohne Reserve
+        if (cfg.reserve) {
+            var ohneRes = simuliere(d, Object.assign({}, cfg, { reserve: null }));
+            var mo = mitWerte(ohneRes, a.liegenschaft);
+            var vo = a.netz ? N.vergleich(ohne, mo, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0;
+            out.reserveKosten = {
+                entgangenerEigenverbrauchKWh: ohneRes.eigenverbrauchKWh - sim.eigenverbrauchKWh,
+                netzladungKWh: sim.ladungNetzKWh,
+                mehrNetzbezugKWh: sim.netzbezugKWh - ohneRes.netzbezugKWh,
+                mehrkostenEUR: out.vergleich ? vo - out.vergleich.vorteilEUR : 0
+            };
+        }
         // Stützjahre: PV-Degradation und Speicheralterung (Ersatz nach Lebensdauer)
         if (M.STUETZJAHRE) {
             out.verlauf = M.STUETZJAHRE.map(function (j) {
                 var K = kapazitaetImJahr(v, j, sim.vollzyklen);
                 var pvJ = j === 1 || !a.anlagen ? pv : root.PVCPV.erzeugung(a.anlagen, { standortfaktor: Number(v.erz_standortfaktor) || 1, betriebsjahr: j }).stunden;
-                var sj = j === 1 ? sim : simuliere({ last: d.last, schrittH: d.schrittH, pv: pvJ, grenzeKW: d.grenzeKW, tage: d.tage }, konfiguration(v, { kapazitaetKWh: K }));
+                var sj = j === 1 ? sim : simuliere({ last: d.last, schrittH: d.schrittH, pv: pvJ, grenzeKW: d.grenzeKW, tage: d.tage }, konfiguration(v, { kapazitaetKWh: K }),
+                    { startE: sim.startE * K / Math.max(1e-9, cfg.K) });
                 var mj = mitWerte(sj, a.liegenschaft);
                 return {
                     jahr: j, kapazitaetKWh: K, erzeugungKWh: sj.erzeugungKWh, eigenverbrauchKWh: sj.eigenverbrauchKWh, einspeisungKWh: sj.einspeisungKWh,
@@ -494,8 +654,8 @@
         mitWerte: mitWerte,
         auswertung: auswertung,
         konfiguration: konfiguration,
-        konfigurationErweitern: [],      // fn(cfg, v, o) – Strategie-Parameter (#15–#17)
-        strategien: [STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        konfigurationErweitern: api_erweitern,   // fn(cfg, v, o) – Strategie-Parameter (#15–#17)
+        strategien: [STRATEGIE_RESERVE, STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
         tagesSchwelle: tagesSchwelle,
         kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,
