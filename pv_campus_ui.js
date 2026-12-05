@@ -1177,7 +1177,9 @@
                 fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW. Der Leistungspreis bleibt unverändert.';
         } else {
             t = '<b>Die PV senkt die Jahreshöchstleistung um ' + fmt(red / b.spitzeVorherKW * lgK.peakKW, 1) + ' kW</b> (von ' + fmt(lgK.peakKW, 1) + ' auf ' + fmt(b.mit.hoechstleistungKW, 1) + ' kW). ' +
-                'Die bisherige Spitze lag am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' (PV dann ' + fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW); die neue Spitze liegt am ' + esc(zeitpunkt(prof, b.spitzeNachherIndex)) + '.';
+                'Die bisherige Spitze lag am ' + esc(zeitpunkt(prof, b.spitzeVorherIndex)) + ' (PV dann ' + fmt(b.pvBeiSpitzeVorherKW, 1) + ' kW); ' +
+                (b.spitzeNachherIndex === b.spitzeVorherIndex ? 'sie bleibt die höchste ' + (prof.schrittH < 1 ? 'Viertelstunde' : 'Stunde') + ' des Jahres, nur um die PV-Leistung vermindert.'
+                    : 'die neue Spitze liegt am ' + esc(zeitpunkt(prof, b.spitzeNachherIndex)) + '.');
         }
         if (synth) t += ' <i>Mit dem synthetischen Lastprofil ist die Lage der Spitze nur grob bekannt – für eine belastbare Aussage den gemessenen ¼-h-Lastgang importieren (Tab 1).</i>';
         return '<div class="pvc-note' + (red < 0.5 ? ' warn' : '') + '">' + t + '</div>';

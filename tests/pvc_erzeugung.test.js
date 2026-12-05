@@ -18,6 +18,15 @@ function randAnteil(stunden) {
 
 const pvgisDa = readJSON('data/pv/hannover/index.json').quelle === 'pvgis';
 
+/** Energieschwerpunkt im Tagesverlauf (Stunden MEZ, Intervallmitte h + 0,5). */
+function schwerpunkt(werte) {
+    let s = 0, w = 0;
+    for (let i = 0; i < werte.length; i++) { s += werte[i]; w += werte[i] * ((i % 24) + 0.5); }
+    return w / s;
+}
+/* Wahrer Mittag Hannover (9,74° O) im Jahresmittel ≈ 12:21 MEZ */
+const MITTAG_MEZ = 12 + (15 - 9.738) * 4 / 60;
+
 test('Ohne PVGIS-Dateien: Ersatzmodell, deutlich gekennzeichnet', () => {
     const q = A.profilQuelle();
     assert.strictEqual(q.quelle, 'ersatzmodell');
@@ -55,6 +64,12 @@ test('Fassade 90° liefert deutlich weniger als Schrägdach, Winteranteil höher
     const fas = A.anlagenErtrag(A.createAnlage('fassade', { kWp: 100 }));
     assert.ok(fas.spezKWhkWp < 0.8 * sued.spezKWhkWp);
     assert.ok(fas.monate[11] / fas.ertragKWh > sued.monate[11] / sued.ertragKWh);
+});
+
+test('Zeitbezug: Südprofil um den wahren Mittag zentriert (±15 min), Ost vor West', () => {
+    const sued = schwerpunkt(A.basisProfil(30, 0).werte);
+    assert.ok(Math.abs(sued - MITTAG_MEZ) < 0.25, 'Schwerpunkt ' + sued.toFixed(2) + ' h statt ' + MITTAG_MEZ.toFixed(2) + ' h');
+    assert.ok(schwerpunkt(A.basisProfil(10, -90).werte) < sued && schwerpunkt(A.basisProfil(10, 90).werte) > sued);
 });
 
 test('Verluste, Verschattung, Standortfaktor, Degradation wirken multiplikativ', () => {
@@ -147,6 +162,7 @@ test('Parameter Standortfaktor (Stellschraube, 1,00) und Ergebnisblock im Rechen
 test('Profilerzeugung: Werkzeug vorhanden; erzeugte Dateien (falls vorhanden) schemagerecht', () => {
     const py = fs.readFileSync(path.join(ROOT, 'tools/build_pv_profiles.py'), 'utf8');
     assert.ok(/'loss': 0/.test(py) && /52\.374/.test(py) && /seriescalc/.test(py) && /tmy/.test(py));
+    assert.ok(/def stundenmittel/.test(py), 'Momentanwerte werden auf Stundenmittel umgerechnet');
     const idx = readJSON('data/pv/hannover/index.json');
     assert.strictEqual(idx.art, 'pv-profile-index');
     assert.ok(fs.existsSync(path.join(ROOT, 'data/pv/hannover/index.js')), 'Spiegel index.js fehlt');
@@ -170,4 +186,10 @@ test('Profilerzeugung: Werkzeug vorhanden; erzeugte Dateien (falls vorhanden) sc
     assert.strictEqual(c.PVCPV.profilQuelle().quelle, 'pvgis');
     const r = c.PVCPV.anlagenErtrag(c.PVCPV.createAnlage('schraegdach', { kWp: 100 }));
     assert.ok(r.spezKWhkWp >= 900 && r.spezKWhkWp <= 1050, 'PVGIS Süd 30°: ' + r.spezKWhkWp.toFixed(0));
+    // PVGIS-SARAH liefert Momentanwerte (hh:10): Stundenwerte müssen auf die Intervallmitte bezogen sein
+    assert.ok(idx.zeitbezug && idx.zeitstempelMinuteMEZ !== undefined, 'Zeitbezug im Index dokumentiert');
+    const sp = schwerpunkt(c.PVCPV.basisProfil(30, 0).werte);
+    assert.ok(Math.abs(sp - MITTAG_MEZ) < 0.25, 'PVGIS-Schwerpunkt ' + sp.toFixed(2) + ' h statt ' + MITTAG_MEZ.toFixed(2) + ' h');
+    const ost = c.PVCPV.anlagenErtrag(c.PVCPV.createAnlage('flachdach_ow', { kWp: 100 }));
+    assert.ok(ost.spezKWhkWp < r.spezKWhkWp);
 });

@@ -60,6 +60,10 @@ TAGE_MONAT = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 ZIEL = os.path.join(ROOT, 'data', 'pv', 'hannover')
 CA_DATEI = None
+METHODE = ('Typisches Jahr aus PVGIS-Stundenwerten der TMY-Monatsjahre; 1 kWp, kristallines Silizium, freistehend, loss = 0 %. '
+           'Systemverluste, Verschattung, Kappung, Degradation und Standortfaktor rechnet der Analysator.')
+ZEITBEZUG = ('PVGIS-SARAH liefert Momentanwerte zum Aufnahmezeitpunkt (hh:10 UTC). Wert der Stunde [h, h+1) MEZ = '
+             'Momentanwert zur Intervallmitte h:30, linear zwischen den Zeitstempeln interpoliert.')
 
 
 def _kontexte(ca_datei=None):
@@ -159,21 +163,34 @@ def stundenreihe(raddb, neigung, azimut, jahr_von, jahr_bis):
         'pvcalculation': 1, 'peakpower': 1, 'loss': 0, 'pvtechchoice': 'crystSi', 'mountingplace': 'free',
         'angle': neigung, 'aspect': azimut, 'outputformat': 'json'
     })
-    werte = {}
+    werte, minute = {}, None
     for z in d['outputs']['hourly']:
-        # Zeit in UTC, z. B. „20120115:1310“ (Minute = Mitte des Strahlungsintervalls der Satellitendaten)
-        t = dt.datetime.strptime(z['time'][:11], '%Y%m%d:%H') + dt.timedelta(hours=1)   # → MEZ
-        werte[(t.year, t.month, t.day, t.hour)] = float(z['P'])                           # W bei 1 kWp ≈ Wh in der Stunde
-    return werte, d.get('inputs', {}), d.get('meta', {})
+        # Zeit in UTC, z. B. „20120115:1310“. Bei PVGIS-SARAH sind die Werte Momentanwerte zum
+        # Zeitpunkt der Satellitenaufnahme (hier hh:10), keine Stundenmittel.
+        t = dt.datetime.strptime(z['time'][:13], '%Y%m%d:%H%M') + dt.timedelta(hours=1)   # → MEZ
+        minute = t.minute
+        werte[(t.year, t.month, t.day, t.hour)] = float(z['P'])                             # W bei 1 kWp
+    return werte, minute or 0, d.get('inputs', {}), d.get('meta', {})
 
 
-def typisches_jahr(werte, monate):
+def stundenmittel(werte, minute, j, m, tag, h):
+    """Näherung des Mittels über [h, h+1) MEZ: Momentanwert zur Intervallmitte h:30,
+    linear zwischen den Zeitstempeln h:mm und (h+1):mm interpoliert."""
+    t = dt.datetime(j, m, tag, h)
+    t2 = t + dt.timedelta(hours=1)
+    a = werte.get((j, m, tag, h), 0.0)
+    b = werte.get((t2.year, t2.month, t2.day, t2.hour), 0.0)
+    w = (30 - minute) / 60.0          # Anteil des folgenden Stempels (mm = 10 → 1/3)
+    return (1 - w) * a + w * b
+
+
+def typisches_jahr(werte, monate, minute):
     out = []
     for m in range(1, 13):
         j = monate[m]
         for tag in range(1, TAGE_MONAT[m - 1] + 1):
             for h in range(24):
-                out.append(int(round(werte.get((j, m, tag, h), 0.0))))
+                out.append(int(round(stundenmittel(werte, minute, j, m, tag, h))))
     assert len(out) == 8760
     return out
 
@@ -204,8 +221,8 @@ def main():
         profile = {}
         for a in azimute:
             print('Neigung %2d°, Azimut %+3d° …' % (n, a))
-            werte, pv_inputs, pv_meta = stundenreihe(args.raddatabase, n, a, jahr_von, jahr_bis)
-            profile[str(a)] = typisches_jahr(werte, monate)
+            werte, minute, pv_inputs, pv_meta = stundenreihe(args.raddatabase, n, a, jahr_von, jahr_bis)
+            profile[str(a)] = typisches_jahr(werte, monate, minute)
             summen['%d/%d' % (n, a)] = round(sum(profile[str(a)]) / 1000, 1)
             time.sleep(args.pause)
         datei = {
@@ -232,8 +249,9 @@ def main():
             'tmy_monate': {str(m): monate[m] for m in range(1, 13)},
             'tmy_inputs': tmy_inputs
         },
-        'methode': 'Typisches Jahr aus PVGIS-Stundenwerten der TMY-Monatsjahre; 1 kWp, kristallines Silizium, freistehend, loss = 0 %. '
-                   'Systemverluste, Verschattung, Kappung, Degradation und Standortfaktor rechnet der Analysator.',
+        'methode': METHODE,
+        'zeitbezug': ZEITBEZUG,
+        'zeitstempelMinuteMEZ': minute,
         'jahressummeKWhkWp': summen,
         'erzeugt': dt.date.today().isoformat(),
         'werkzeug': 'tools/build_pv_profiles.py'
