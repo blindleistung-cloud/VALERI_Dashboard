@@ -1416,6 +1416,73 @@
             '<div class="pvc-note">' + esc(HINWEIS_NOTSTROM) + '</div>';
     }
 
+    function zeitpunkt(i, prof) {
+        var spD = Math.round(24 / prof.schrittH), tag = Math.floor(i / spD), min = Math.round((i % spD) * prof.schrittH * 60);
+        var hh = Math.floor(min / 60), mm = min % 60;
+        var datum = prof.tage && prof.tage[tag] ? P.formatDate(prof.tage[tag].iso) : 'Tag ' + (tag + 1);
+        return datum + ', ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + ' Uhr';
+    }
+
+    var AMPEL = { gruen: ['Grün', 'good', 'kurze, seltene Spitzen – gut kappbar'], gelb: ['Gelb', 'warn', 'mittellange Spitzen – Kapazität prüfen'], rot: ['Rot', 'bad', 'lange Plateaus oder geringe Spreizung – Peak Shaving kaum wirtschaftlich'] };
+
+    /** Auswertung Peak Shaving (#17). */
+    function peakHTML(sp, results) {
+        var pk = sp.sim.peak, cfgP = sp.cfg.peak;
+        if (!pk || !cfgP) return '';
+        var prof = results.lastprofil, skala = sp.skala || 1;
+        var b = sp.beitraege.filter(function (x) { return x.strategie === 'peak'; })[0];
+        var nurNE = sp.nurPV.vergleich ? sp.nurPV.vergleich.mit.netzentgelt : null, mitNE = sp.vergleich ? sp.vergleich.mit.netzentgelt : null;
+        var st = sp.peakStruktur, am = st ? AMPEL[st.ampel] : null;
+        var sicherheit = (cfgP.grenzeKW - cfgP.zielKW) / skala;
+        var html = '<h5>Peak Shaving</h5><div class="pvc-kpis">' +
+            kpi('Leistungsgrenze', fmt(cfgP.grenzeLiegenschaftKW, 1), 'kW', 'Speicher regelt auf ' + fmt(cfgP.grenzeLiegenschaftKW - sicherheit, 1) + ' kW (Sicherheitsabstand ' + fmt(sicherheit) + ' kW)') +
+            kpi('Neue Jahreshöchstleistung', fmt(sp.mit.hoechstleistungKW, 1), 'kW', 'nur PV: ' + fmt(sp.nurPV.mit.hoechstleistungKW, 1) + ' kW · heute: ' + fmt(results.liegenschaft.peakKW, 1) + ' kW',
+                pk.gehalten ? 'good' : 'warn') +
+            (b ? kpi('Vorteil Peak Shaving', fmt(b.vorteilEUR), '€/a', '−' + fmt(b.spitzeMinusKW, 1) + ' kW Jahreshöchstleistung · Entladung ' + fmt(b.entladungKWh) + ' kWh/a', b.vorteilEUR > 0 ? 'good' : 'warn') : '') +
+            (mitNE ? kpi('Wert der nächsten kW', fmt(mitNE.lp, 2), '€/kW·a', 'Leistungspreis bei ' + fmt(mitNE.benutzungsdauerH) + ' h (' + (mitNE.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h)') : '') +
+            (am ? kpi('Eignung der Spitzenstruktur', am[0], '', am[2] + ' · größter Spitzenblock ' + fmt(st.maxBlockKWh / skala) + ' kWh in ' + fmt(st.maxDauerH, 2) + ' h · ' + fmt(st.bloecke) + ' Überschreitungsblöcke', am[1]) : '') +
+            '</div>';
+        html += '<div class="pvc-btn-row"><button type="button" class="btn-secondary" id="pvc-sp-peak-suche" title="Bisektion über die Jahressimulation: kleinste Grenze, die dieser Speicher übers Jahr hält; der Sicherheitsabstand wird aufgeschlagen">🔍 Kleinste haltbare Grenze suchen</button></div>';
+        if (!pk.gehalten) {
+            html += '<div class="pvc-note danger"><b>Grenze nicht gehalten:</b> ' + fmt(pk.ueberschreitungen) + (prof.schrittH < 1 ? ' Viertelstunden' : ' Stunden') + ' über ' + fmt(cfgP.grenzeLiegenschaftKW, 1) +
+                ' kW, erstmals am ' + esc(zeitpunkt(pk.ersteIndex, prof)) + ', am stärksten am ' + esc(zeitpunkt(pk.maxIndex, prof)) + ' (+' + fmt(pk.maxUeberschreitungKW / skala, 1) +
+                ' kW). Die Jahreshöchstleistung steigt damit auf ' + fmt(sp.mit.hoechstleistungKW, 1) + ' kW. Grenze anheben, Kapazität/Leistung erhöhen oder „Kleinste haltbare Grenze suchen“.</div>';
+        }
+        var gealtert = (sp.verlauf || []).filter(function (j) { return j.jahr > 1 && j.spitzeNachherKW > cfgP.grenzeLiegenschaftKW + 0.05; });
+        if (gealtert.length) {
+            html += '<div class="pvc-note warn">Mit gealtertem Speicher wird die Grenze nicht mehr gehalten: ' + gealtert.map(function (j) {
+                return 'Betriebsjahr ' + j.jahr + ' ' + fmt(j.spitzeNachherKW, 1) + ' kW (' + fmt(j.kapazitaetKWh) + ' kWh)';
+            }).join(', ') + '. Kapazitätsreserve einplanen oder die Grenze mit den Jahren anheben.</div>';
+        }
+        if (st && !st.belastbar) html += '<div class="pvc-note warn">Die Ampel beruht auf dem synthetischen Stundenprofil. Belastbar ist sie erst mit dem gemessenen ¼-h-Lastgang (Tab 1): Spitzen innerhalb einer Stunde sind im Stundenprofil nicht sichtbar.</div>';
+        if (mitNE && mitNE.stufe === 'unter') {
+            html += '<div class="pvc-note warn">Die Benutzungsdauer liegt auch mit Speicher unter 2.500 h. Dort gilt der Tarif mit niedrigem Leistungspreis (' + fmt(mitNE.lp, 2) +
+                ' €/kW·a) – jedes gekappte kW bringt entsprechend wenig. Peak Shaving lohnt sich vor allem oberhalb von 2.500 h.</div>';
+        } else if (nurNE && mitNE && nurNE.stufe === 'unter' && mitNE.stufe === 'ab') {
+            html += '<div class="pvc-note">Durch die gekappte Spitze steigt die Benutzungsdauer über 2.500 h: Es gilt nun der Tarif mit hohem Leistungspreis (' + fmt(mitNE.lp, 2) +
+                ' €/kW·a) und niedrigem Arbeitspreis. Die Netzentgeltkurve hat bei 2.500 h einen Knick, keinen Sprung – ab hier ist jedes weitere kW mehr wert.</div>';
+        }
+        html += '<p class="pvc-chart-caption">Peak Shaving hat Vorrang vor dem Eigenverbrauch; der Vorlade-Ladezustand (' + fmt(cfgP.vorhalt * 100) + ' %) bleibt für Spitzen reserviert' +
+            (cfgP.netzladen ? ' und wird unterhalb der Grenze aus dem Netz nachgeladen.' : '; nachgeladen wird nur aus PV-Überschuss.') +
+            ' Die Simulation kennt den Lastverlauf vorab; im Betrieb braucht es eine Lastprognose oder einen Sicherheitsabstand.</p>' +
+            '<div class="pvc-note warn">Risiko: Eine einzige verfehlte Viertelstunde setzt die Jahreshöchstleistung für das ganze Jahr. Ein Speicherausfall oder eine ungewöhnliche Lastspitze kann den Vorteil eines Jahres zunichtemachen.</div>';
+        return html;
+    }
+
+    function peakSucheBinden(sp) {
+        var btn = U.el('pvc-sp-peak-suche');
+        if (!btn) return;
+        btn.onclick = function () {
+            if (!sp.daten || !sp.cfg.peak) return;
+            var k = S.kleinsteGrenze(sp.daten, sp.cfg);
+            var sicherheit = (sp.cfg.peak.grenzeKW - sp.cfg.peak.zielKW) / (sp.skala || 1);
+            var wert = Math.ceil(k.grenzeKW / (sp.skala || 1) + sicherheit);
+            root.PVC.updateValue('sp_peak_modus', 'grenze');
+            root.PVC.updateValue('sp_peak_grenze', wert);
+            if (root.PVC.showStatus) root.PVC.showStatus('Kleinste haltbare Grenze: ' + fmt(k.grenzeKW / (sp.skala || 1), 1) + ' kW, mit Sicherheitsabstand ' + fmt(wert) + ' kW übernommen.', 'info');
+        };
+    }
+
     /** Kennzahlen der Eigenverbrauchsstrategie (#15). */
     function evKPIs(sp) {
         var kz = sp.kennzahlen;
@@ -1451,6 +1518,8 @@
         var kz = sp.kennzahlen;
         if (hin && kz && kz.hinweise.length) hin.innerHTML += kz.hinweise.map(function (t) { return '<div class="pvc-note warn">' + esc(t) + '</div>'; }).join('');
         U.el('pvc-sp-reserve').innerHTML = reserveHTML(sp, results);
+        var pe = U.el('pvc-sp-peak');
+        if (pe) { pe.innerHTML = peakHTML(sp, results); peakSucheBinden(sp); }
         U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
         U.el('pvc-sp-beitraege').innerHTML = beitraegeHTML(sp);
         U.el('pvc-sp-verlauf').innerHTML = verlaufHTML(sp);

@@ -192,3 +192,78 @@ test('#16 Ohne Netznachladung: keine Netzladung, verfehlte Tage werden gezählt;
     near(sp.sim.reserve.ueberbrueckungH, (0.9 - 0.05) * 500 * Math.sqrt(0.9) / 100, 1e-6);
     assert.ok(v.sp_res_notlast === 100);
 });
+
+/* ---------- #17 Peak Shaving ---------- */
+// Werktags 9–12 Uhr eine Spitze von 400 kW auf 200 kW Grundlast (Stundenwerte, keine PV)
+function lastSpitzen() {
+    const l = new Float64Array(8760).fill(200);
+    for (let i = 0; i < 8760; i++) { const h = i % 24, t = Math.floor(i / 24); if (t % 7 < 5 && h >= 9 && h < 12) l[i] = 400; }
+    return l;
+}
+const PEAK = (g, extra) => Object.assign({}, CFG, { K: 500, Pl: 150, Pe: 150, eta: 0.9, socMin: 0.05, socMax: 0.95, ev: null,
+    peak: Object.assign({ grenzeKW: g, zielKW: g, vorhalt: 0.95, netzladen: true }, extra || {}) });
+
+test('#17 Haltbare Grenze: neue Jahresspitze ≤ Grenze, Netzladung bleibt unter der Grenze', () => {
+    const d = { last: lastSpitzen(), schrittH: 1, pv: new Float64Array(8760), grenzeKW: Infinity };
+    const r = S.simuliere(d, PEAK(260), { reihen: true });                 // 3 h × 140 kW = 420 kWh ≤ 0,9 · 0,95… nutzbar
+    assert.ok(r.peak.gehalten, 'Überschreitungen ' + r.peak.ueberschreitungen);
+    assert.ok(r.spitzeNachherKW <= 260 + 1e-6, 'Spitze ' + r.spitzeNachherKW);
+    assert.ok(r.ladungNetzKWh > 0);
+    for (let i = 0; i < r.netzbezugReihe.length; i++) assert.ok(r.netzbezugReihe[i] <= 260 + 1e-6);
+});
+
+test('#17 Zu ehrgeizige Grenze: Warnung mit Zeitpunkt der Überschreitung', () => {
+    const d = { last: lastSpitzen(), schrittH: 1, pv: new Float64Array(8760), grenzeKW: Infinity };
+    const r = S.simuliere(d, PEAK(220));                 // 3 h × 180 kW = 540 kWh > nutzbar
+    assert.ok(!r.peak.gehalten);
+    assert.ok(r.peak.ueberschreitungen > 0 && r.peak.maxUeberschreitungKW > 0);
+    assert.ok(r.peak.ersteIndex >= 0 && r.peak.maxIndex >= 0);
+    assert.ok(r.spitzeNachherKW > 220);
+});
+
+test('#17 Automatische Suche findet die kleinste Grenze, die der Speicher hält', () => {
+    const d = { last: lastSpitzen(), schrittH: 1, pv: new Float64Array(8760), grenzeKW: Infinity };
+    const cfg = PEAK(400);
+    const k = S.kleinsteGrenze(d, cfg);
+    // nutzbar 450 kWh · √0,9 ≈ 426,9 kWh am Ausgang über 3 h → Grenze ≈ 400 − 142,3 = 257,7 kW
+    near(k.grenzeKW, 400 - 450 * Math.sqrt(0.9) / 3, 1);
+    const r = S.simuliere(d, PEAK(k.grenzeKW));
+    assert.ok(r.peak.gehalten);
+    const r2 = S.simuliere(d, PEAK(k.grenzeKW - 2));
+    assert.ok(!r2.peak.gehalten);
+});
+
+test('#17 Ampel: kurze Spitzen grün, lange Plateaus rot', () => {
+    const kurz = new Float64Array(35040).fill(100);
+    for (let t = 0; t < 365; t++) kurz[t * 96 + 40] = 300;                 // je Tag eine ¼ h
+    const a = S.spitzenStruktur(kurz, 0.25, 50, 100);
+    assert.strictEqual(a.ampel, 'gruen');
+    near(a.maxBlockKWh, 12.5, 1e-9);
+    assert.strictEqual(a.bloecke, 365);
+    const lang = new Float64Array(35040).fill(250);
+    for (let t = 0; t < 365; t++) for (let k = 32; k < 72; k++) lang[t * 96 + k] = 300;   // 10 h Plateau
+    const b = S.spitzenStruktur(lang, 0.25, 30, 250);
+    assert.strictEqual(b.ampel, 'rot');
+    near(b.maxDauerH, 10, 1e-9);
+});
+
+test('#17 Rechenkern: Grenze aus Reduktion, Skalierung auf Liegenschaft, Leistungspreis-Ersparnis', () => {
+    const s = PVC.createDefaultState();
+    P.setValue(s, 'sp_aktiv', true);
+    P.setValue(s, 'sp_strat_ev', false);
+    P.setValue(s, 'sp_strat_peak', true);
+    P.setValue(s, 'sp_peak_modus', 'reduktion_pct');
+    P.setValue(s, 'sp_peak_reduktion_pct', 5);
+    P.setValue(s, 'sp_peak_sicherheit', 0);
+    const r = M.computeAll(s, { cache: {} });
+    const sp = r.speicher;
+    const peak = sp.nurPV.mit.hoechstleistungKW;            // Bezug: Jahreshöchstleistung mit PV
+    near(sp.cfg.peak.grenzeLiegenschaftKW, peak * 0.95, 1e-9);
+    assert.ok(sp.peakStruktur && ['gruen', 'gelb', 'rot'].includes(sp.peakStruktur.ampel));
+    if (sp.sim.peak.gehalten) {
+        assert.ok(sp.mit.hoechstleistungKW <= peak * 0.95 + 1e-6);
+        assert.ok(sp.vergleich.mit.netzentgelt.hoechstleistungKW < sp.nurPV.vergleich.mit.netzentgelt.hoechstleistungKW - 1);
+        assert.ok(sp.speicherVorteilEUR > 0);
+    }
+    assert.ok(sp.beitraege.length === 1 && sp.beitraege[0].strategie === 'peak');
+});

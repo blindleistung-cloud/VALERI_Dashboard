@@ -513,6 +513,154 @@
         };
     });
 
+
+    /* ---------- Peak Shaving (#17) ---------- */
+    function peakAn(s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_peak'); }
+    if (P && P.register) {
+        P.registerGroups({ 'sp.peak': { label: 'Speicher – Peak Shaving', tab: 'tab-speicher' } });
+        P.register([
+            {
+                id: 'sp_peak_modus', group: 'sp.peak', label: 'Vorgabe der Leistungsgrenze', type: 'select', category: 'stellschraube', default: 'grenze',
+                options: [{ value: 'grenze', label: 'Grenze in kW' }, { value: 'reduktion_kw', label: 'Reduktion in kW' }, { value: 'reduktion_pct', label: 'Reduktion in %' }],
+                relevant: peakAn, source: 'Gestaltungsvariante', asOf: STAND,
+                help: 'Absolute Leistungsgrenze für den Netzbezug oder Reduktion gegenüber der Jahreshöchstleistung mit PV (ohne Speicher). „Kleinste haltbare Grenze suchen“ ermittelt die Grenze automatisch.'
+            },
+            {
+                id: 'sp_peak_grenze', group: 'sp.peak', label: 'Leistungsgrenze Netzbezug', unit: 'kW', type: 'number', step: 1, min: 0, max: 500000,
+                category: 'stellschraube', source: 'Gestaltungsvariante', asOf: STAND,
+                default: function (s) { return Math.round(0.9 * (Number(P.getValue(s, 'lg_peak')) || 0)); },
+                relevant: function (s) { return peakAn(s) && P.getValue(s, 'sp_peak_modus') === 'grenze'; },
+                help: 'Höchster Netzbezug (¼-h-Mittel), den der Speicher übers Jahr halten soll. Vorgabe: 90 % der heutigen Jahreshöchstleistung.'
+            },
+            {
+                id: 'sp_peak_reduktion_kw', group: 'sp.peak', label: 'Reduktion der Jahreshöchstleistung', unit: 'kW', type: 'number', step: 5, min: 0, max: 500000,
+                category: 'stellschraube', default: 50, source: 'Gestaltungsvariante', asOf: STAND,
+                relevant: function (s) { return peakAn(s) && P.getValue(s, 'sp_peak_modus') === 'reduktion_kw'; },
+                help: 'Ziel: Jahreshöchstleistung mit PV (ohne Speicher) um diesen Betrag senken.'
+            },
+            {
+                id: 'sp_peak_reduktion_pct', group: 'sp.peak', label: 'Reduktion der Jahreshöchstleistung', unit: '%', type: 'number', step: 1, min: 0, max: 90,
+                category: 'stellschraube', default: 10, source: 'Gestaltungsvariante', asOf: STAND,
+                relevant: function (s) { return peakAn(s) && P.getValue(s, 'sp_peak_modus') === 'reduktion_pct'; },
+                help: 'Ziel: Jahreshöchstleistung mit PV (ohne Speicher) um diesen Anteil senken.'
+            },
+            {
+                id: 'sp_peak_sicherheit', group: 'sp.peak', label: 'Sicherheitsabstand', unit: 'kW', type: 'number', step: 1, min: 0, max: 100000,
+                category: 'annahme', default: 10, relevant: peakAn, source: 'Annahme: Puffer für Prognose- und Regelabweichungen', asOf: STAND,
+                help: 'Der Speicher regelt auf Grenze minus Sicherheitsabstand. Eine einzige verfehlte Viertelstunde setzt die Jahresspitze für das ganze Jahr.'
+            },
+            {
+                id: 'sp_peak_vorhalt', group: 'sp.peak', label: 'Vorlade-Ladezustand für Peak Shaving', unit: '%', type: 'number', step: 5, min: 0, max: 100,
+                category: 'stellschraube', default: 50, relevant: peakAn, source: 'Gestaltungsvariante', asOf: STAND,
+                help: 'Diesen Ladezustand nutzt die Eigenverbrauchsstrategie nicht; er bleibt für Spitzen reserviert.'
+            },
+            {
+                id: 'sp_peak_netzladen', group: 'sp.peak', label: 'Nachladen aus dem Netz', type: 'bool', category: 'stellschraube', default: true, wide: true,
+                checkLabel: 'Unterhalb der Grenze aus dem Netz auf den Vorlade-Ladezustand laden', relevant: peakAn, source: 'Gestaltungsvariante', asOf: STAND,
+                help: 'Ein: Der Speicher lädt aus dem Netz nach, ohne die Grenze zu überschreiten. Aus: nur aus PV-Überschuss.'
+            }
+        ]);
+    }
+
+    var STRATEGIE_PEAK = {
+        name: 'peak',
+        aktiv: function (cfg) { return !!cfg.peak; },
+        start: function (ctx) { ctx.peakUeb = { n: 0, max: 0, maxIndex: -1, erst: -1 }; },
+        untergrenze: function (ctx) { return { peak: ctx.cfg.peak.vorhalt * ctx.K }; },
+        netzladung: function (ctx, E, D) {
+            var pk = ctx.cfg.peak;
+            if (!pk.netzladen) return 0;
+            var soll = pk.vorhalt * ctx.K;
+            if (E >= soll) return 0;
+            return Math.min((soll - E) / ctx.ec / ctx.dt, Math.max(0, pk.zielKW - D));
+        },
+        nachSchritt: function (ctx) {
+            var u = ctx.peakUeb, g = ctx.cfg.peak.grenzeKW;
+            if (ctx.b > g + 1e-6) {
+                u.n++;
+                if (u.erst < 0) u.erst = ctx.i;
+                if (ctx.b - g > u.max) { u.max = ctx.b - g; u.maxIndex = ctx.i; }
+            }
+        },
+        ergebnis: function (ctx, r) {
+            var u = ctx.peakUeb;
+            r.peak = { grenzeKW: ctx.cfg.peak.grenzeKW, zielKW: ctx.cfg.peak.zielKW, gehalten: u.n === 0, ueberschreitungen: u.n,
+                maxUeberschreitungKW: u.max, maxIndex: u.maxIndex, ersteIndex: u.erst };
+        }
+    };
+
+    /** Grenze in Liegenschafts-kW aus den Parametern. */
+    function peakGrenzeKW(v, peakKW) {
+        if (v.sp_peak_modus === 'reduktion_kw') return Math.max(0, peakKW - Number(v.sp_peak_reduktion_kw));
+        if (v.sp_peak_modus === 'reduktion_pct') return Math.max(0, peakKW * (1 - Number(v.sp_peak_reduktion_pct) / 100));
+        return Number(v.sp_peak_grenze);
+    }
+
+    api_erweitern.push(function (cfg, v, o) {
+        if (!v.sp_strat_peak) return;
+        var skala = o.skala || 1;                          // Liegenschafts-kW → Profil-kW
+        var peakKW = o.peakKW !== undefined ? o.peakKW : Number(v.lg_peak);
+        var g = o.peakGrenzeKW !== undefined ? o.peakGrenzeKW : peakGrenzeKW(v, peakKW);
+        cfg.peak = {
+            grenzeKW: g * skala, zielKW: Math.max(0, g - Number(v.sp_peak_sicherheit)) * skala, grenzeLiegenschaftKW: g,
+            vorhalt: Math.min(cfg.socMax, Math.max(cfg.socMin, Number(v.sp_peak_vorhalt) / 100)), netzladen: !!v.sp_peak_netzladen
+        };
+    });
+
+    /**
+     * Kleinste Grenze, die der Speicher übers Jahr sicher hält (Bisektion über die
+     * Simulation; Ziel = Grenze, ohne Sicherheitsabstand). Profil-kW.
+     */
+    function kleinsteGrenze(d, cfg, opt) {
+        opt = opt || {};
+        var ohnePeak = simuliere(d, Object.assign({}, cfg, { peak: null }));
+        var hi = ohnePeak.spitzeNachherKW, lo = 0;
+        var n = d.last.length, spH = Math.round(1 / d.schrittH);
+        for (var i = 0; i < n; i++) {                       // untere Schranke: Last − PV − Entladeleistung
+            var r = (d.last[i] || 0) - (d.pv[Math.floor(i / spH)] || 0) - cfg.Pe;
+            if (r > lo) lo = r;
+        }
+        function haelt(T) {
+            var c = Object.assign({}, cfg, { peak: Object.assign({ vorhalt: cfg.socMax, netzladen: true }, cfg.peak || {}, { grenzeKW: T, zielKW: T }) });
+            return simuliere(d, c).spitzeNachherKW <= T + 1e-6;
+        }
+        if (lo >= hi) return { grenzeKW: hi, ohneSpeicherKW: hi, iterationen: 0 };
+        var it = 0, tol = opt.toleranzKW || Math.max(0.1, hi * 0.001);
+        if (haelt(lo)) hi = lo;
+        while (hi - lo > tol && it < 40) {
+            var mid = (lo + hi) / 2;
+            if (haelt(mid)) hi = mid; else lo = mid;
+            it++;
+        }
+        return { grenzeKW: hi, ohneSpeicherKW: ohnePeak.spitzeNachherKW, iterationen: it };
+    }
+
+    /**
+     * Spitzenstruktur für eine Zielreduktion (Ampel): Energie oberhalb der Schwelle,
+     * Zahl und Dauer der Überschreitungsblöcke, größte Blockenergie (≈ nötige Kapazität).
+     */
+    function spitzenStruktur(werte, schrittH, reduktionKW, grundlastKW) {
+        var n = werte.length, peak = 0;
+        for (var i = 0; i < n; i++) if (werte[i] > peak) peak = werte[i];
+        var schwelle = peak - reduktionKW;
+        var energie = 0, bloecke = 0, maxDauer = 0, maxEnergie = 0, dauer = 0, eBlock = 0;
+        for (var j = 0; j <= n; j++) {
+            var x = j < n ? werte[j] - schwelle : -1;
+            if (x > 0) { dauer += schrittH; eBlock += x * schrittH; energie += x * schrittH; }
+            else if (dauer > 0) {
+                bloecke++;
+                if (dauer > maxDauer) maxDauer = dauer;
+                if (eBlock > maxEnergie) maxEnergie = eBlock;
+                dauer = 0; eBlock = 0;
+            }
+        }
+        var aequivH = reduktionKW > 0 ? maxEnergie / reduktionKW : 0;     // volle Reduktionsleistung über … h
+        var spread = peak > 0 ? (peak - (grundlastKW || 0)) / peak : 0;
+        var ampel = aequivH <= 1 && spread >= 0.3 ? 'gruen' : aequivH <= 3 && spread >= 0.15 ? 'gelb' : 'rot';
+        return { peakKW: peak, schwelleKW: schwelle, energieKWh: energie, bloecke: bloecke, maxDauerH: maxDauer, maxBlockKWh: maxEnergie,
+            aequivalenteStunden: aequivH, spread: spread, ampel: ampel };
+    }
+
     /* ------------------------------------------------------------------ */
     /* Alterung                                                             */
     /* ------------------------------------------------------------------ */
@@ -585,12 +733,16 @@
         var v = a.v, prof = a.prof, N = root.PVCNetz, M = root.PVCMath;
         var pv = a.erzeugung ? a.erzeugung.stunden : new Float64Array(8760);
         var d = { last: prof.werte, schrittH: prof.schrittH, pv: pv, grenzeKW: a.grenzeKW, tage: prof.tage };
-        var cfg = konfiguration(v);
+        var profMax = 0;
+        for (var pi = 0; pi < prof.werte.length; pi++) if (prof.werte[pi] > profMax) profMax = prof.werte[pi];
+        // Bezugsgröße „nur PV“ (ohne Speicher); Peak-Reduktion bezieht sich auf deren Jahreshöchstleistung
+        var nurPV = M.energiebilanz(prof.werte, prof.schrittH, pv, a.grenzeKW);
+        var nurPVmit = mitWerte(nurPV, a.liegenschaft);
+        var ko = { skala: a.liegenschaft.peakKW > 0 ? profMax / a.liegenschaft.peakKW : 1, peakKW: nurPVmit.hoechstleistungKW };
+        var cfg = konfiguration(v, ko);
         var sim = simuliere(d, cfg, { reihen: true });
         var out = { cfg: cfg, sim: sim, kosten: kosten(v), mit: mitWerte(sim, a.liegenschaft) };
-        // Bezugsgröße „nur PV“ (ohne Speicher)
-        var nurPV = M.energiebilanz(prof.werte, prof.schrittH, pv, a.grenzeKW);
-        out.nurPV = { sim: nurPV, mit: mitWerte(nurPV, a.liegenschaft) };
+        out.nurPV = { sim: nurPV, mit: nurPVmit };
         var ohne = { netzbezugKWh: a.liegenschaft.verbrauchKWh, hoechstleistungKW: a.liegenschaft.peakKW };
         if (a.netz) {
             out.vergleich = N.vergleich(ohne, out.mit, a.netz.tarif, a.netz.umlagen, v.netz_msb);
@@ -618,6 +770,16 @@
             return b;
         });
         out.kennzahlen = kennzahlenEV(out, v);
+        out.skala = ko.skala;
+        out.daten = d;
+        // Peak Shaving (#17): Spitzenstruktur (Ampel) und Wert der Spitzenreduktion
+        if (cfg.peak) {
+            var red = Math.max(1, nurPVmit.hoechstleistungKW - cfg.peak.grenzeLiegenschaftKW) * ko.skala;
+            var netto = new Float64Array(prof.werte.length), sph = Math.round(1 / prof.schrittH);
+            for (var ni = 0; ni < netto.length; ni++) netto[ni] = Math.max(0, prof.werte[ni] - (pv[Math.floor(ni / sph)] || 0));
+            out.peakStruktur = spitzenStruktur(netto, prof.schrittH, red, Number(v.lg_grundlast) * ko.skala);
+            out.peakStruktur.belastbar = prof.quelle === 'lastgang';
+        }
         // Kosten der Reserve (#16): gleiche Konfiguration ohne Reserve
         if (cfg.reserve) {
             var ohneRes = simuliere(d, Object.assign({}, cfg, { reserve: null }));
@@ -635,7 +797,7 @@
             out.verlauf = M.STUETZJAHRE.map(function (j) {
                 var K = kapazitaetImJahr(v, j, sim.vollzyklen);
                 var pvJ = j === 1 || !a.anlagen ? pv : root.PVCPV.erzeugung(a.anlagen, { standortfaktor: Number(v.erz_standortfaktor) || 1, betriebsjahr: j }).stunden;
-                var sj = j === 1 ? sim : simuliere({ last: d.last, schrittH: d.schrittH, pv: pvJ, grenzeKW: d.grenzeKW, tage: d.tage }, konfiguration(v, { kapazitaetKWh: K }),
+                var sj = j === 1 ? sim : simuliere({ last: d.last, schrittH: d.schrittH, pv: pvJ, grenzeKW: d.grenzeKW, tage: d.tage }, konfiguration(v, Object.assign({}, ko, { kapazitaetKWh: K })),
                     { startE: sim.startE * K / Math.max(1e-9, cfg.K) });
                 var mj = mitWerte(sj, a.liegenschaft);
                 return {
@@ -655,7 +817,10 @@
         auswertung: auswertung,
         konfiguration: konfiguration,
         konfigurationErweitern: api_erweitern,   // fn(cfg, v, o) – Strategie-Parameter (#15–#17)
-        strategien: [STRATEGIE_RESERVE, STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        strategien: [STRATEGIE_RESERVE, STRATEGIE_PEAK, STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        peakGrenzeKW: peakGrenzeKW,
+        kleinsteGrenze: kleinsteGrenze,
+        spitzenStruktur: spitzenStruktur,
         tagesSchwelle: tagesSchwelle,
         kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,

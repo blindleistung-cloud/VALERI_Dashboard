@@ -138,6 +138,7 @@ body.report-mode .pvc-note { color: #000; }
 .pvc-kpi .k-sub { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem; }
 .pvc-kpi.good .k-value { color: var(--success); }
 .pvc-kpi.warn .k-value { color: var(--warning); }
+.pvc-kpi.bad .k-value { color: #f87171; }
 .pvc-narrative { background: rgba(16, 185, 129, 0.1); border-left: 4px solid #10b981; padding: 1rem; margin: 1rem 0; border-radius: 0 8px 8px 0; line-height: 1.55; font-size: 0.95rem; }
 .pvc-chart-box { position: relative; height: 300px; width: 100%; background: rgba(0, 0, 0, 0.08); padding: 0.75rem; border-radius: 12px; margin-top: 0.75rem; }
 .pvc-chart-box.tall { height: 380px; }
