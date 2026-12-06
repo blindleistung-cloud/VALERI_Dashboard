@@ -145,13 +145,28 @@
     /** Registriert eine Funktion, die nach jeder Neuberechnung aufgerufen wird. */
     function onUpdate(fn) { listeners.push(fn); }
 
+    /** Registriert eine Funktion, die bei erkannter Eingabe (vor der Neuberechnung) aufgerufen wird. */
+    var pendingListeners = [];
+    function onPending(fn) { pendingListeners.push(fn); }
+
+    /** Rechenstand: laufende Nummer, Zeitpunkt und Dauer der letzten Berechnung. */
+    var rechenstand = { nr: 0, zeit: null, dauerMs: null, ausstehend: false };
+    function getRechenstand() { return rechenstand; }
+
+    var RECALC_VERZOEGERUNG_MS = 120;
     var recalcTimer = null;
     function scheduleRecalculate() {
         if (recalcTimer) clearTimeout(recalcTimer);
-        recalcTimer = setTimeout(function () { recalcTimer = null; recalculate(); }, 120);
+        rechenstand.ausstehend = true;
+        for (var i = 0; i < pendingListeners.length; i++) {
+            try { pendingListeners[i](rechenstand); } catch (e) { console.error(e); }
+        }
+        recalcTimer = setTimeout(function () { recalcTimer = null; recalculate(); }, RECALC_VERZOEGERUNG_MS);
     }
 
     function recalculate() {
+        if (recalcTimer) { clearTimeout(recalcTimer); recalcTimer = null; }
+        var t0 = Date.now();
         try {
             results = (root.PVCMath && root.PVCMath.computeAll) ? root.PVCMath.computeAll(state, root.PVC.context) : {};
         } catch (e) {
@@ -159,6 +174,7 @@
             showStatus('Berechnung fehlgeschlagen: ' + e.message, 'error');
             results = {};
         }
+        rechenstand = { nr: rechenstand.nr + 1, zeit: new Date(), dauerMs: Date.now() - t0, ausstehend: false };
         for (var i = 0; i < listeners.length; i++) {
             try { listeners[i](state, results); } catch (e) { console.error(e); }
         }
@@ -416,6 +432,9 @@
         setState: setState,
         save: save,
         onUpdate: onUpdate,
+        onPending: onPending,
+        getRechenstand: getRechenstand,
+        RECALC_VERZOEGERUNG_MS: RECALC_VERZOEGERUNG_MS,
         recalculate: recalculate,
         scheduleRecalculate: scheduleRecalculate,
         showStatus: showStatus,

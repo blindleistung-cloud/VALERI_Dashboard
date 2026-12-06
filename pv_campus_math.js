@@ -544,6 +544,63 @@
         return out;
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Eckwerte für die Rechenstand-Leiste                                 */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Wenige Eckwerte eines Rechenergebnisses, an denen man sofort sieht, ob
+     * eine Eingabe angekommen ist (Diagramme skalieren ihre Achsen automatisch
+     * und sehen bei proportionalen Änderungen gleich aus).
+     * @returns {Array<{id, label, wert, einheit, nachkomma}>} fehlende Werte = null
+     */
+    function eckwerte(r) {
+        r = r || {};
+        var e = r.erzeugung || {}, b = r.bilanz || {}, h = (r.wirtschaft && r.wirtschaft.haupt) || null;
+        var lik = h && h.szenarien && h.szenarien.likely;
+        function zahl(x) { return typeof x === 'number' && isFinite(x) ? x : null; }
+        return [
+            { id: 'kwp', label: 'PV-Leistung', wert: zahl(e.kWp), einheit: 'kWp', nachkomma: 1 },
+            { id: 'ertrag', label: 'PV-Ertrag', wert: zahl(e.ertragKWh) === null ? null : e.ertragKWh / 1000, einheit: 'MWh/a', nachkomma: 1 },
+            { id: 'ev', label: 'Eigenverbrauch', wert: zahl(b.eigenverbrauchsquote) === null ? null : b.eigenverbrauchsquote * 100, einheit: '%', nachkomma: 1 },
+            { id: 'kw', label: 'Kapitalwert' + (h && h.titel ? ' ' + h.titel : ''), wert: lik ? zahl(lik.kapitalwert) : null, einheit: '€', nachkomma: 0 },
+            { id: 'grenze', label: 'Investgrenze', wert: h ? zahl(h.investgrenzeJeKWp) : null, einheit: '€/kWp', nachkomma: 0 }
+        ];
+    }
+
+    /**
+     * Vergleicht zwei Eckwert-Listen. Eine Änderung zählt erst, wenn sie in der
+     * angezeigten Genauigkeit sichtbar ist.
+     * @returns {Object<string, {delta, geaendert}>}
+     */
+    function eckwerteVergleich(alt, neu) {
+        var out = {};
+        var a = {};
+        (alt || []).forEach(function (x) { a[x.id] = x; });
+        (neu || []).forEach(function (x) {
+            var v = a[x.id];
+            if (!v || v.wert === null || x.wert === null) { out[x.id] = { delta: null, geaendert: !!v && v.wert !== x.wert }; return; }
+            var d = x.wert - v.wert, f = Math.pow(10, x.nachkomma);
+            out[x.id] = { delta: d, geaendert: Math.round(x.wert * f) !== Math.round(v.wert * f) };
+        });
+        return out;
+    }
+
+    /**
+     * Was im Ergebnis fehlt und warum – für die Rechenstand-Leiste.
+     * @returns {string[]} leere Liste = vollständig
+     */
+    function rechenluecken(r) {
+        r = r || {};
+        var out = [];
+        if (r.lastprofil && !r.lastprofil.ok) out.push('Lastprofil (Tab 1) ungültig' + (r.lastprofil.hinweise && r.lastprofil.hinweise.length ? ' – ' + r.lastprofil.hinweise[0] : ''));
+        if (!r.erzeugung || !r.erzeugung.anlagen || !r.erzeugung.anlagen.length) out.push('keine aktive PV-Teilanlage (Tab 3)');
+        if (!r.netz) out.push('Netzentgelte unvollständig (Tab 2)');
+        if (!r.bilanz) out.push('Energiebilanz fehlt');
+        if (!r.wirtschaft) out.push('Wirtschaftlichkeit fehlt');
+        return out;
+    }
+
     var api = {
         GRENZE_BENUTZUNGSDAUER_H: GRENZE_BENUTZUNGSDAUER_H,
         STUNDEN_JAHR: STUNDEN_JAHR,
@@ -565,7 +622,10 @@
         STUETZJAHRE: STUETZJAHRE,
         bilanzLiegenschaft: bilanzLiegenschaft,
         bilanzImJahr: bilanzImJahr,
-        computeAll: computeAll
+        computeAll: computeAll,
+        eckwerte: eckwerte,
+        eckwerteVergleich: eckwerteVergleich,
+        rechenluecken: rechenluecken
     };
 
     root.PVCMath = api;
