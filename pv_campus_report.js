@@ -143,9 +143,10 @@
      * @param {object} res  Ergebnis von computeAll
      * @param {object} v    Parameterwerte
      * @param {Array}  anlagen
+     * @param {object} [beispiel] Kennzeichnung eines Beispielprojekts (#28)
      * @returns {{ ausgangslage, varianten, zusammenfassung, risiken: string[], empfehlung: string[], grenzen: string[] }}
      */
-    function texte(res, v, anlagen) {
+    function texte(res, v, anlagen, beispiel) {
         var out = { ausgangslage: '', varianten: '', zusammenfassung: '', risiken: [], empfehlung: [], grenzen: [] };
         if (!res || !res.liegenschaft) return out;
         var lg = res.liegenschaft, w = res.wirtschaft, se = res.sensitivitaet, akt = (anlagen || []).filter(function (a) { return a.aktiv; });
@@ -155,7 +156,7 @@
 
         out.ausgangslage = name + ' bezieht heute ' + mwh(lg.verbrauchKWh) + ' im Jahr bei einer Jahreshöchstleistung von ' + nf(lg.peakKW) + ' kW über einen eigenen Mittelspannungsanschluss ' +
             '(Benutzungsdauer ' + nf(lg.benutzungsdauerH) + ' h, ' + (lg.benutzungsdauerH >= 2500 ? 'Tarif ab' : 'Tarif unter') + ' 2.500 h). ' +
-            'Grundlage ist ' + (lastgang ? 'der gemessene Lastgang' : 'ein synthetisches Lastprofil') + '; die Netzentgelte stammen ' +
+            'Grundlage ist ' + (beispiel ? 'ein synthetischer ¼-h-Lastgang (Beispielprojekt, fiktive Liegenschaft)' : lastgang ? 'der gemessene Lastgang' : 'ein synthetisches Lastprofil') + '; die Netzentgelte stammen ' +
             (durchschnitt ? 'aus regionalen Durchschnittswerten der Regelzone ' + regelzone(v) : 'aus dem Preisblatt des Verteilnetzbetreibers' + (v.netz_vnb ? ' ' + v.netz_vnb : '')) + '.';
 
         if (res.erzeugung && akt.length) {

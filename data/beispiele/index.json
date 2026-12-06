@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "kennzeichnung": "Beispielprojekt – fiktive Liegenschaft, keine reale Planung",
+  "erzeugtMit": "node tools/build_beispiele.js",
+  "stand": "2026-12-06",
+  "beispiele": [
+    {
+      "id": "beispiel1",
+      "nr": 1,
+      "titel": "Beispiel 1 – Depot: PV lohnt sich nicht",
+      "kurz": "Lager mit geringer Tageslast, teure Fassaden- und Carportflächen, kurze Restnutzungsdauer",
+      "datei": "beispiele/beispiel1"
+    },
+    {
+      "id": "beispiel2",
+      "nr": 2,
+      "titel": "Beispiel 2 – Werkstätten: nur PV lohnt sich besonders",
+      "kurz": "Hohe, gleichmäßige Last, günstige Freifläche, PV-Leistung unter der Tageslast",
+      "datei": "beispiele/beispiel2"
+    },
+    {
+      "id": "beispiel3",
+      "nr": 3,
+      "titel": "Beispiel 3 – Prüfzentrum: PV + Batterie rechnen sich besonders",
+      "kurz": "Benutzungsdauer deutlich über 2.500 h, kurze hohe Spitzen der Prüfstände, große Freiflächen-PV",
+      "datei": "beispiele/beispiel3"
+    }
+  ]
+}

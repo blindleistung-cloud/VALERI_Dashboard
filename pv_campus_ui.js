@@ -2234,7 +2234,7 @@
     function render(state, results) {
         pngKnoepfe();
         var v = P.getValues(state);
-        var t = R.texte(results, v, state.anlagen);
+        var t = R.texte(results, v, state.anlagen, state.beispiel);
         setText('pvc-rep-ausgangslage', t.ausgangslage);
         setText('pvc-rep-varianten', t.varianten);
         setText('pvc-rep-zusammenfassung', t.zusammenfassung || 'Noch kein Ergebnis – bitte mindestens eine aktive PV-Teilanlage anlegen.');
@@ -2254,6 +2254,54 @@
                 kpi('Dynamische Amortisation', L.amortisation === null ? '–' : fmt(L.amortisation, 1), L.amortisation === null ? '' : 'a', '') +
                 kpi('Interner Zinsfuß', L.izf === null ? '–' : fmt(L.izf * 100, 1), L.izf === null ? '' : '%', 'Zinssatz ' + fmt(w.zins * 100, 2) + ' %');
         }
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Beispielprojekte: Auswahl, Kennzeichnung, Steckbrief (#28)               */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI;
+    if (!U) return;
+    var fmt = U.fmt, esc = U.esc;
+
+    function auswahl() {
+        var sel = U.el('pvc-beispiel-wahl');
+        if (!sel || sel._gefuellt) return;
+        var idx = root.PVCData && root.PVCData.get('beispiele/index');
+        if (!idx || !idx.beispiele) return;
+        idx.beispiele.forEach(function (b) {
+            var o = document.createElement('option');
+            o.value = b.id; o.textContent = b.titel; o.title = b.kurz || '';
+            sel.appendChild(o);
+        });
+        sel._gefuellt = true;
+    }
+
+    function render(state, results) {
+        auswahl();
+        var box = U.el('pvc-beispiel');
+        if (!box) return;
+        var b = state.beispiel;
+        if (!b) { box.hidden = true; box.innerHTML = ''; return; }
+        var sb = b.steckbrief || {}, w = results.wirtschaft, aktuell = '';
+        if (w) {
+            var pv = w.varianten.filter(function (x) { return x.id === 'pv'; })[0], sp = w.varianten.filter(function (x) { return x.id === 'speicher'; })[0];
+            aktuell = 'Aktuell (Likely): Kapitalwert nur PV ' + fmt(pv.szenarien.likely.kapitalwert) + ' €' +
+                (sp ? ', PV + Speicher ' + fmt(sp.szenarien.likely.kapitalwert) + ' € (Mehrwert des Speichers ' + fmt(w.speicherMehrwert.kapitalwertEUR) + ' €), Benutzungsdauer mit Speicher ' +
+                    fmt(sp.szenarien.likely.zeilen[0].benutzungsdauerH) + ' h' : '') + '.';
+        }
+        var offen = box.querySelector('details') ? box.querySelector('details').open : false;
+        box.hidden = false;
+        box.innerHTML = '<div class="pvc-beispiel-kopf"><span class="pvc-badge">Beispiel ' + esc(String(b.nr || '')) + '</span> <b>' + esc(b.kennzeichnung || root.PVCBeispiele.KENNZEICHNUNG) + '</b> · ' + esc(b.titel) + '</div>' +
+            '<details class="pvc-report-open"' + (offen || document.body.classList.contains('report-mode') ? ' open' : '') + '><summary>Steckbrief</summary>' +
+            '<p><b>Ausgangslage:</b> ' + esc(sb.ausgangslage || '') + '</p>' +
+            '<p><b>Ergebnis:</b> ' + esc(sb.ergebnis || '') + (aktuell ? ' <i>' + esc(aktuell) + '</i>' : '') + '</p>' +
+            '<p><b>Die drei wichtigsten Stellschrauben:</b></p><ol>' + (sb.stellschrauben || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>' +
+            '<p><b>Damit das Ergebnis kippt:</b> ' + esc(sb.kippt || '') + '</p></details>';
     }
 
     U.renderers.push(render);

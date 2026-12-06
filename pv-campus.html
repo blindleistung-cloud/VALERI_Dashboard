@@ -25,6 +25,9 @@
                 <label class="pvc-report-switch">
                     <input type="checkbox" id="pvc-report-toggle" onchange="PVC.toggleReportMode(this.checked)"> Report-Ansicht
                 </label>
+                <select id="pvc-beispiel-wahl" class="pvc-beispiel-wahl" title="Eines der drei mitgelieferten Beispielprojekte laden (fiktive Liegenschaften)" onchange="PVC.ladeBeispiel(this.value); this.value = '';">
+                    <option value="">📂 Beispielprojekt laden …</option>
+                </select>
                 <button type="button" class="btn-secondary" onclick="PVC.drucken()" title="Report-Ansicht drucken oder als PDF speichern">🖨️ Drucken / PDF</button>
                 <button type="button" class="btn-secondary" onclick="PVC.exportJSON()" title="Eingaben als JSON speichern">⬇️ Export</button>
                 <button type="button" class="btn-secondary" onclick="document.getElementById('pvc-file-import').click()" title="Eingaben aus JSON laden">⬆️ Import</button>
@@ -34,6 +37,8 @@
         </header>
 
         <div id="pvc-status" class="pvc-status" role="status" aria-live="polite"></div>
+
+        <section class="pvc-beispiel" id="pvc-beispiel" hidden></section>
 
         <section class="glass-card pvc-report-only" id="pvc-report-kopf">
             <p class="pvc-report-meta" id="pvc-rep-meta"></p>
@@ -435,6 +440,7 @@
     <script src="pv_campus_sensitivitaet.js"></script>
     <script src="pv_campus_report.js"></script>
     <script src="pv_campus_math.js"></script>
+    <script src="pv_campus_beispiele.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>
     <script src="pv_campus_ui.js"></script>

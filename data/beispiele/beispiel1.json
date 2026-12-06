@@ -1,0 +1,121 @@
+{
+ "schemaVersion": 1,
+ "id": "beispiel1",
+ "nr": 1,
+ "titel": "Beispiel 1 – Depot: PV lohnt sich nicht",
+ "kurz": "Lager mit geringer Tageslast, teure Fassaden- und Carportflächen, kurze Restnutzungsdauer",
+ "kennzeichnung": "Beispielprojekt – fiktive Liegenschaft, keine reale Planung",
+ "stand": "2026-12-06",
+ "steckbrief": {
+  "ausgangslage": "Depot mit Lagerhallen und Werkstatt: wenig Verbrauch am Tag, Beleuchtung und Heizung abends, nachts und im Winter. Geeignete Flächen sind nur eine nach Westen gerichtete Hallenfassade und ein Carport. Die Liegenschaft soll in 15 Jahren aufgegeben werden; der Strom ist günstig eingekauft.",
+  "ergebnis": "Die PV erzeugt vor allem dann, wenn das Depot wenig braucht – gut ein Drittel geht für rund 4,5 ct/kWh ins Netz. Die teuren Bauformen und die kurze Nutzungsdauer lassen den Kapitalwert negativ werden. Ein Speicher hilft nicht: Er hat wenig Überschuss zu verschieben und keine nutzbare Spitze.",
+  "stellschrauben": [
+   "Investition je kWp (Fassade, Carport)",
+   "Betrachtungszeitraum (Restnutzungsdauer der Liegenschaft)",
+   "Eigenverbrauch (Lastprofil passt nicht zur Erzeugung)"
+  ],
+  "kippt": "Das Ergebnis kippt, wenn eine günstige Dachfläche (≤ 1.000 €/kWp, Süd) genutzt werden kann und die Liegenschaft mindestens 25 Jahre weiterbetrieben wird – dann wird die PV trotz hoher Einspeisung wirtschaftlich."
+ },
+ "lastgang": {
+  "seed": 1101,
+  "jahr": 2025,
+  "grundlastKW": 22,
+  "winter": 0.5,
+  "tagKW": 15,
+  "tagVon": 7,
+  "tagBis": 15,
+  "tagWinter": 0.3,
+  "wochenende": 0.1,
+  "abendKW": 35,
+  "abendVon": 16,
+  "abendBis": 23,
+  "rauschen": 0.05,
+  "spitzen": [
+   {
+    "kw": 40,
+    "dauerQh": 4,
+    "jeWoche": 2,
+    "von": 5,
+    "bis": 8
+   }
+  ]
+ },
+ "eingaben": {
+  "app": "VALERI PV-Campus Analysator",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-06T00:00:00.000Z",
+  "inputs": {
+   "schemaVersion": 1,
+   "values": {
+    "lg_name": "Depot Nord (Beispiel, fiktiv)",
+    "lg_nummer": "BSP-1",
+    "netz_vnb": "Netz Musterstadt GmbH (fiktiv)",
+    "netz_vnb_werte": true,
+    "netz_vnb_quelle": "Fiktiver Verteilnetzbetreiber – Folienwerte MS (Tagung Energiemanagement 2026)",
+    "netz_vnb_stand": "2026-12-06",
+    "netz_ap_unter": 5.64,
+    "netz_lp_unter": 19.02,
+    "netz_ap_ab": 0.82,
+    "netz_lp_ab": 139.46,
+    "lg_profiltyp": "kaserne",
+    "lg_einspeisegrenze": 300,
+    "pr_energie": 7.5,
+    "wi_laufzeit": 15,
+    "sp_aktiv": true,
+    "sp_kapazitaet": 200,
+    "sp_ladeleistung": 100,
+    "sp_entladeleistung": 100
+   },
+   "overrides": {},
+   "sources": {},
+   "anlagen": [
+    {
+     "id": "amxbm2xxo31g",
+     "name": "Fassade Halle West",
+     "gebaeude": "",
+     "typ": "fassade",
+     "aktiv": true,
+     "kWp": 120,
+     "neigung": 90,
+     "azimut": 90,
+     "dcac": 1.1,
+     "verluste": 14,
+     "verschattung": 0,
+     "degradation": 0.4,
+     "ibnJahr": 2026,
+     "investModus": "kwp",
+     "investEURkWp": 1650,
+     "investGesamt": 180000,
+     "betriebEURkWpa": 15
+    },
+    {
+     "id": "amxbm2xxp4m8",
+     "name": "Carport Fuhrpark",
+     "gebaeude": "",
+     "typ": "carport",
+     "aktiv": true,
+     "kWp": 80,
+     "neigung": 10,
+     "azimut": 0,
+     "dcac": 1.1,
+     "verluste": 14,
+     "verschattung": 0,
+     "degradation": 0.4,
+     "ibnJahr": 2026,
+     "investModus": "kwp",
+     "investEURkWp": 1700,
+     "investGesamt": 128000,
+     "betriebEURkWpa": 18
+    }
+   ],
+   "lastgang": null,
+   "szenarien": {
+    "worst": {},
+    "best": {}
+   },
+   "ui": {
+    "activeTab": "tab-liegenschaft"
+   }
+  }
+ }
+}

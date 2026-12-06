@@ -60,6 +60,18 @@ PV-Ertragsprofile für den Referenzstandort Hannover (PVGIS, typisches Jahr, Ras
 
 Day-Ahead-Börsenpreise (Gebotszone DE-LU, Stundenmittel MEZ) für das Spotprofil und die Einspeiseerlöse holt `node tools/build_spot_profiles.js [Jahre]` von der Energy-Charts-API (Fraunhofer ISE; Daten Bundesnetzagentur | SMARD.de, CC BY 4.0) nach `data/spot/`. Hinter einem Proxy: `NODE_USE_ENV_PROXY=1 node tools/build_spot_profiles.js`. Danach `node tools/build_data_js.js` ausführen.
 
+### Beispielprojekte des PV-Campus Analysators
+
+Über „📂 Beispielprojekt laden …“ lassen sich drei **fiktive Liegenschaften** laden (Kennzeichnung in Oberfläche und Report: „Beispielprojekt – fiktive Liegenschaft, keine reale Planung“). Sie dienen zum Kennenlernen, für Schulungen und als Plausibilitätsprüfung; jedes hat einen Steckbrief mit Ausgangslage, Ergebnis, den drei wichtigsten Stellschrauben und dem, was das Ergebnis kippen würde.
+
+| Beispiel | Liegenschaft | Aussage (Szenario Likely) |
+|---|---|---|
+| 1 – Depot | wenig Tageslast, Last abends/nachts/im Winter, Fassade West und Carport (1.650–1.700 €/kWp), 15 Jahre Restnutzung, 7,5 ct/kWh | PV lohnt sich nicht, mit Speicher noch weniger |
+| 2 – Werkstätten | hohe, gleichmäßige Last (≈ 6 GWh/a), günstige Freifläche und Flachdach, PV-Leistung unter der Tageslast, 11 ct/kWh | PV lohnt sich deutlich, ein Speicher bringt keinen Mehrwert |
+| 3 – Prüfzentrum | Benutzungsdauer deutlich über 2.500 h, kurze Spitzen der Prüfstände (≈ 45 min), große Freiflächen-PV, Speicher mit Peak Shaving | PV lohnt sich, mit Speicher deutlich mehr; Benutzungsdauer bleibt ≥ 2.500 h |
+
+Alle drei rechnen mit den Folienwerten als Preisblatt eines fiktiven Verteilnetzbetreibers (MS: 0,82 ct + 139,46 €/(kW·a) ab 2.500 h; 5,64 ct + 19,02 €/(kW·a) darunter). Die Eingaben erzeugt `node tools/build_beispiele.js` nach `data/beispiele/` (danach `node tools/build_data_js.js`); das Skript rechnet jedes Beispiel durch und bricht ab, wenn dessen Aussage nicht gilt. Der ¼-h-Lastgang wird beim Laden aus der Beschreibung im Datensatz mit festem Seed erzeugt (`pv_campus_beispiele.js`) und wie ein importierter Lastgang in IndexedDB abgelegt.
+
 ## Technologies
 
 - **HTML5**: Semantic structure.

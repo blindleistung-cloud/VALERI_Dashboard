@@ -266,3 +266,16 @@ body.report-mode .pvc-tabnr { display: none; }
     .pvc-reihe th, .pvc-reihe td { font-size: 6.5pt !important; padding: 1px 3px !important; }
     .pvc-reihe th { white-space: normal; }
 }
+
+/* Beispielprojekte (#28) */
+.pvc-beispiel-wahl { width: auto; max-width: 15rem; padding: 0.5rem 0.6rem; border-radius: 8px; background: rgba(15, 23, 42, 0.6); color: var(--text-main); border: 1px solid var(--glass-border); font-size: 0.85rem; }
+.pvc-beispiel { margin: 0 0 1.2rem; padding: 0.8rem 1.1rem; border-left: 4px solid #a78bfa; background: rgba(167, 139, 250, 0.1); border-radius: 10px; }
+.pvc-beispiel-kopf { line-height: 1.5; }
+.pvc-beispiel details { margin-top: 0.4rem; }
+.pvc-beispiel summary { cursor: pointer; color: var(--primary-color); }
+.pvc-beispiel p, .pvc-beispiel ol { margin: 0.35rem 0; line-height: 1.5; }
+.pvc-beispiel ol { padding-left: 1.4rem; }
+body.report-mode .pvc-beispiel { background: #f3f0ff; color: #000; border-color: #7c3aed; }
+body.report-mode .pvc-beispiel summary { color: #000; font-weight: 600; }
+body.report-mode .pvc-beispiel-wahl { display: none; }
+@media print { .pvc-beispiel-wahl { display: none !important; } .pvc-beispiel { break-inside: avoid; } }

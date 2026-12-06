@@ -353,7 +353,7 @@
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /**
@@ -667,6 +667,33 @@
         }
     };
 
+    /* ---------- Beispielprojekte (#28) ---------- */
+    function ladeBeispiel(id) {
+        if (!id) return Promise.resolve();
+        var B = root.PVCBeispiele;
+        if (!B || !root.PVCData) return Promise.resolve();
+        if (typeof confirm === 'function' && !confirm('Beispielprojekt laden?\n\nDie aktuellen Eingaben und ein gespeicherter Lastgang werden ersetzt. ' +
+            'Wenn Sie sie behalten möchten, sichern Sie sie vorher mit „⬇️ Export“ als JSON.')) return Promise.resolve();
+        return root.PVCData.load('beispiele/' + id).then(function (b) {
+            var z = B.zustand(b, PVC);
+            return speichern(z.lastgang.id, z.lastgang.jahr, z.lastgang.werte).catch(function () {
+                PVC.showStatus('Lastgang des Beispiels konnte nicht in IndexedDB gespeichert werden – er gilt bis zum Neuladen der Seite.', 'warn');
+            }).then(function () {
+                z.state.ui = Object.assign({}, z.state.ui, { activeTab: 'tab-ergebnisse' });
+                PVC.context.lastgang = z.lastgang;
+                PVC.context.cache = {};
+                PVC.setState(z.state);
+                PVC.renderAll();
+                PVC.openTab('tab-ergebnisse');
+                PVC.showStatus('„' + b.titel + '“ geladen – ' + B.KENNZEICHNUNG + '.', 'info');
+                return z;
+            });
+        }).catch(function (e) {
+            PVC.showStatus('Beispielprojekt konnte nicht geladen werden: ' + e.message, 'error');
+        });
+    }
+
+    PVC.ladeBeispiel = ladeBeispiel;
     PVC.importLastgang = importLastgang;
     PVC.deleteLastgang = deleteLastgang;
     PVC.applyLastgangKennzahlen = applyLastgangKennzahlen;
