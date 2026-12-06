@@ -2201,3 +2201,60 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Report: Gliederung nach WU § 7 BHO, Textbausteine, PNG-Knöpfe (#21)      */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, R = root.PVCReport;
+    if (!U || !R) return;
+    var fmt = U.fmt, esc = U.esc;
+
+    function setText(id, t) { var e = U.el(id); if (e) e.textContent = t || ''; }
+    function liste(id, arr) { var e = U.el(id); if (e) e.innerHTML = (arr || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join(''); }
+    function kpi(label, value, unit, sub) {
+        return '<div class="pvc-kpi"><div class="k-label">' + esc(label) + '</div><div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + esc(sub) + '</div>' : '') + '</div>';
+    }
+
+    /** Kleiner PNG-Knopf an jedem Diagramm (nicht in der Report-Ansicht, nicht im Druck). */
+    function pngKnoepfe() {
+        var boxen = document.querySelectorAll('.pvc-chart-box');
+        Array.prototype.forEach.call(boxen, function (b) {
+            var c = b.querySelector('canvas');
+            if (!c || !c.id || b.querySelector('.pvc-png-btn')) return;
+            var btn = document.createElement('button');
+            btn.type = 'button'; btn.className = 'pvc-png-btn pvc-no-report'; btn.title = 'Diagramm als PNG speichern'; btn.textContent = 'PNG';
+            btn.addEventListener('click', function () { root.PVC.exportDiagramm(c.id); });
+            b.appendChild(btn);
+        });
+    }
+
+    function render(state, results) {
+        pngKnoepfe();
+        var v = P.getValues(state);
+        var t = R.texte(results, v, state.anlagen);
+        setText('pvc-rep-ausgangslage', t.ausgangslage);
+        setText('pvc-rep-varianten', t.varianten);
+        setText('pvc-rep-zusammenfassung', t.zusammenfassung || 'Noch kein Ergebnis – bitte mindestens eine aktive PV-Teilanlage anlegen.');
+        liste('pvc-rep-risiken', t.risiken);
+        liste('pvc-rep-empfehlung', t.empfehlung);
+        liste('pvc-rep-grenzen', t.grenzen);
+        var meta = U.el('pvc-rep-meta');
+        if (meta) meta.textContent = [v.lg_name || 'Liegenschaft ohne Bezeichnung', v.lg_nummer ? 'Nr. ' + v.lg_nummer : '', 'Regelzone ' + R.regelzone(v),
+            'Stand ' + new Date().toLocaleDateString('de-DE')].filter(Boolean).join(' · ');
+        var k = U.el('pvc-rep-kpis'), w = results.wirtschaft;
+        if (k) {
+            if (!w) { k.innerHTML = ''; return; }
+            var h = w.haupt, L = h.szenarien.likely;
+            k.innerHTML = kpi('Kapitalwert Likely', fmt(L.kapitalwert), '€', h.titel) +
+                kpi('Kapitalwert Worst / Best', fmt(h.szenarien.worst.kapitalwert) + ' / ' + fmt(h.szenarien.best.kapitalwert), '€', '') +
+                kpi('Investgrenze PV', fmt(h.investgrenzeJe100kWp), '€ je 100 kWp', 'netto, Szenario Likely') +
+                kpi('Dynamische Amortisation', L.amortisation === null ? '–' : fmt(L.amortisation, 1), L.amortisation === null ? '' : 'a', '') +
+                kpi('Interner Zinsfuß', L.izf === null ? '–' : fmt(L.izf * 100, 1), L.izf === null ? '' : '%', 'Zinssatz ' + fmt(w.zins * 100, 2) + ' %');
+        }
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);

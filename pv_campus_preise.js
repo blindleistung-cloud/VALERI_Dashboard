@@ -237,7 +237,7 @@
             }
         }
         var out = {
-            modell: fest ? 'fest' : 'spot', spot: spot ? { jahr: spot.jahr, mittelCt: spot.mittelCt, refMittelCt: spot.refMittelCt, faktor: spot.faktor, stundenNegativ: spot.stundenNegativ, quelle: spot.quelle } : null,
+            modell: fest ? 'fest' : 'spot', spot: spot ? { jahr: spot.jahr, mittelCt: spot.mittelCt, refMittelCt: spot.refMittelCt, faktor: spot.faktor, stundenNegativ: spot.stundenNegativ, quelle: spot.quelle, werte: spot.werte } : null,
             vermiedenKWh: vermieden, energieWertEUR: wert / 100, energieWertCt: vermieden > 0 ? wert / vermieden : 0,
             einspeisungKWh: ein, erloesEUR: erloes / 100, erloesCt: ein > 0 ? erloes / ein : 0,
             erloesNachFoerderungEUR: erloesNach / 100, erloesNachFoerderungCt: ein > 0 ? erloesNach / ein : 0,

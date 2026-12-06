@@ -25,6 +25,7 @@
                 <label class="pvc-report-switch">
                     <input type="checkbox" id="pvc-report-toggle" onchange="PVC.toggleReportMode(this.checked)"> Report-Ansicht
                 </label>
+                <button type="button" class="btn-secondary" onclick="PVC.drucken()" title="Report-Ansicht drucken oder als PDF speichern">🖨️ Drucken / PDF</button>
                 <button type="button" class="btn-secondary" onclick="PVC.exportJSON()" title="Eingaben als JSON speichern">⬇️ Export</button>
                 <button type="button" class="btn-secondary" onclick="document.getElementById('pvc-file-import').click()" title="Eingaben aus JSON laden">⬆️ Import</button>
                 <input type="file" id="pvc-file-import" accept=".json,application/json" hidden onchange="PVC.importJSON(event)">
@@ -33,6 +34,23 @@
         </header>
 
         <div id="pvc-status" class="pvc-status" role="status" aria-live="polite"></div>
+
+        <section class="glass-card pvc-report-only" id="pvc-report-kopf">
+            <p class="pvc-report-meta" id="pvc-rep-meta"></p>
+            <h2 class="pvc-kapitel">Zusammenfassung</h2>
+            <div class="narrative-box pvc-narrative" id="pvc-rep-zusammenfassung"></div>
+            <div class="pvc-kpis" id="pvc-rep-kpis"></div>
+            <h4>Gliederung</h4>
+            <ol class="pvc-gliederung">
+                <li>Ausgangslage – Liegenschaft, Lastgang, Netzanschluss und Netzentgelte</li>
+                <li>Varianten – PV-Teilanlagen und Speicher</li>
+                <li>Annahmen – Preise, Abgaben und Preisentwicklung (vollständige Liste mit Kategorie, Quelle und Stand in Anhang A)</li>
+                <li>Ergebnisse – Kapitalwert, Investgrenze, Szenarien, Variantenvergleich</li>
+                <li>Sensitivität – Tornado, Break-even, Knickstellen</li>
+                <li>Risiken</li>
+                <li>Empfehlung</li>
+            </ol>
+        </section>
 
         <section class="glass-card pvc-panel pvc-no-report" id="pvc-stellschrauben">
             <details open>
@@ -56,8 +74,10 @@
             <form id="pvc-form" autocomplete="off" onsubmit="return false;">
 
                 <!-- TAB 1: LIEGENSCHAFT -->
+                <h2 class="pvc-kapitel pvc-report-only">1 Ausgangslage</h2>
+                <p class="pvc-report-only pvc-rep-text" id="pvc-rep-ausgangslage"></p>
                 <div id="tab-liegenschaft" class="tab-content active">
-                    <h3>1. Liegenschaft</h3>
+                    <h3><span class="pvc-tabnr">1. </span>Liegenschaft</h3>
                     <p class="pvc-intro">Stammdaten, Verbrauch und Lastverhalten der Liegenschaft.</p>
 
                     <h4>Stammdaten</h4>
@@ -129,7 +149,7 @@
 
                 <!-- TAB 2: STANDORT & NETZ -->
                 <div id="tab-netz" class="tab-content">
-                    <h3>2. Standort &amp; Netz</h3>
+                    <h3><span class="pvc-tabnr">2. </span>Standort &amp; Netz</h3>
                     <p class="pvc-intro">Netzgebiet (Regelzone), Netzentgelte im Jahresleistungspreissystem, Mittelspannung.</p>
 
                     <h4>Netzgebiet</h4>
@@ -172,8 +192,10 @@
                 </div>
 
                 <!-- TAB 3: ERZEUGUNG -->
+                <h2 class="pvc-kapitel pvc-report-only">2 Varianten</h2>
+                <p class="pvc-report-only pvc-rep-text" id="pvc-rep-varianten"></p>
                 <div id="tab-erzeugung" class="tab-content">
-                    <h3>3. Erzeugung</h3>
+                    <h3><span class="pvc-tabnr">3. </span>Erzeugung</h3>
                     <p class="pvc-intro">Teilanlagen mit eigener Ausrichtung, Ertrag am Referenzstandort Hannover.</p>
 
                     <h4>Teilanlagen</h4>
@@ -235,7 +257,7 @@
 
                 <!-- TAB 4: SPEICHER -->
                 <div id="tab-speicher" class="tab-content">
-                    <h3>4. Speicher</h3>
+                    <h3><span class="pvc-tabnr">4. </span>Speicher</h3>
                     <p class="pvc-intro">Batteriespeicher mit den Strategien Reserve, Peak Shaving und Eigenverbrauch.</p>
                     <div class="pvc-fields" data-param-group="sp.grund"></div>
                     <div id="pvc-sp-inhalt">
@@ -274,8 +296,10 @@
                 </div>
 
                 <!-- TAB 5: PREISE & ABGABEN -->
+                <h2 class="pvc-kapitel pvc-report-only">3 Annahmen</h2>
+                <p class="pvc-report-only pvc-rep-text">Preise, Abgaben und Preisentwicklung. Alle übrigen Werte mit Kategorie (gesetzlich/gegeben, standortgegeben, Annahme, Stellschraube), Quelle und Stand stehen in Anhang A.</p>
                 <div id="tab-preise" class="tab-content">
-                    <h3>5. Preise &amp; Abgaben</h3>
+                    <h3><span class="pvc-tabnr">5. </span>Preise &amp; Abgaben</h3>
                     <p class="pvc-intro">Energiepreise, Einspeiseerlöse, Steuern und Umlagen mit Quelle und Stand.</p>
                     <div class="pvc-fields" data-param-group="preise.jahr"></div>
 
@@ -316,8 +340,9 @@
                 </div>
 
                 <!-- TAB 6: ERGEBNISSE -->
+                <h2 class="pvc-kapitel pvc-report-only">4 Ergebnisse</h2>
                 <div id="tab-ergebnisse" class="tab-content">
-                    <h3>6. Ergebnisse</h3>
+                    <h3 class="pvc-no-report">6. Ergebnisse</h3>
                     <p class="pvc-intro">Zahlungsreihe über die Nutzungsdauer, Kapitalwert, Investgrenze und Szenarien – Preise des Jahres 1 als Basis, nachschüssig abgezinst.</p>
                     <div class="pvc-fields" data-param-group="wi.grund"></div>
                     <div id="pvc-wi-hinweis"></div>
@@ -337,20 +362,26 @@
                     <div id="pvc-wi-szenarien"></div>
                     <h4>Variantenvergleich</h4>
                     <div id="pvc-wi-varianten"></div>
+                    <div class="pvc-btn-row pvc-no-report pvc-export-row">
+                        <button type="button" class="btn-secondary" onclick="PVC.exportZahlungsreihe()" title="Zahlungsreihen Worst/Likely/Best und Variantenvergleich">⬇️ Zahlungsreihe (CSV)</button>
+                        <button type="button" class="btn-secondary" onclick="PVC.exportZeitreihen()" title="Last, PV, Netzbezug, Einspeisung, Speicher und Börsenpreis im ersten Jahr">⬇️ Zeitreihen Jahr 1 (CSV)</button>
+                        <button type="button" class="btn-secondary" onclick="PVC.exportDiagramme()" title="Alle sichtbaren Diagramme dieses Tabs als PNG">🖼️ Diagramme (PNG)</button>
+                    </div>
                     <details class="pvc-param-details">
                         <summary>Ersatz, Rückbau und Szenario-Bandbreiten</summary>
                         <div class="pvc-fields" data-param-group="wi.kosten"></div>
                         <div class="pvc-fields" data-param-group="wi.szenarien"></div>
                     </details>
-                    <details class="pvc-param-details pvc-reihe-box">
+                    <details class="pvc-param-details pvc-reihe-box pvc-report-open">
                         <summary>Zahlungsreihe der Hauptvariante (Likely)</summary>
                         <div id="pvc-wi-reihe"></div>
                     </details>
                 </div>
 
                 <!-- TAB 7: SENSITIVITÄT -->
+                <h2 class="pvc-kapitel pvc-report-only">5 Sensitivität</h2>
                 <div id="tab-sensitivitaet" class="tab-content">
-                    <h3>7. Sensitivität</h3>
+                    <h3 class="pvc-no-report">7. Sensitivität</h3>
                     <p class="pvc-intro">Wie stark hängt das Ergebnis der Hauptvariante an einzelnen Annahmen? Jede Stellschraube wird einzeln verändert, alle übrigen bleiben auf Likely.</p>
                     <div class="pvc-fields" data-param-group="sen.grund"></div>
                     <div id="pvc-sen-hinweis"></div>
@@ -370,8 +401,22 @@
             </form>
         </section>
 
+        <section class="glass-card pvc-report-only" id="pvc-report-schluss">
+            <h2 class="pvc-kapitel">6 Risiken</h2>
+            <ul class="pvc-rep-liste" id="pvc-rep-risiken"></ul>
+            <h2 class="pvc-kapitel">7 Empfehlung</h2>
+            <ul class="pvc-rep-liste" id="pvc-rep-empfehlung"></ul>
+        </section>
+
+        <section class="glass-card full-width" id="pvc-grenzen">
+            <details class="pvc-grenzen-box pvc-report-open">
+                <summary><h3>Grenzen des Modells</h3><span class="pvc-muted">Was der Analysator vereinfacht – bitte bei der Interpretation beachten</span></summary>
+                <ul class="pvc-rep-liste" id="pvc-rep-grenzen"></ul>
+            </details>
+        </section>
+
         <section class="glass-card pvc-report-only" id="pvc-report-annahmen">
-            <h3>Annahmen und Parameter</h3>
+            <h3>Anhang A – Annahmen und Parameter</h3>
             <p class="pvc-intro">Jeder Wert mit Kategorie, Quelle und Stand. Überschriebene oder geänderte Vorgabewerte sind gekennzeichnet.</p>
             <div id="pvc-report-netz"></div>
             <div id="pvc-report-erz"></div>
@@ -388,6 +433,7 @@
     <script src="pv_campus_preise.js"></script>
     <script src="pv_campus_wirtschaft.js"></script>
     <script src="pv_campus_sensitivitaet.js"></script>
+    <script src="pv_campus_report.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>
