@@ -219,3 +219,13 @@ body.report-mode #tab-erzeugung h5, body.report-mode #tab-speicher h5 { color: #
 .pvc-haupt { color: var(--primary-color); }
 body.report-mode .pvc-reihe-box { display: block; }
 body.report-mode .pvc-reihe-box > *:not(summary) { display: block; }
+
+/* Tab 7 – Sensitivität (#20) */
+.pvc-knick { margin: 0.4rem 0 0.8rem 1.2rem; padding: 0; }
+.pvc-knick li { margin: 0.3rem 0; line-height: 1.45; }
+.pvc-knick li.warn { color: var(--warning); }
+.pvc-sen-table .pvc-small { font-size: 0.8rem; color: var(--text-muted); text-align: left !important; max-width: 26rem; }
+#pvc-sen-mc-start { margin-top: 0.6rem; width: auto; padding: 0.6rem 1.4rem; }
+body.report-mode .pvc-knick li.warn { color: #8a5a00; }
+body.report-mode .pvc-sen-table .pvc-small { color: #333; }
+#tab-sensitivitaet h4, #tab-ergebnisse h4 { margin-top: 1.6rem; }

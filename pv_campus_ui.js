@@ -2025,3 +2025,179 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 7 – Sensitivität (#20)                                               */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams;
+    if (!U || !root.PVCSensitivitaet) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var FARBEN = ['#38bdf8', '#f59e0b', '#34d399', '#f87171', '#a78bfa', '#fb7185', '#facc15', '#2dd4bf', '#94a3b8', '#e879f9'];
+    var letzteMC = null;
+
+    function eur(x) { return x === null || x === undefined || !isFinite(x) ? '–' : fmt(x, 0) + ' €'; }
+    function chart(id, cfg) {
+        var c = U.el(id);
+        if (!c || !root.Chart) return;
+        if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update('none'); }
+        else charts[id] = new root.Chart(c.getContext('2d'), cfg);
+    }
+    function zielText(s) { return s.ziel === 'investgrenze' ? 'Investgrenze PV je 100 kWp' : 'Kapitalwert'; }
+    function spanneText(b) { return b.art === 'pp' ? '± ' + fmt(b.delta, 2) + ' Pp.' : '± ' + fmt(b.delta) + ' %'; }
+    function knickMarke(k) { return (k.grenze2500 ? ' ⚑ 2.500 h' : '') + (k.grenze1GWh ? ' ⚑ 1 GWh' : ''); }
+
+    function knickHTML(s, results) {
+        var k = s.knick, n = [];
+        var h = function (x) { return fmt(x) + ' h'; }, mwh = function (x) { return fmt(x / 1000) + ' MWh'; };
+        n.push('<li>Benutzungsdauer ohne Anlage <b>' + h(k.ohne.benutzungsdauerH) + '</b>, mit ' + esc(s.variante) + ' im Jahr 1 <b>' + h(k.jahr1.benutzungsdauerH) + '</b> (' +
+            (k.jahr1.stufe === 'ab' ? 'Tarif ab' : 'Tarif unter') + ' ' + fmt(k.grenzeH) + ' h, Abstand ' + (k.abstandH >= 0 ? '+' : '') + fmt(k.abstandHRel * 100, 1) + ' %).</li>');
+        if (k.tarifwechselDurchAnlage) n.push('<li class="warn">Die Anlage verschiebt die Benutzungsdauer über die 2.500-h-Grenze. Die Netzentgeltkurve hat dort einen <b>Knick, keinen Sprung</b>: Beide Tarife kosten an der Grenze fast gleich viel, aber darunter ist jede eingesparte kWh mehr und jedes eingesparte kW weniger wert.</li>');
+        else if (k.nahe2500) n.push('<li class="warn">Die Benutzungsdauer liegt weniger als 10 % neben der 2.500-h-Grenze. Kleine Änderungen bei Eigenverbrauch, Ertrag oder Spitze verschieben die Bewertung (Knick, kein Sprung).</li>');
+        if (k.wechselJahrH) n.push('<li>Durch die Degradation wechselt die Tarifstufe im <b>Jahr ' + fmt(k.wechselJahrH) + '</b> (Jahr ' + fmt(results.wirtschaft.laufzeit) + ': ' + h(k.jahrT.benutzungsdauerH) + ').</li>');
+        if (k.staffelgrenzeKWh) {
+            n.push('<li>Netzbezug Jahr 1 <b>' + mwh(k.jahr1.netzbezugKWh) + '</b> – Staffelgrenze des Aufschlags für besondere Netznutzung ' + mwh(k.staffelgrenzeKWh) +
+                ' (darunter Kategorie A, darüber B; eingesparte kWh zum Grenzsatz).</li>');
+            if (k.kategoriewechselDurchAnlage) n.push('<li class="warn">Die Anlage senkt den Netzbezug unter 1 GWh: Ab hier gilt für jede weitere eingesparte kWh der höhere Satz der Kategorie A.</li>');
+            else if (k.nahe1GWh) n.push('<li class="warn">Der Netzbezug liegt weniger als 10 % neben der 1-GWh-Grenze: Ändert sich der Eigenverbrauch, ändert sich der Grenzsatz der Umlage.</li>');
+            if (k.wechselJahr1GWh) n.push('<li>Durch die Degradation wechselt die Umlagen-Kategorie im <b>Jahr ' + fmt(k.wechselJahr1GWh) + '</b>.</li>');
+        }
+        var betroffen = s.tornado.balken.filter(function (b) { return b.knick.grenze2500 || b.knick.grenze1GWh; });
+        if (betroffen.length) n.push('<li>Im Tornado überschreiten diese Stellschrauben eine Knickstelle: ' + betroffen.map(function (b) { return '<b>' + esc(b.label) + '</b>' + knickMarke(b.knick); }).join(', ') +
+            '. Ihre Wirkung ist deshalb nach oben und unten nicht symmetrisch.</li>');
+        return '<ul class="pvc-knick">' + n.join('') + '</ul>';
+    }
+
+    function breakEvenHTML(s) {
+        var zeilen = s.breakEven.map(function (b) {
+            var dig = b.unit === 'ct/kWh' || b.unit === '%/a' ? 2 : b.unit === '€' ? 0 : 1;
+            var f = function (x) { return x === null || x === undefined ? '–' : (b.unit === '€' ? eur(x) : fmt(x, dig) + ' ' + esc(b.unit)); };
+            var be;
+            if (b.wert !== null && b.wert !== undefined) be = f(b.wert);
+            else be = b.lage === 'immer_positiv' ? 'immer positiv' : 'nicht erreichbar';
+            var abst = b.wert !== null && b.wert !== undefined && b.basis ? (b.wert - b.basis) / Math.abs(b.basis) * 100 : null;
+            if (b.unit === '%/a' && b.wert !== null && b.wert !== undefined) abst = null;
+            var abstText = abst === null ? (b.unit === '%/a' && b.wert !== null && b.wert !== undefined ? (b.wert - b.basis >= 0 ? '+' : '') + fmt(b.wert - b.basis, 2) + ' Pp.' : '–') : (abst >= 0 ? '+' : '') + fmt(abst, 1) + ' %';
+            return '<tr><td>' + esc(b.label) + '</td><td class="num">' + f(b.basis) + '</td><td class="num"><b>' + be + '</b></td><td class="num">' + abstText + '</td><td class="pvc-small">' + esc(b.hinweis) + '</td></tr>';
+        }).join('');
+        return '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table pvc-sen-table"><thead><tr><th>Stellschraube</th><th class="num">Likely</th><th class="num">Break-even (Kapitalwert = 0)</th><th class="num">Abstand</th><th>Erläuterung</th></tr></thead><tbody>' +
+            zeilen + '</tbody></table></div><p class="pvc-chart-caption">Je Zeile wird nur diese Stellschraube verändert. „Immer positiv“: Der Kapitalwert bleibt im ganzen Suchbereich positiv (z. B. auch ganz ohne Netzentgelt-Vorteil).</p>';
+    }
+
+    function mcHTML(mc) {
+        if (!mc) return '';
+        var s = mc.scenarios;
+        var zeilen = [
+            ['Investition', 'invest', function (x) { return eur(x); }],
+            ['Jahresvorteil Jahr 1 (kalibriert)', 'savings', function (x) { return eur(x) + '/a'; }],
+            ['Steigerung des Vorteils', 'p_inc', function (x) { return fmt(x, 2) + ' %/a'; }],
+            ['Betriebskosten Jahr 1', 'ops_cost', function (x) { return eur(x) + '/a'; }],
+            ['Steigerung Betrieb', 's_inc', function (x) { return fmt(x, 2) + ' %/a'; }],
+            ['Zinssatz', 'req', function (x) { return fmt(x, 2) + ' %/a'; }]
+        ].map(function (z) {
+            var w = [s.worst[z[1]], s.likely[z[1]], s.best[z[1]]];
+            return '<tr><td>' + z[0] + '</td><td class="num">' + z[2](Math.min.apply(null, w)) + '</td><td class="num">' + z[2](s.likely[z[1]]) + '</td><td class="num">' + z[2](Math.max.apply(null, w)) + '</td></tr>';
+        }).join('');
+        return '<p>Die Szenarien Worst, Likely und Best der Hauptvariante werden als Dreiecksverteilungen an die <b>Monte-Carlo-Simulation</b> des Dashboards übergeben (gemeinsamer Barwert-Kern). ' +
+            'Ergebnis: Verteilung des Kapitalwerts und Wahrscheinlichkeit für einen positiven Kapitalwert.</p>' +
+            '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table pvc-sen-table"><thead><tr><th>Dreiecksverteilung</th><th class="num">Minimum</th><th class="num">Modus (Likely)</th><th class="num">Maximum</th></tr></thead><tbody>' + zeilen + '</tbody></table></div>' +
+            '<p class="pvc-chart-caption">' + esc(mc.hinweis) + '</p>' +
+            '<button type="button" class="btn-primary pvc-no-report" id="pvc-sen-mc-start">▶ An die Monte-Carlo-Simulation übergeben</button>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-sen-narrativ');
+        if (!box) return;
+        var s = results.sensitivitaet, v = P.getValues(state);
+        var hin = U.el('pvc-sen-hinweis');
+        if (!s) {
+            ['pvc-sen-narrativ', 'pvc-sen-knick', 'pvc-sen-breakeven', 'pvc-sen-mc', 'pvc-sen-tornado-caption'].forEach(function (id) { var e = U.el(id); if (e) e.innerHTML = ''; });
+            if (hin) hin.innerHTML = '<div class="pvc-note warn">Die Sensitivität erscheint, sobald die Wirtschaftlichkeit (Tab 6) berechnet ist.</div>';
+            return;
+        }
+        var notes = [];
+        if (results.netz && !v.netz_vnb_werte) notes.push(['warn', 'Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.']);
+        if (results.lastprofil.quelle !== 'lastgang') notes.push(['warn', 'Gerechnet mit dem synthetischen Lastprofil – Eigenverbrauch, Benutzungsdauer und Knickstellen sind erst mit dem gemessenen ¼-h-Lastgang belastbar.']);
+        if (hin) hin.innerHTML = notes.map(function (n) { return '<div class="pvc-note ' + n[0] + '">' + esc(n[1]) + '</div>'; }).join('');
+
+        var T = s.tornado, zt = zielText(s), einheit = s.ziel === 'investgrenze' ? '€ je 100 kWp' : '€';
+        // Tornado: schwebende Balken um den Basiswert
+        var labels = T.balken.map(function (b) { return b.label + ' ' + spanneText(b) + knickMarke(b.knick); });
+        var o = U.chartOptions({ unit: '€' });
+        o.indexAxis = 'y';
+        o.interaction = { mode: 'nearest', intersect: true };
+        o.scales.x.ticks.callback = function (x) { return fmt(x); };
+        o.scales.x.ticks.maxTicksLimit = 8;
+        o.scales.x.grid = { display: true, color: o.scales.y.grid.color };
+        o.scales.x.title = { display: true, text: zt + ' [' + einheit + ']', color: o.scales.y.ticks.color };
+        o.scales.y = { ticks: { color: o.scales.y.ticks.color, autoSkip: false }, grid: { display: false }, stacked: true };
+        o.scales.x.stacked = false;
+        o.scales.x.beginAtZero = false;
+        o.scales.x.grace = '5%';
+        o.plugins.tooltip.callbacks.label = function (c) { return c.dataset.label + ': ' + fmt(c.raw[1]) + ' ' + einheit + ' (Basis ' + fmt(T.basis) + ')'; };
+        chart('pvc-sen-tornado', {
+            type: 'bar', options: o,
+            data: {
+                labels: labels, datasets: [
+                    { label: 'Stellschraube niedriger', data: T.balken.map(function (b) { return [T.basis, b.niedrig.wert]; }), backgroundColor: 'rgba(56,189,248,0.75)', grouped: false },
+                    { label: 'Stellschraube höher', data: T.balken.map(function (b) { return [T.basis, b.hoch.wert]; }), backgroundColor: 'rgba(245,158,11,0.75)', grouped: false }
+                ]
+            }
+        });
+        var cap = U.el('pvc-sen-tornado-caption');
+        if (cap) cap.innerHTML = esc(zt) + ' der Hauptvariante „' + esc(s.variante) + '“ (Likely ' + fmt(T.basis) + ' ' + esc(einheit) + '), sortiert nach Einfluss. ' +
+            'Blau: Stellschraube um die Spannweite gesenkt, orange: erhöht. ⚑ = Knickstelle (2.500 h bzw. 1 GWh) wird überschritten.' +
+            (s.ziel === 'investgrenze' ? ' Die PV-Investition selbst verändert die Investgrenze nicht und fehlt daher.' : '');
+
+        // Narrativ
+        var b0 = T.balken[0], b1 = T.balken[1];
+        var be = s.breakEven.filter(function (x) { return x.key === 'energie'; })[0];
+        var t = 'Am stärksten wirkt <b>' + esc(b0.label) + '</b> (' + spanneText(b0) + '): ' + esc(zt) + ' zwischen ' + fmt(Math.min(b0.niedrig.wert, b0.hoch.wert)) + ' und ' + fmt(Math.max(b0.niedrig.wert, b0.hoch.wert)) + ' ' + esc(einheit) + '.';
+        if (b1) t += ' Danach folgt <b>' + esc(b1.label) + '</b> mit einer Spannweite von ' + fmt(b1.spanne) + ' ' + esc(einheit) + '.';
+        if (be && be.wert !== null && be.wert !== undefined) t += ' Die Hauptvariante rechnet sich ab einem <b>Energiepreis von ' + fmt(be.wert, 2) + ' ct/kWh</b> im ersten Jahr (Likely ' + fmt(be.basis, 2) + ' ct/kWh).';
+        else if (be) t += be.lage === 'immer_positiv' ? ' Der Kapitalwert bleibt auch ohne Energiepreisvorteil positiv.' : ' Auch ein sehr hoher Energiepreis macht den Kapitalwert nicht positiv.';
+        if (s.knick.tarifwechselDurchAnlage || s.knick.nahe2500) t += ' Achtung: Die Benutzungsdauer liegt an der 2.500-h-Grenze – hier knickt die Netzentgeltkurve.';
+        box.innerHTML = t;
+
+        U.el('pvc-sen-knick').innerHTML = knickHTML(s, results);
+        U.el('pvc-sen-breakeven').innerHTML = breakEvenHTML(s);
+
+        // Spinne
+        var SP = s.spinne;
+        var os = U.chartOptions({ unit: einheit, xTitle: 'Veränderung der Stellschraube [%]', yTitle: zt + ' [' + einheit + ']' });
+        os.scales.y.beginAtZero = false;
+        os.scales.x.type = 'linear';
+        os.scales.x.ticks.callback = function (x) { return (x > 0 ? '+' : '') + fmt(x) + ' %'; };
+        os.scales.x.ticks.stepSize = 10;
+        os.interaction = { mode: 'nearest', intersect: false };
+        os.plugins.tooltip.callbacks.label = function (c) { var p = c.raw; return c.dataset.label + ' ' + (p.x > 0 ? '+' : '') + fmt(p.x) + ' %: ' + fmt(p.y) + ' ' + einheit + (p.knick ? knickMarke(p.knick) : ''); };
+        chart('pvc-sen-spinne', {
+            type: 'line', options: os,
+            data: {
+                datasets: SP.reihen.map(function (r, i) {
+                    return {
+                        label: r.label, borderColor: FARBEN[i % FARBEN.length], backgroundColor: FARBEN[i % FARBEN.length], fill: false, borderWidth: 2,
+                        data: r.punkte.map(function (p) { return { x: p.x, y: p.wert, knick: p.knick }; }),
+                        pointStyle: r.punkte.map(function (p) { return p.knick.grenze2500 || p.knick.grenze1GWh ? 'triangle' : 'circle'; }),
+                        pointRadius: r.punkte.map(function (p) { return p.knick.grenze2500 || p.knick.grenze1GWh ? 5 : 2; })
+                    };
+                })
+            }
+        });
+
+        // Monte Carlo
+        letzteMC = s.mc;
+        var mcBox = U.el('pvc-sen-mc');
+        mcBox.innerHTML = mcHTML(s.mc);
+        var btn = U.el('pvc-sen-mc-start');
+        if (btn) btn.addEventListener('click', function () {
+            if (!letzteMC) return;
+            try { root.localStorage.setItem('valeri_mc_pvc', JSON.stringify(letzteMC)); } catch (e) { return; }
+            root.open('monte-carlo.html?quelle=pv-campus', '_blank');
+        });
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);

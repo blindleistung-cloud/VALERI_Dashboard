@@ -245,13 +245,13 @@
         var v = a.v, T = Math.round(Number(v.wi_laufzeit)) || 25;
         var ersatz = [], ende = Number(v.wi_rueckbau) * a.kWp;
         var wrJ = Math.round(Number(v.wi_wr_jahr));
-        if (wrJ > 0 && wrJ < T && Number(v.wi_wr_ersatz) > 0) ersatz.push({ jahr: wrJ, eur: a.investPV * Number(v.wi_wr_ersatz) / 100 });
-        var invest = a.investPV, betrieb = a.betriebPV;
+        if (wrJ > 0 && wrJ < T && Number(v.wi_wr_ersatz) > 0) ersatz.push({ jahr: wrJ, eur: a.investPV * Number(v.wi_wr_ersatz) / 100, art: 'wr' });
+        var invest = a.investPV, betrieb = a.betriebPV, rwSp = 0;
         if (a.speicher) {
             var se = speicherErsatz(a.speicher, T);
             invest += a.speicher.investEUR; betrieb += a.speicher.betriebEURa;
-            ersatz = ersatz.concat(se.ersatz);
-            ende -= se.restwertEUR;
+            ersatz = ersatz.concat(se.ersatz.map(function (e) { return { jahr: e.jahr, eur: e.eur, art: 'speicher' }; }));
+            ende -= se.restwertEUR; rwSp = se.restwertEUR;
         }
         return {
             T: T, r: zinssatz(v), jahr: a.phys, ohne: a.ohne, tarif: a.tarif, umlagen: a.umlagen,
@@ -259,7 +259,8 @@
             foerderdauer: v.pr_verguetung === 'marktpraemie' ? Number(v.pr_foerderdauer) : 0,
             st: { energie: Number(v.pr_st_energie) / 100, netz: Number(v.pr_st_netz) / 100, umlagen: Number(v.pr_st_umlagen) / 100, betrieb: Number(v.pr_st_betrieb) / 100 },
             brutto: root.PVCPreise ? root.PVCPreise.bruttoFaktor(v) : 1,
-            investEUR: invest, investPVEUR: a.investPV, betriebEURa: betrieb, ersatz: ersatz, endeEUR: ende, kWp: a.kWp
+            investEUR: invest, investPVEUR: a.investPV, betriebEURa: betrieb, ersatz: ersatz, endeEUR: ende, kWp: a.kWp,
+            investSpEUR: a.speicher ? a.speicher.investEUR : 0, betriebSpEURa: a.speicher ? a.speicher.betriebEURa : 0, restwertSpEUR: rwSp
         };
     }
 
@@ -276,10 +277,30 @@
             st: { energie: m.st.energie + dSt, netz: m.st.netz + dSt, umlagen: m.st.umlagen + dSt, betrieb: m.st.betrieb - dSt },
             investEUR: m.investEUR * (1 + g('invest') / 100),
             betriebEURa: m.betriebEURa * (1 + g('betrieb') / 100),
-            ersatz: m.ersatz.map(function (e) { return { jahr: e.jahr, eur: e.eur * (1 + g('invest') / 100) }; }),
+            ersatz: m.ersatz.map(function (e) { return { jahr: e.jahr, eur: e.eur * (1 + g('invest') / 100), art: e.art }; }),
             netzFaktor: 1 + g('netz') / 100,
             jahr: function (t) { return basisJahr(t, sk); }
         });
+    }
+
+    /**
+     * Skalen für einen um den Faktor f veränderten PV-Ertrag: Bilanz Jahr 1 mit
+     * skalierter Erzeugung neu gerechnet, Verhältnis zu den Basiswerten
+     * (Eigenverbrauch, Einspeisung, Spitze). Für Szenarien und Sensitivität.
+     */
+    function ertragSkala(res, v, f) {
+        if (Math.abs(f - 1) < 1e-9) return {};
+        var M = root.PVCMath, prof = res.lastprofil;
+        var grenze = M.einspeisegrenzeKW(v, res.erzeugung.kWp);
+        var pvF = res.erzeugung.stunden.map(function (x) { return x * f; });
+        var b = M.energiebilanz(prof.werte, prof.schrittH, pvF, grenze);
+        var b0 = res.bilanz;
+        return {
+            ev: b0.eigenverbrauchKWh > 0 ? b.eigenverbrauchKWh / b0.eigenverbrauchKWh : 1,
+            ein: b0.einspeisungKWh > 0 ? b.einspeisungKWh / b0.einspeisungKWh : 1,
+            peak: b0.spitzeNachherKW > 0 ? b.spitzeNachherKW / b0.spitzeNachherKW : 1,
+            erz: f
+        };
     }
 
     /**
@@ -302,17 +323,7 @@
         // Ertrags-Szenarien: Bilanz Jahr 1 mit skalierter Erzeugung neu rechnen → Verhältnisse
         var skalen = {};
         ['worst', 'best'].forEach(function (n) {
-            var f = 1 + (Number(v['wi_sz_ertrag' + (n === 'worst' ? '_w' : '_b')]) || 0) / 100;
-            if (Math.abs(f - 1) < 1e-9) { skalen[n] = {}; return; }
-            var pvF = res.erzeugung.stunden.map(function (x) { return x * f; });
-            var b = M.energiebilanz(prof.werte, prof.schrittH, pvF, grenze);
-            var b0 = res.bilanz;
-            skalen[n] = {
-                ev: b0.eigenverbrauchKWh > 0 ? b.eigenverbrauchKWh / b0.eigenverbrauchKWh : 1,
-                ein: b0.einspeisungKWh > 0 ? b.einspeisungKWh / b0.einspeisungKWh : 1,
-                peak: b0.spitzeNachherKW > 0 ? b.spitzeNachherKW / b0.spitzeNachherKW : 1,
-                erz: f
-            };
+            skalen[n] = ertragSkala(res, v, 1 + (Number(v['wi_sz_ertrag' + (n === 'worst' ? '_w' : '_b')]) || 0) / 100);
         });
         if (res.speicher && res.speicher.peakRisiko) skalen.worst = Object.assign({}, skalen.worst, { peakAusfall: true });
 
@@ -369,7 +380,7 @@
         }
         var haupt = v.pr_einspeise_art === 'voll' ? 'voll' : res.speicher ? 'speicher' : 'pv';
         var h = varianten.filter(function (x) { return x.id === haupt; })[0];
-        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto };
+        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto, skalen: skalen };
         // Mehrwert des Speichers gegenüber nur PV
         var vp = varianten.filter(function (x) { return x.id === 'pv'; })[0], vs = varianten.filter(function (x) { return x.id === 'speicher'; })[0];
         if (vp && vs) {
@@ -390,6 +401,7 @@
         zahlungsreihe: zahlungsreihe,
         modell: modell,
         szenario: szenario,
+        ertragSkala: ertragSkala,
         speicherErsatz: speicherErsatz,
         physikPV: physikPV,
         auswertung: auswertung

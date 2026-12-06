@@ -351,7 +351,21 @@
                 <!-- TAB 7: SENSITIVITÄT -->
                 <div id="tab-sensitivitaet" class="tab-content">
                     <h3>7. Sensitivität</h3>
-                    <div class="pvc-placeholder">Sensitivitätsanalyse folgt (#20).</div>
+                    <p class="pvc-intro">Wie stark hängt das Ergebnis der Hauptvariante an einzelnen Annahmen? Jede Stellschraube wird einzeln verändert, alle übrigen bleiben auf Likely.</p>
+                    <div class="pvc-fields" data-param-group="sen.grund"></div>
+                    <div id="pvc-sen-hinweis"></div>
+                    <div class="pvc-chart-box tall"><canvas id="pvc-sen-tornado"></canvas></div>
+                    <p class="pvc-chart-caption" id="pvc-sen-tornado-caption"></p>
+                    <div class="narrative-box pvc-narrative" id="pvc-sen-narrativ"></div>
+                    <h4>Knickstellen</h4>
+                    <div id="pvc-sen-knick"></div>
+                    <h4>Break-even-Werte</h4>
+                    <div id="pvc-sen-breakeven"></div>
+                    <h4>Spinnendiagramm</h4>
+                    <div class="pvc-chart-box"><canvas id="pvc-sen-spinne"></canvas></div>
+                    <p class="pvc-chart-caption">Zielgröße bei −30 % bis +30 % je Stellschraube. Dreiecke markieren Punkte, an denen die Tarifstufe (2.500 h) oder die Umlagen-Kategorie (1 GWh) in mindestens einem Jahr wechselt – dort knickt die Kurve. Der Eigenverbrauch kann höchstens bis zur gesamten Erzeugung steigen.</p>
+                    <h4>Monte-Carlo-Simulation</h4>
+                    <div id="pvc-sen-mc"></div>
                 </div>
             </form>
         </section>
@@ -373,6 +387,7 @@
     <script src="pv_campus_speicher.js"></script>
     <script src="pv_campus_preise.js"></script>
     <script src="pv_campus_wirtschaft.js"></script>
+    <script src="pv_campus_sensitivitaet.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>

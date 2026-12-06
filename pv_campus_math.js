@@ -526,6 +526,10 @@
                 cache: context && context.cache, profKey: prof === (cacheE && cacheE.lg) ? cacheE.lgKey : (cacheE && cacheE.synthKey)
             });
         }
+        // Sensitivität (#20): Tornado, Spinne, Break-even, Knickstellen, Übergabe an Monte Carlo
+        if (root.PVCSensitivitaet && out.wirtschaft) {
+            out.sensitivitaet = root.PVCSensitivitaet.auswertung(out, v, { cache: context && context.cache });
+        }
         // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
         if (out.netz) {
             var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];

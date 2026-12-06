@@ -44,6 +44,12 @@
         .mc-metric-value.positive { color: #4ade80; }
         .mc-metric-value.negative { color: #f87171; }
         
+        #mc-quelle { margin-bottom: 1.5rem; padding: 1rem 1.2rem; border-left: 3px solid #38bdf8; background: rgba(56, 189, 248, 0.08); border-radius: 8px; }
+        #mc-quelle p { margin: 0.3rem 0; }
+        .mc-vert { width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.9rem; }
+        .mc-vert th, .mc-vert td { padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--glass-border); text-align: right; }
+        .mc-vert th:first-child, .mc-vert td:first-child { text-align: left; }
+        .mc-hinweis { font-size: 0.8rem; color: var(--text-muted); }
         .chart-container-mc {
             position: relative;
             height: 400px;
@@ -63,12 +69,13 @@
 
     <main class="container">
         <header style="text-align: center; position: relative;">
-            <button class="btn-secondary" onclick="window.location.href='index.html'" style="position: absolute; left: 0; top: 0;">&larr; Zurück</button>
+            <button class="btn-secondary" id="mc-zurueck" onclick="window.location.href='index.html'" style="position: absolute; left: 0; top: 0;">&larr; Zurück</button>
             <h1>Monte Carlo Simulation</h1>
             <p class="subtitle">Probabilistische NPV-Analyse via iterativer Szenarien (MVP)</p>
         </header>
 
         <section class="glass-card full-width">
+            <div id="mc-quelle" style="display: none;"></div>
             <h2>Simulationseinstellungen</h2>
             <div class="mc-controls">
                 <div class="form-group" style="margin-bottom: 0;">

@@ -37,6 +37,7 @@ Alle Seiten binden den gemeinsamen Barwert-Kern `valeri_core.js` als klassisches
   - `t-1` – *Jahr 1 zum Basispreis*: Preis<sub>t</sub> = P<sub>0</sub> · (1 + i)<sup>t−1</sup>. Entspricht den gängigen Vorlagen für Wirtschaftlichkeitsuntersuchungen (WU nach § 7 BHO); der PV-Campus Analysator verwendet diese Konvention.
   
   Die Konvention gilt für Energiepreis, Betriebskosten und sonstige Erträge gleichermaßen und wird in den gespeicherten Eingaben (`escalationMode`) mitgeführt, auch für die Monte-Carlo-Simulation.
+- **Monte-Carlo-Simulation aus dem PV-Campus Analysator:** Tab 7 legt die Szenarien Worst/Likely/Best der Hauptvariante unter dem `localStorage`-Key `valeri_mc_pvc` ab und öffnet `monte-carlo.html?quelle=pv-campus`. Ohne diesen Parameter rechnet die Seite wie bisher mit den Eingaben der Startseite (`valeri_inputs`). Übergeben wird ein Jahresvorteil in €/a mit konstanter Steigerung (`basePrice` 1, Konvention `t-1`); sein Niveau ist je Szenario so kalibriert, dass `npvStream` den Kapitalwert des Analysators exakt trifft.
 - **Dynamische Amortisation:** erstes Jahr, in dem der kumulierte Barwert ≥ 0 ist, linear innerhalb des Jahres interpoliert.
 
 ## Tests
