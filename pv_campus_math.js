@@ -586,6 +586,21 @@
         return out;
     }
 
+    /**
+     * Was im Ergebnis fehlt und warum – für die Rechenstand-Leiste.
+     * @returns {string[]} leere Liste = vollständig
+     */
+    function rechenluecken(r) {
+        r = r || {};
+        var out = [];
+        if (r.lastprofil && !r.lastprofil.ok) out.push('Lastprofil (Tab 1) ungültig' + (r.lastprofil.hinweise && r.lastprofil.hinweise.length ? ' – ' + r.lastprofil.hinweise[0] : ''));
+        if (!r.erzeugung || !r.erzeugung.anlagen || !r.erzeugung.anlagen.length) out.push('keine aktive PV-Teilanlage (Tab 3)');
+        if (!r.netz) out.push('Netzentgelte unvollständig (Tab 2)');
+        if (!r.bilanz) out.push('Energiebilanz fehlt');
+        if (!r.wirtschaft) out.push('Wirtschaftlichkeit fehlt');
+        return out;
+    }
+
     var api = {
         GRENZE_BENUTZUNGSDAUER_H: GRENZE_BENUTZUNGSDAUER_H,
         STUNDEN_JAHR: STUNDEN_JAHR,
@@ -609,7 +624,8 @@
         bilanzImJahr: bilanzImJahr,
         computeAll: computeAll,
         eckwerte: eckwerte,
-        eckwerteVergleich: eckwerteVergleich
+        eckwerteVergleich: eckwerteVergleich,
+        rechenluecken: rechenluecken
     };
 
     root.PVCMath = api;

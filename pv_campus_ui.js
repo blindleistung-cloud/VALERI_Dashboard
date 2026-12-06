@@ -302,8 +302,32 @@
     /** Wird nach jeder Neuberechnung aufgerufen; Module hängen sich über renderers an. */
     function render(state, results) {
         renderParamTables(state);
+        zyklus++;
         root.PVCUI.renderers.forEach(function (fn) {
             try { fn(state, results); } catch (e) { console.error(e); }
+        });
+        veralteteDiagramme();
+    }
+
+    /*
+     * Sicherheitsnetz gegen veraltete Diagramme: Jedes Diagramm, das in einem
+     * Durchlauf nicht neu gezeichnet wurde (z. B. weil Lastprofil oder Teilanlage
+     * fehlen und der Renderer früh aussteigt), wird ausgegraut und als
+     * „keine aktuellen Daten“ gekennzeichnet, statt still den alten Stand zu zeigen.
+     */
+    var zyklus = 0, pluginDa = false;
+    function veralteteDiagramme() {
+        var C = root.Chart;
+        if (!C || !C.instances || typeof document === 'undefined') return;
+        if (!pluginDa && C.register) {
+            C.register({ id: 'pvcAktuell', afterUpdate: function (ch) { ch.$pvcZyklus = zyklus; } });
+            pluginDa = true;
+            Object.keys(C.instances).forEach(function (k) { C.instances[k].$pvcZyklus = zyklus; });   // vor dem Plugin entstanden
+            return;
+        }
+        Object.keys(C.instances).forEach(function (k) {
+            var ch = C.instances[k], box = ch.canvas && ch.canvas.closest && ch.canvas.closest('.pvc-chart-box');
+            if (box) box.classList.toggle('pvc-veraltet', ch.$pvcZyklus !== zyklus);
         });
     }
 
@@ -1275,7 +1299,11 @@
         var b = results.bilanz, prof = results.lastprofil;
         if (!b) {
             leeren();
-            box.innerHTML = '<div class="pvc-note" style="grid-column:1/-1">Für die Energiebilanz werden ein gültiges Lastprofil (Tab 1) und mindestens eine aktive Teilanlage benötigt.</div>';
+            var grund = [];
+            if (!prof || !prof.ok) grund.push('Das Lastprofil aus Tab 1 ist ungültig' + (prof && prof.hinweise && prof.hinweise.length ? ': ' + prof.hinweise.join(' ') : '.'));
+            if (!results.erzeugung || !results.erzeugung.anlagen.length) grund.push('Es ist keine aktive PV-Teilanlage vorhanden.');
+            box.innerHTML = '<div class="pvc-note danger" style="grid-column:1/-1"><b>Energiebilanz nicht berechnet.</b> ' + esc(grund.join(' ') || 'Lastprofil (Tab 1) oder aktive Teilanlage fehlt.') +
+                ' Die Diagramme dieses Abschnitts zeigen deshalb keine aktuellen Daten.</div>';
             return;
         }
         var lgK = results.liegenschaft, v = results.netz && results.netz.vergleich;
@@ -2341,8 +2369,11 @@
         U.el('pvc-rs-werte').innerHTML = neu.filter(function (x) { return x.wert !== null; }).map(function (x) {
             return '<span class="pvc-rs-wert">' + esc(x.label) + ' <b>' + esc(fmt(x.wert, x.nachkomma)) + ' ' + esc(x.einheit) + '</b>' + deltaText(x, vgl[x.id]) + '</span>';
         }).join('');
-        U.el('pvc-rs-status').textContent = '✓ Berechnet ' + uhrzeit(rs.zeit) +
-            (vorher ? (anzahl ? ' – ' + anzahl + (anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' geändert' : ' – Eckwerte unverändert') : '');
+        var luecken = M.rechenluecken ? M.rechenluecken(results) : [];
+        U.el('pvc-rs-status').textContent = (luecken.length ? '⚠ Berechnet ' : '✓ Berechnet ') + uhrzeit(rs.zeit) +
+            (vorher ? (anzahl ? ' – ' + anzahl + (anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' geändert' : ' – Eckwerte unverändert') : '') +
+            (luecken.length ? ' – unvollständig: ' + luecken.join(' · ') : '');
+        box.classList.toggle('unvollstaendig', luecken.length > 0);
         box.classList.remove('ausstehend');
         if (vorher) { box.classList.remove('blitz'); void box.offsetWidth; box.classList.add('blitz'); }
         vorher = neu;

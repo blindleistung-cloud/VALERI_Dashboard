@@ -60,3 +60,20 @@ test('Eckwerte: Änderung zählt erst in der angezeigten Genauigkeit; fehlende W
     assert.deepStrictEqual(Array.from(leer, x => x.id), ['kwp', 'ertrag', 'ev', 'kw', 'grenze']);
     assert.ok(leer.every(x => x.wert === null));
 });
+
+test('Ungültiges Lastprofil: Bilanz und Wirtschaftlichkeit fehlen, Rechenlücken nennen den Grund', () => {
+    const { PVC, PVCParams: P, PVCMath: M } = loadPVC({}, PVF);
+    const s = PVC.createDefaultState();
+    assert.deepStrictEqual(Array.from(M.rechenluecken(M.computeAll(s, { cache: {} }))), [], 'Ausgangszustand vollständig');
+    P.setValue(s, 'lg_verbrauch', 100000);                                   // < Grundlast 140 kW × 8.760 h
+    const r = M.computeAll(s, { cache: {} });
+    assert.strictEqual(r.lastprofil.ok, false);
+    assert.ok(!r.bilanz && !r.wirtschaft);
+    const l = M.rechenluecken(r);
+    assert.match(l[0], /Lastprofil \(Tab 1\) ungültig – Der Jahresverbrauch ist kleiner als Grundlast/);
+    assert.ok(l.includes('Energiebilanz fehlt') && l.includes('Wirtschaftlichkeit fehlt'));
+    // Eckwerte: PV-Werte bleiben, Bilanz- und Wirtschaftswerte sind null (werden nicht als alter Stand gezeigt)
+    const e = M.eckwerte(r);
+    assert.ok(e.find(x => x.id === 'kwp').wert > 0);
+    for (const k of ['ev', 'kw', 'grenze']) assert.strictEqual(e.find(x => x.id === k).wert, null, k);
+});

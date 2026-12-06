@@ -44,7 +44,9 @@
 .pvc-rechenstand.ausstehend { border-left-color: var(--warning); }
 .pvc-rechenstand.blitz { animation: pvc-rs-blitz 1.2s ease-out; }
 @keyframes pvc-rs-blitz { 0% { background: rgba(74, 222, 128, 0.28); } 100% { background: rgba(15, 23, 42, 0.92); } }
-.pvc-rs-status { font-weight: 600; color: var(--success); white-space: nowrap; }
+.pvc-rs-status { font-weight: 600; color: var(--success); }
+.pvc-rechenstand.unvollstaendig { border-left-color: #f87171; }
+.pvc-rechenstand.unvollstaendig .pvc-rs-status { color: #f87171; }
 .pvc-rechenstand.ausstehend .pvc-rs-status { color: var(--warning); }
 .pvc-rs-werte { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; color: var(--text-muted); }
 .pvc-rs-wert b { color: var(--text-main, #f8fafc); font-weight: 600; }
@@ -161,6 +163,14 @@ body.report-mode .pvc-note { color: #000; }
 .pvc-narrative { background: rgba(16, 185, 129, 0.1); border-left: 4px solid #10b981; padding: 1rem; margin: 1rem 0; border-radius: 0 8px 8px 0; line-height: 1.55; font-size: 0.95rem; }
 .pvc-chart-box { position: relative; height: 300px; width: 100%; background: rgba(0, 0, 0, 0.08); padding: 0.75rem; border-radius: 12px; margin-top: 0.75rem; }
 .pvc-chart-box.tall { height: 380px; }
+/* Diagramm ohne aktuelle Daten (Sicherheitsnetz in pv_campus_ui.js): alten Stand nicht zeigen */
+.pvc-chart-box.pvc-veraltet canvas, .pvc-chart-box.pvc-veraltet .pvc-png-btn { visibility: hidden; }
+.pvc-narrative:empty { display: none; }
+.pvc-chart-box.pvc-veraltet::after {
+    content: 'Keine aktuellen Daten – siehe Hinweis oben'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center; text-align: center; padding: 1rem;
+    color: #f87171; font-weight: 600; font-size: 0.9rem; border: 1px dashed rgba(248, 113, 113, 0.5); border-radius: 12px;
+}
 .pvc-chart-caption { font-size: 0.8rem; color: var(--text-muted); margin-top: 0.4rem; }
 body.report-mode .pvc-kpi { border-color: #ccc; background: #f8f8f8; }
 body.report-mode .pvc-kpi .k-value { color: #000 !important; }
