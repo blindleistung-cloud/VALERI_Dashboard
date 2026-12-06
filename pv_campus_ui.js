@@ -2306,3 +2306,55 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Rechenstand-Leiste: Zeitpunkt der letzten Berechnung und Eckwerte      */
+/* mit Änderung gegenüber der vorherigen Berechnung                        */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, M = root.PVCMath;
+    if (!U || !M || !M.eckwerte || typeof document === 'undefined') return;
+    var fmt = U.fmt, esc = U.esc;
+    var vorher = null, letzteNr = -1;
+
+    function uhrzeit(d) {
+        return d ? d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+    }
+
+    function deltaText(x, d) {
+        if (!d || !d.geaendert || d.delta === null) return '';
+        var auf = d.delta > 0;
+        return '<i class="pvc-rs-delta ' + (auf ? 'auf' : 'ab') + '" title="Änderung gegenüber der vorherigen Berechnung">' +
+            (auf ? '▲ +' : '▼ −') + esc(fmt(Math.abs(d.delta), x.nachkomma)) + ' ' + esc(x.einheit === '%' ? '%-Pkt.' : x.einheit) + '</i>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-rechenstand');
+        if (!box) return;
+        var rs = root.PVC.getRechenstand ? root.PVC.getRechenstand() : { nr: 0 };
+        if (rs.nr === letzteNr) return;                                     // nur nach echter Neuberechnung
+        letzteNr = rs.nr;
+        var neu = M.eckwerte(results);
+        var vgl = vorher ? M.eckwerteVergleich(vorher, neu) : {};
+        var anzahl = Object.keys(vgl).filter(function (k) { return vgl[k].geaendert; }).length;
+        U.el('pvc-rs-werte').innerHTML = neu.filter(function (x) { return x.wert !== null; }).map(function (x) {
+            return '<span class="pvc-rs-wert">' + esc(x.label) + ' <b>' + esc(fmt(x.wert, x.nachkomma)) + ' ' + esc(x.einheit) + '</b>' + deltaText(x, vgl[x.id]) + '</span>';
+        }).join('');
+        U.el('pvc-rs-status').textContent = '✓ Berechnet ' + uhrzeit(rs.zeit) +
+            (vorher ? (anzahl ? ' – ' + anzahl + (anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' geändert' : ' – Eckwerte unverändert') : '');
+        box.classList.remove('ausstehend');
+        if (vorher) { box.classList.remove('blitz'); void box.offsetWidth; box.classList.add('blitz'); }
+        vorher = neu;
+    }
+
+    function ausstehend() {
+        var box = U.el('pvc-rechenstand');
+        if (!box) return;
+        box.classList.add('ausstehend');
+        U.el('pvc-rs-status').textContent = '⟳ Eingabe übernommen – rechnet …';
+    }
+
+    U.renderers.push(render);
+    if (root.PVC && root.PVC.onPending) root.PVC.onPending(ausstehend);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
