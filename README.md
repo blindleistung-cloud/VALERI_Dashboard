@@ -50,6 +50,21 @@ node tests/run.js
 
 Der Regressionstest vergleicht den neuen Kern mit einer eingefrorenen Kopie des alten Startseiten-Kerns (`tests/fixtures/legacy_npv.js`): Bei Laufzeiten ≤ 20 Jahre müssen Kapitalwert, Amortisation und Zahlungsreihe identisch bleiben.
 
+Mit einem Filter laufen nur passende Tests, z. B. `node tests/run.js referenz`. Die GitHub Action `.github/workflows/tests.yml` führt die Tests und `node tools/build_data_js.js --check` bei jedem Push und Pull Request aus.
+
+Referenzfälle des PV-Campus Analysators (`tests/pvc_referenz.test.js`, Einzelheiten in den Testdateien je Issue):
+
+| Fall | Erwartung |
+|---|---|
+| Netzentgelt 2.200.000 kWh / 690 kW, MS-Folienwerte | 114.267,40 € (3.188 h, Tarif ab 2.500 h) |
+| dto. 1.200.000 kWh / 690 kW | 80.803,80 € (1.739 h) – Δ 33.463,60 € |
+| dto. 1.200.000 kWh / 480 kW bzw. 400 kW | ≈ 76.800 € (Grenze 2.500 h, Knick statt Sprung) bzw. 65.624,00 € |
+| Umlagen-Staffel 2,2 → 0,8 GWh | 1,2 GWh zum Satz der Kategorie B, 0,2 GWh zum Satz der Kategorie A |
+| Investgrenze Folienszenario (1.250 kWp, 80 % EV, 9 ct, 25 a, 2 %) | ≈ 276.000 € je 100 kWp gesamt, ≈ 60.500 € nur Netzentgelte |
+| Energieerhaltung | Bilanz und Speichersimulation schließen (synthetisch und ¼ h) |
+| Beispielprojekte 1–3 | Aussage im Szenario Likely gilt (siehe unten) |
+| Startseite bei Laufzeit ≤ 20 Jahre | unverändert gegenüber dem alten Kern |
+
 ## Statische Daten (`data/`)
 
 Datensätze wie der Netzentgelt-Katalog liegen als JSON unter `data/` und werden per `fetch` geladen. Zu jeder JSON-Datei erzeugt `node tools/build_data_js.js` einen `.js`-Spiegel. Den lädt die Seite beim Öffnen per Doppelklick (`file://`), weil Browser dort `fetch` auf lokale Dateien sperren. Mit `node tools/build_data_js.js --check` lässt sich prüfen, ob alle Spiegel aktuell sind.
