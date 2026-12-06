@@ -45,7 +45,7 @@ Aktuelles Vorhaben: Unterseite **PV-Campus Analysator** – Übersicht und Reihe
 ## Arbeitsweise in der Sitzung
 
 - Die Issues werden **in einer Sitzung nacheinander** abgearbeitet, Reihenfolge:
-  **#3 → #2 → #4 → #5 → #6 → #8 → #9 → #10 → #11 → #12 → #13 → #14 → #15 → #16 → #17 → #23 → #18 → #19 → #20 → #21 → #22**
+  **#3 → #2 → #4 → #5 → #6 → #8 → #9 → #10 → #11 → #12 → #13 → #14 → #15 → #16 → #17 → #23 → #18 → #19 → #20 → #21 → #28 → #22**
 - Test-Grundgerüst (`tests/run.js`, ohne Abhängigkeiten, `node tests/run.js`) **schon mit #3 anlegen** und mit jedem Issue um dessen Testfälle erweitern; #22 rundet am Ende ab.
 - Git:
   - Ein Branch je Meilenstein von `main` (`pvc/m1-grundgeruest`, `pvc/m2-netz-erzeugung`, `pvc/m3-speicher`, `pvc/m4-wirtschaftlichkeit`)

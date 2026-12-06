@@ -783,7 +783,7 @@
         }
         if (r.wertJeKWhCt !== null && lcos !== null && r.wertJeKWhCt < lcos) {
             r.hinweise.push('Jede entladene kWh kostet rund ' + lcos.toFixed(1).replace('.', ',') + ' ct (vereinfacht, ohne Zins), bringt über die Netzkosten aber nur ' +
-                r.wertJeKWhCt.toFixed(1).replace('.', ',') + ' ct. Die Differenz müsste der vermiedene Energiebezug abzüglich entgangener Einspeiseerlöse decken (Preise folgen mit #18).');
+                r.wertJeKWhCt.toFixed(1).replace('.', ',') + ' ct. Die Differenz müsste der vermiedene Energiebezug abzüglich entgangener Einspeiseerlöse decken – die volle Bewertung mit Energiepreis und Einspeiseerlösen steht in Tab 6.');
         }
         return r;
     }

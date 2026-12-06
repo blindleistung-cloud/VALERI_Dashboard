@@ -37,6 +37,7 @@ Alle Seiten binden den gemeinsamen Barwert-Kern `valeri_core.js` als klassisches
   - `t-1` – *Jahr 1 zum Basispreis*: Preis<sub>t</sub> = P<sub>0</sub> · (1 + i)<sup>t−1</sup>. Entspricht den gängigen Vorlagen für Wirtschaftlichkeitsuntersuchungen (WU nach § 7 BHO); der PV-Campus Analysator verwendet diese Konvention.
   
   Die Konvention gilt für Energiepreis, Betriebskosten und sonstige Erträge gleichermaßen und wird in den gespeicherten Eingaben (`escalationMode`) mitgeführt, auch für die Monte-Carlo-Simulation.
+- **Monte-Carlo-Simulation aus dem PV-Campus Analysator:** Tab 7 legt die Szenarien Worst/Likely/Best der Hauptvariante unter dem `localStorage`-Key `valeri_mc_pvc` ab und öffnet `monte-carlo.html?quelle=pv-campus`. Ohne diesen Parameter rechnet die Seite wie bisher mit den Eingaben der Startseite (`valeri_inputs`). Übergeben wird ein Jahresvorteil in €/a mit konstanter Steigerung (`basePrice` 1, Konvention `t-1`); sein Niveau ist je Szenario so kalibriert, dass `npvStream` den Kapitalwert des Analysators exakt trifft.
 - **Dynamische Amortisation:** erstes Jahr, in dem der kumulierte Barwert ≥ 0 ist, linear innerhalb des Jahres interpoliert.
 
 ## Tests
@@ -49,6 +50,21 @@ node tests/run.js
 
 Der Regressionstest vergleicht den neuen Kern mit einer eingefrorenen Kopie des alten Startseiten-Kerns (`tests/fixtures/legacy_npv.js`): Bei Laufzeiten ≤ 20 Jahre müssen Kapitalwert, Amortisation und Zahlungsreihe identisch bleiben.
 
+Mit einem Filter laufen nur passende Tests, z. B. `node tests/run.js referenz`. Die GitHub Action `.github/workflows/tests.yml` führt die Tests und `node tools/build_data_js.js --check` bei jedem Push und Pull Request aus.
+
+Referenzfälle des PV-Campus Analysators (`tests/pvc_referenz.test.js`, Einzelheiten in den Testdateien je Issue):
+
+| Fall | Erwartung |
+|---|---|
+| Netzentgelt 2.200.000 kWh / 690 kW, MS-Folienwerte | 114.267,40 € (3.188 h, Tarif ab 2.500 h) |
+| dto. 1.200.000 kWh / 690 kW | 80.803,80 € (1.739 h) – Δ 33.463,60 € |
+| dto. 1.200.000 kWh / 480 kW bzw. 400 kW | ≈ 76.800 € (Grenze 2.500 h, Knick statt Sprung) bzw. 65.624,00 € |
+| Umlagen-Staffel 2,2 → 0,8 GWh | 1,2 GWh zum Satz der Kategorie B, 0,2 GWh zum Satz der Kategorie A |
+| Investgrenze Folienszenario (1.250 kWp, 80 % EV, 9 ct, 25 a, 2 %) | ≈ 276.000 € je 100 kWp gesamt, ≈ 60.500 € nur Netzentgelte |
+| Energieerhaltung | Bilanz und Speichersimulation schließen (synthetisch und ¼ h) |
+| Beispielprojekte 1–3 | Aussage im Szenario Likely gilt (siehe unten) |
+| Startseite bei Laufzeit ≤ 20 Jahre | unverändert gegenüber dem alten Kern |
+
 ## Statische Daten (`data/`)
 
 Datensätze wie der Netzentgelt-Katalog liegen als JSON unter `data/` und werden per `fetch` geladen. Zu jeder JSON-Datei erzeugt `node tools/build_data_js.js` einen `.js`-Spiegel. Den lädt die Seite beim Öffnen per Doppelklick (`file://`), weil Browser dort `fetch` auf lokale Dateien sperren. Mit `node tools/build_data_js.js --check` lässt sich prüfen, ob alle Spiegel aktuell sind.
@@ -56,6 +72,20 @@ Datensätze wie der Netzentgelt-Katalog liegen als JSON unter `data/` und werden
 Pflege der Mittelspannungs-Netzentgelte je Regelzone: [docs/netzentgelte-pflegen.md](docs/netzentgelte-pflegen.md).
 
 PV-Ertragsprofile für den Referenzstandort Hannover (PVGIS, typisches Jahr, Raster Neigung × Azimut) erzeugt `python3 tools/build_pv_profiles.py` (Python 3.8+ ohne Zusatzpakete, braucht Internetzugang zu re.jrc.ec.europa.eu) nach `data/pv/hannover/`. Solange dort nur der Platzhalter `index.json` liegt, rechnet der Analysator mit einem eingebauten, deutlich gekennzeichneten Ersatzmodell.
+
+Day-Ahead-Börsenpreise (Gebotszone DE-LU, Stundenmittel MEZ) für das Spotprofil und die Einspeiseerlöse holt `node tools/build_spot_profiles.js [Jahre]` von der Energy-Charts-API (Fraunhofer ISE; Daten Bundesnetzagentur | SMARD.de, CC BY 4.0) nach `data/spot/`. Hinter einem Proxy: `NODE_USE_ENV_PROXY=1 node tools/build_spot_profiles.js`. Danach `node tools/build_data_js.js` ausführen.
+
+### Beispielprojekte des PV-Campus Analysators
+
+Über „📂 Beispielprojekt laden …“ lassen sich drei **fiktive Liegenschaften** laden (Kennzeichnung in Oberfläche und Report: „Beispielprojekt – fiktive Liegenschaft, keine reale Planung“). Sie dienen zum Kennenlernen, für Schulungen und als Plausibilitätsprüfung; jedes hat einen Steckbrief mit Ausgangslage, Ergebnis, den drei wichtigsten Stellschrauben und dem, was das Ergebnis kippen würde.
+
+| Beispiel | Liegenschaft | Aussage (Szenario Likely) |
+|---|---|---|
+| 1 – Depot | wenig Tageslast, Last abends/nachts/im Winter, Fassade West und Carport (1.650–1.700 €/kWp), 15 Jahre Restnutzung, 7,5 ct/kWh | PV lohnt sich nicht, mit Speicher noch weniger |
+| 2 – Werkstätten | hohe, gleichmäßige Last (≈ 6 GWh/a), günstige Freifläche und Flachdach, PV-Leistung unter der Tageslast, 11 ct/kWh | PV lohnt sich deutlich, ein Speicher bringt keinen Mehrwert |
+| 3 – Prüfzentrum | Benutzungsdauer deutlich über 2.500 h, kurze Spitzen der Prüfstände (≈ 45 min), große Freiflächen-PV, Speicher mit Peak Shaving | PV lohnt sich, mit Speicher deutlich mehr; Benutzungsdauer bleibt ≥ 2.500 h |
+
+Alle drei rechnen mit den Folienwerten als Preisblatt eines fiktiven Verteilnetzbetreibers (MS: 0,82 ct + 139,46 €/(kW·a) ab 2.500 h; 5,64 ct + 19,02 €/(kW·a) darunter). Die Eingaben erzeugt `node tools/build_beispiele.js` nach `data/beispiele/` (danach `node tools/build_data_js.js`); das Skript rechnet jedes Beispiel durch und bricht ab, wenn dessen Aussage nicht gilt. Der ¼-h-Lastgang wird beim Laden aus der Beschreibung im Datensatz mit festem Seed erzeugt (`pv_campus_beispiele.js`) und wie ein importierter Lastgang in IndexedDB abgelegt.
 
 ## Technologies
 

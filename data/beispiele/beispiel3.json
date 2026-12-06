@@ -1,0 +1,104 @@
+{
+ "schemaVersion": 1,
+ "id": "beispiel3",
+ "nr": 3,
+ "titel": "Beispiel 3 – Prüfzentrum: PV + Batterie rechnen sich besonders",
+ "kurz": "Benutzungsdauer deutlich über 2.500 h, kurze hohe Spitzen der Prüfstände, große Freiflächen-PV",
+ "kennzeichnung": "Beispielprojekt – fiktive Liegenschaft, keine reale Planung",
+ "stand": "2026-12-06",
+ "steckbrief": {
+  "ausgangslage": "Prüf- und Erprobungszentrum: hohe Grundlast, werktags mehrmals pro Woche Prüfläufe mit Spitzen von rund 45 Minuten, die etwa 400 kW über der übrigen Last liegen. Die Benutzungsdauer liegt deutlich über 2.500 h; der Leistungspreis von 139,46 €/(kW·a) prägt die Netzkosten. Das Prüfgelände bietet eine große Freifläche.",
+  "ergebnis": "Die PV allein rechnet sich über den Eigenverbrauch, senkt aber die Jahreshöchstleistung kaum – die Prüfläufe finden auch bei Bewölkung und im Winter statt. Der Speicher kappt die kurzen Spitzen (Peak Shaving mit Grenze 820 kW): Jedes eingesparte kW spart den hohen Leistungspreis, die Benutzungsdauer bleibt über 2.500 h. Mit Speicher steigt der Kapitalwert deutlich.",
+  "stellschrauben": [
+   "Leistungspreis ab 2.500 h und Höhe der kurzen Lastspitzen",
+   "Speichergröße und Entladeleistung (Peak-Shaving-Grenze)",
+   "Zuverlässigkeit des Peak Shavings (eine verfehlte Spitze kostet den Jahresvorteil)"
+  ],
+  "kippt": "Ohne Peak Shaving oder bei breiten, mehrstündigen Spitzen verliert der Speicher seinen Vorteil. Verfehlt er die Spitze in einem einzigen Viertelstundenwert, entfällt der Leistungspreisvorteil des Jahres – daher der Worst Case."
+ },
+ "lastgang": {
+  "seed": 3303,
+  "jahr": 2025,
+  "grundlastKW": 380,
+  "winter": 0.1,
+  "tagKW": 250,
+  "tagVon": 6,
+  "tagBis": 17,
+  "tagWinter": 0.05,
+  "wochenende": 0.3,
+  "abendKW": 0,
+  "rauschen": 0.03,
+  "spitzen": [
+   {
+    "kw": 380,
+    "dauerQh": 3,
+    "jeWoche": 4,
+    "von": 7,
+    "bis": 16
+   }
+  ]
+ },
+ "eingaben": {
+  "app": "VALERI PV-Campus Analysator",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-06T00:00:00.000Z",
+  "inputs": {
+   "schemaVersion": 1,
+   "values": {
+    "lg_name": "Prüf- und Erprobungszentrum (Beispiel, fiktiv)",
+    "lg_nummer": "BSP-3",
+    "netz_vnb": "Netz Musterstadt GmbH (fiktiv)",
+    "netz_vnb_werte": true,
+    "netz_vnb_quelle": "Fiktiver Verteilnetzbetreiber – Folienwerte MS (Tagung Energiemanagement 2026)",
+    "netz_vnb_stand": "2026-12-06",
+    "netz_ap_unter": 5.64,
+    "netz_lp_unter": 19.02,
+    "netz_ap_ab": 0.82,
+    "netz_lp_ab": 139.46,
+    "lg_profiltyp": "werkstatt",
+    "lg_einspeisegrenze": 150,
+    "pr_energie": 10,
+    "wi_laufzeit": 25,
+    "sp_aktiv": true,
+    "sp_kapazitaet": 500,
+    "sp_ladeleistung": 350,
+    "sp_entladeleistung": 350,
+    "sp_strat_peak": true,
+    "sp_peak_modus": "grenze",
+    "sp_peak_grenze": 820,
+    "sp_strat_ev": true
+   },
+   "overrides": {},
+   "sources": {},
+   "anlagen": [
+    {
+     "id": "amxbm2yu9beh",
+     "name": "Freifläche Prüfgelände",
+     "gebaeude": "",
+     "typ": "freiflaeche",
+     "aktiv": true,
+     "kWp": 800,
+     "neigung": 20,
+     "azimut": 0,
+     "dcac": 1.1,
+     "verluste": 14,
+     "verschattung": 0,
+     "degradation": 0.4,
+     "ibnJahr": 2026,
+     "investModus": "kwp",
+     "investEURkWp": 700,
+     "investGesamt": 560000,
+     "betriebEURkWpa": 12
+    }
+   ],
+   "lastgang": null,
+   "szenarien": {
+    "worst": {},
+    "best": {}
+   },
+   "ui": {
+    "activeTab": "tab-liegenschaft"
+   }
+  }
+ }
+}

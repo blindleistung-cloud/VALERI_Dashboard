@@ -1,0 +1,22 @@
+# Rechentests ohne Abhängigkeiten (#22): bei jedem Push und Pull Request
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rechentests
+        run: node tests/run.js
+      - name: Daten-Spiegel aktuell
+        run: node tools/build_data_js.js --check

@@ -24,17 +24,55 @@ function randomTriangular(min, mode, max, prng) {
     }
 }
 
+// Datenquelle: Startseite (valeri_inputs) oder Übergabe aus dem PV-Campus Analysator (?quelle=pv-campus)
+const MC_QUELLE = new URLSearchParams(window.location.search).get('quelle') === 'pv-campus' ? 'pv-campus' : 'start';
+const MC_KEY = MC_QUELLE === 'pv-campus' ? 'valeri_mc_pvc' : 'valeri_inputs';
+
 document.addEventListener('DOMContentLoaded', () => {
-    if (localStorage.getItem('valeri_inputs')) {
+    if (localStorage.getItem(MC_KEY)) {
+        if (MC_QUELLE === 'pv-campus') renderQuelle(JSON.parse(localStorage.getItem(MC_KEY)));
         runMonteCarlo();
+    } else if (MC_QUELLE === 'pv-campus') {
+        alert("Bitte übergeben Sie zuerst im PV-Campus Analysator (Tab 7) die Szenarien an die Monte-Carlo-Simulation.");
+        window.location.href = 'pv-campus.html';
     } else {
         alert("Bitte führen Sie zuerst eine deterministische Berechnung auf dem Haupt-Dashboard aus.");
         window.location.href = 'index.html';
     }
 });
 
+/** Hinweis und Verteilungen bei Übergabe aus dem PV-Campus Analysator. */
+function renderQuelle(d) {
+    const box = document.getElementById('mc-quelle');
+    if (!box) return;
+    const eur = (v) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(v);
+    const num = (v, k) => new Intl.NumberFormat('de-DE', { minimumFractionDigits: k, maximumFractionDigits: k }).format(v);
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const s = d.scenarios;
+    const zeilen = [
+        ['Investition', 'invest', (v) => eur(v)],
+        ['Jahresvorteil Jahr 1 (kalibriert)', 'savings', (v) => eur(v) + '/a'],
+        ['Steigerung des Vorteils', 'p_inc', (v) => num(v, 2) + ' %/a'],
+        ['Betriebskosten Jahr 1', 'ops_cost', (v) => eur(v) + '/a'],
+        ['Steigerung Betrieb', 's_inc', (v) => num(v, 2) + ' %/a'],
+        ['Zinssatz', 'req', (v) => num(v, 2) + ' %/a'],
+        ['Betrachtungszeitraum', 'life', (v) => num(v, 0) + ' a']
+    ];
+    const tab = zeilen.map(([l, k, f]) => {
+        const w = [s.worst[k], s.likely[k], s.best[k]];
+        return `<tr><td>${l}</td><td>${f(Math.min(...w))}</td><td>${f(s.likely[k])}</td><td>${f(Math.max(...w))}</td></tr>`;
+    }).join('');
+    box.innerHTML = `<p><strong>Übergabe aus dem PV-Campus Analysator:</strong> ${esc(d.variante || '')} · übergeben am ${new Date(d.erstellt).toLocaleString('de-DE')}. ` +
+        `Kapitalwerte Worst / Likely / Best: ${eur(d.kapitalwerte.worst)} / ${eur(d.kapitalwerte.likely)} / ${eur(d.kapitalwerte.best)}.</p>` +
+        `<table class="mc-vert"><thead><tr><th>Dreiecksverteilung</th><th>Minimum</th><th>Modus (Likely)</th><th>Maximum</th></tr></thead><tbody>${tab}</tbody></table>` +
+        `<p class="mc-hinweis">${esc(d.hinweis || '')}</p>`;
+    box.style.display = '';
+    const zur = document.getElementById('mc-zurueck');
+    if (zur) zur.onclick = () => { window.location.href = 'pv-campus.html'; };
+}
+
 function runMonteCarlo() {
-    const rawInputs = localStorage.getItem('valeri_inputs');
+    const rawInputs = localStorage.getItem(MC_KEY);
     if (!rawInputs) return;
     const data = JSON.parse(rawInputs);
 

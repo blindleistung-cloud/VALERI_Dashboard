@@ -199,6 +199,11 @@
     function toggleReportMode(on) {
         if (!hasDOM) return;
         document.body.classList.toggle('report-mode', !!on);
+        // Aufklappbereiche, die in den Report gehören (Zahlungsreihe, Grenzen des Modells), öffnen und danach zurücksetzen
+        Array.prototype.forEach.call(document.querySelectorAll('details.pvc-report-open'), function (d) {
+            if (on) { if (d._warOffen === undefined) d._warOffen = d.open; d.open = true; }
+            else if (d._warOffen !== undefined) { d.open = d._warOffen; delete d._warOffen; }
+        });
         var cb = document.getElementById('pvc-report-toggle');
         if (cb) cb.checked = !!on;
         if (!on) openTab(state.ui.activeTab);
@@ -348,7 +353,7 @@
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /**
@@ -361,6 +366,15 @@
                 if (r.fehler.length) showStatus('PV-Profile unvollständig – Ersatzmodell aktiv: ' + r.fehler.join(' · '), 'error');
             });
         }).catch(function () { /* noch keine PVGIS-Profile erzeugt */ });
+    }
+
+    /** Börsenpreise (#18): index.json und alle darin genannten Jahre (je rund 55 kB). */
+    function ladeSpotpreise() {
+        return root.PVCData.load('spot/index').then(function (idx) {
+            return root.PVCData.loadAll((idx.jahre || []).map(function (j) { return j.datei; })).then(function (r) {
+                if (r.fehler.length) showStatus('Börsenpreise unvollständig: ' + r.fehler.join(' · '), 'error');
+            });
+        }).catch(function () { showStatus('Börsenpreise nicht geladen – Einspeiseerlöse ohne Stundenwerte (anzulegender Wert).', 'warn'); });
     }
 
     function init() {
@@ -376,7 +390,7 @@
         }
         if (!root.PVCData) { start(); return; }
         root.PVCData.loadAll(DATENSAETZE).then(function (r) {
-            return ladePVProfile().then(function () { return r; });
+            return Promise.all([ladePVProfile(), ladeSpotpreise()]).then(function () { return r; });
         }).then(function (r) {
             start();
             if (r.fehler.length) showStatus(r.fehler.join(' · '), 'error');
@@ -653,6 +667,33 @@
         }
     };
 
+    /* ---------- Beispielprojekte (#28) ---------- */
+    function ladeBeispiel(id) {
+        if (!id) return Promise.resolve();
+        var B = root.PVCBeispiele;
+        if (!B || !root.PVCData) return Promise.resolve();
+        if (typeof confirm === 'function' && !confirm('Beispielprojekt laden?\n\nDie aktuellen Eingaben und ein gespeicherter Lastgang werden ersetzt. ' +
+            'Wenn Sie sie behalten möchten, sichern Sie sie vorher mit „⬇️ Export“ als JSON.')) return Promise.resolve();
+        return root.PVCData.load('beispiele/' + id).then(function (b) {
+            var z = B.zustand(b, PVC);
+            return speichern(z.lastgang.id, z.lastgang.jahr, z.lastgang.werte).catch(function () {
+                PVC.showStatus('Lastgang des Beispiels konnte nicht in IndexedDB gespeichert werden – er gilt bis zum Neuladen der Seite.', 'warn');
+            }).then(function () {
+                z.state.ui = Object.assign({}, z.state.ui, { activeTab: 'tab-ergebnisse' });
+                PVC.context.lastgang = z.lastgang;
+                PVC.context.cache = {};
+                PVC.setState(z.state);
+                PVC.renderAll();
+                PVC.openTab('tab-ergebnisse');
+                PVC.showStatus('„' + b.titel + '“ geladen – ' + B.KENNZEICHNUNG + '.', 'info');
+                return z;
+            });
+        }).catch(function (e) {
+            PVC.showStatus('Beispielprojekt konnte nicht geladen werden: ' + e.message, 'error');
+        });
+    }
+
+    PVC.ladeBeispiel = ladeBeispiel;
     PVC.importLastgang = importLastgang;
     PVC.deleteLastgang = deleteLastgang;
     PVC.applyLastgangKennzahlen = applyLastgangKennzahlen;
@@ -664,4 +705,94 @@
             if (PVC.getState().lastgang) laden().then(function (lg) { if (lg) { PVC.context.cache = {}; PVC.recalculate(); } });
         });
     }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Report: Exporte (CSV, PNG) und Druck (#21)                               */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var PVC = root.PVC;
+    if (!PVC) return;
+    var hasDOM = typeof document !== 'undefined' && document && typeof document.createElement === 'function';
+
+    function datum() { return new Date().toISOString().slice(0, 10); }
+    function titel() {
+        var v = root.PVCParams.getValues(PVC.getState());
+        return v.lg_name || 'Liegenschaft';
+    }
+    function dateiname(art, endung) {
+        var n = titel().replace(/[^A-Za-z0-9ÄÖÜäöüß_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'liegenschaft';
+        return 'valeri_pv_campus_' + n + '_' + art + '_' + datum() + '.' + endung;
+    }
+
+    function exportZahlungsreihe() {
+        var r = PVC.getResults();
+        if (!r || !r.wirtschaft) { PVC.showStatus('Keine Zahlungsreihe – zuerst eine aktive PV-Teilanlage anlegen.', 'error'); return; }
+        PVC.downloadText(dateiname('zahlungsreihe', 'csv'), root.PVCReport.csvZahlungsreihe(r.wirtschaft, { titel: titel(), datum: datum() }), 'text/csv;charset=utf-8');
+        PVC.showStatus('Zahlungsreihe als CSV exportiert (Semikolon, Dezimalkomma).', 'info');
+    }
+
+    function exportZeitreihen() {
+        var r = PVC.getResults();
+        if (!r || !r.lastprofil || !r.lastprofil.werte) { PVC.showStatus('Keine Zeitreihen vorhanden.', 'error'); return; }
+        PVC.downloadText(dateiname('zeitreihen', 'csv'), root.PVCReport.csvZeitreihen(r), 'text/csv;charset=utf-8');
+        PVC.showStatus('Zeitreihen des ersten Betriebsjahres als CSV exportiert.', 'info');
+    }
+
+    /** PNG eines Diagramms mit dem aktuellen Hintergrund (dunkel bzw. weiß in der Report-Ansicht). */
+    function canvasPNG(canvas) {
+        var c = document.createElement('canvas');
+        c.width = canvas.width; c.height = canvas.height;
+        var g = c.getContext('2d');
+        g.fillStyle = document.body.classList.contains('report-mode') ? '#ffffff' : '#0f172a';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(canvas, 0, 0);
+        return c.toDataURL('image/png');
+    }
+    function ladePNG(canvas, name) {
+        var a = document.createElement('a');
+        a.href = canvasPNG(canvas);
+        a.download = name;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }
+    function exportDiagramm(id) {
+        var c = document.getElementById(id);
+        if (c) ladePNG(c, dateiname(id.replace(/^pvc-/, ''), 'png'));
+    }
+    /** Alle sichtbaren Diagramme des aktiven Tabs (in der Report-Ansicht alle) als PNG. */
+    function exportDiagramme() {
+        var liste = Array.prototype.slice.call(document.querySelectorAll('.pvc-chart-box canvas')).filter(function (c) { return c.offsetParent !== null && c.width > 0; });
+        if (!liste.length) { PVC.showStatus('Keine sichtbaren Diagramme.', 'error'); return; }
+        liste.forEach(function (c, i) { setTimeout(function () { exportDiagramm(c.id); }, i * 250); });
+        PVC.showStatus(liste.length + ' Diagramm' + (liste.length > 1 ? 'e' : '') + ' als PNG exportiert.', 'info');
+    }
+
+    /* ---------- Druck: immer in der Report-Ansicht, Diagramme neu vermessen ---------- */
+    var druckModus = false;
+    function chartsNeu() {
+        if (root.Chart && root.Chart.instances) Object.keys(root.Chart.instances).forEach(function (k) { root.Chart.instances[k].resize(); });
+    }
+    function vorDruck() {
+        if (!document.body.classList.contains('report-mode')) { druckModus = true; PVC.toggleReportMode(true); }
+        chartsNeu();
+    }
+    function nachDruck() {
+        if (druckModus) { druckModus = false; PVC.toggleReportMode(false); }
+        chartsNeu();
+    }
+    function drucken() {
+        vorDruck();
+        setTimeout(function () { root.print(); }, 300);
+    }
+    if (hasDOM && typeof root.addEventListener === 'function') {
+        root.addEventListener('beforeprint', vorDruck);
+        root.addEventListener('afterprint', nachDruck);
+    }
+
+    PVC.exportZahlungsreihe = exportZahlungsreihe;
+    PVC.exportZeitreihen = exportZeitreihen;
+    PVC.exportDiagramm = exportDiagramm;
+    PVC.exportDiagramme = exportDiagramme;
+    PVC.drucken = drucken;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

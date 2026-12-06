@@ -507,6 +507,29 @@
                 if (cacheS) { cacheS.spKey = skey; cacheS.sp = out.speicher; }
             }
         }
+        // Energiepreis und Einspeiseerlöse Jahr 1 (#18): vermiedener Bezug und Einspeisung zeitgleich bewertet
+        if (root.PVCPreise && out.bilanz && out.bilanz.netzbezugReihe) {
+            var Pr = root.PVCPreise, pvS = out.erzeugung.stunden;
+            out.preise = { pv: Pr.bewertung({ v: v, last: prof.werte, netzbezug: out.bilanz.netzbezugReihe, einspeisung: out.bilanz.einspeisungReihe, schrittH: prof.schrittH, pvStunden: pvS }) };
+            if (out.speicher && out.speicher.sim.netzbezugReihe) {
+                out.preise.speicher = Pr.bewertung({ v: v, last: prof.werte, netzbezug: out.speicher.sim.netzbezugReihe, einspeisung: out.speicher.sim.einspeisungReihe, schrittH: prof.schrittH, pvStunden: pvS });
+            }
+            // Volleinspeisung: gesamte Erzeugung bis zur Einspeisegrenze verkauft, kein vermiedener Bezug
+            var gV = einspeisegrenzeKW(v, out.erzeugung.kWp), sphV = Math.round(1 / prof.schrittH), einV = new Float64Array(prof.werte.length);
+            for (var iv = 0; iv < einV.length; iv++) einV[iv] = Math.min(pvS[Math.floor(iv / sphV)] || 0, gV >= 0 ? gV : Infinity);
+            out.preise.voll = Pr.bewertung({ v: v, last: prof.werte, netzbezug: prof.werte, einspeisung: einV, schrittH: prof.schrittH, pvStunden: pvS });
+            out.preise.art = v.pr_einspeise_art === 'voll' ? 'voll' : 'ueberschuss';
+        }
+        // Wirtschaftlichkeit (#19): Zahlungsreihen, Kapitalwert, Investgrenze, Szenarien, Varianten
+        if (root.PVCWirtschaft && out.preise) {
+            out.wirtschaft = root.PVCWirtschaft.auswertung(out, v, state.anlagen, {
+                cache: context && context.cache, profKey: prof === (cacheE && cacheE.lg) ? cacheE.lgKey : (cacheE && cacheE.synthKey)
+            });
+        }
+        // Sensitivität (#20): Tornado, Spinne, Break-even, Knickstellen, Übergabe an Monte Carlo
+        if (root.PVCSensitivitaet && out.wirtschaft) {
+            out.sensitivitaet = root.PVCSensitivitaet.auswertung(out, v, { cache: context && context.cache });
+        }
         // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
         if (out.netz) {
             var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];
