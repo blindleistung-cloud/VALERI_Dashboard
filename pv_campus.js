@@ -363,6 +363,15 @@
         }).catch(function () { /* noch keine PVGIS-Profile erzeugt */ });
     }
 
+    /** Börsenpreise (#18): index.json und alle darin genannten Jahre (je rund 55 kB). */
+    function ladeSpotpreise() {
+        return root.PVCData.load('spot/index').then(function (idx) {
+            return root.PVCData.loadAll((idx.jahre || []).map(function (j) { return j.datei; })).then(function (r) {
+                if (r.fehler.length) showStatus('Börsenpreise unvollständig: ' + r.fehler.join(' · '), 'error');
+            });
+        }).catch(function () { showStatus('Börsenpreise nicht geladen – Einspeiseerlöse ohne Stundenwerte (anzulegender Wert).', 'warn'); });
+    }
+
     function init() {
         state = load();
         document.querySelectorAll('#pvc-tabs .tab-link').forEach(function (b) {
@@ -376,7 +385,7 @@
         }
         if (!root.PVCData) { start(); return; }
         root.PVCData.loadAll(DATENSAETZE).then(function (r) {
-            return ladePVProfile().then(function () { return r; });
+            return Promise.all([ladePVProfile(), ladeSpotpreise()]).then(function () { return r; });
         }).then(function (r) {
             start();
             if (r.fehler.length) showStatus(r.fehler.join(' · '), 'error');

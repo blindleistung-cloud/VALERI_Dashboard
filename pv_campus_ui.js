@@ -1726,3 +1726,141 @@
 
     U.renderers.push(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 5 – Preise: Energiepreis, Einspeiseerlöse, Preisentwicklung (#18)   */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, Pr = root.PVCPreise, P = root.PVCParams;
+    if (!U || !Pr) return;
+    var fmt = U.fmt, esc = U.esc;
+    var charts = {};
+    var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+
+    function kpi(label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi ' + (cls || '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    }
+    function eur(x) { return fmt(x, 0) + ' €'; }
+    function ct(x) { return x === null || x === undefined ? '–' : fmt(x, 2); }
+    function chart(id, cfg) {
+        var c = U.el(id);
+        if (!c || !root.Chart) return;
+        if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update('none'); }
+        else charts[id] = new root.Chart(c.getContext('2d'), cfg);
+    }
+
+    function tabelle(pr, v) {
+        var spalten = [{ t: 'Überschuss, nur PV', b: pr.pv }];
+        if (pr.speicher) spalten.push({ t: 'Überschuss, PV + Speicher', b: pr.speicher });
+        spalten.push({ t: 'Volleinspeisung', b: pr.voll });
+        var foerd = v.pr_verguetung === 'marktpraemie';
+        var zeilen = [
+            ['Vermiedener Energiebezug [kWh/a]', function (b) { return fmt(b.vermiedenKWh); }],
+            ['Wert des vermiedenen Bezugs [€/a]', function (b) { return eur(b.energieWertEUR); }],
+            ['… je kWh [ct/kWh]', function (b) { return ct(b.energieWertCt); }],
+            ['Einspeisung [kWh/a]', function (b) { return fmt(b.einspeisungKWh); }],
+            ['Einspeiseerlös [€/a]', function (b) { return eur(b.erloesEUR); }],
+            ['… je kWh [ct/kWh]', function (b) { return ct(b.erloesCt); }]
+        ];
+        if (foerd) zeilen.push(['davon Marktprämie [€/a]', function (b) { return eur(b.marktpraemieEUR); }]);
+        zeilen.push(['Einspeisung bei negativen Preisen [kWh/a]', function (b) { return fmt(b.einspeisungNegativKWh); }]);
+        if (foerd) zeilen.push(['Erlös nach Förderende [ct/kWh]', function (b) { return ct(b.erloesNachFoerderungCt); }]);
+        return '<table class="comparison-table pvc-netz-table"><thead><tr><th>Jahr 1, netto</th>' + spalten.map(function (s) { return '<th>' + esc(s.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            zeilen.map(function (z) { return '<tr><td>' + esc(z[0]) + '</td>' + spalten.map(function (s) { return '<td class="num">' + z[1](s.b) + '</td>'; }).join('') + '</tr>'; }).join('') +
+            '</tbody></table><p class="pvc-chart-caption">Nur der Energieanteil des Bezugs; Netzentgelte, Steuern und Umlagen stehen in Tab 2–4. ' +
+            'Volleinspeisung zum Vergleich: gesamte Erzeugung bis zur Einspeisegrenze verkauft, kein Eigenverbrauch, keine Netzentgelt-Vorteile.</p>';
+    }
+
+    function entwicklungHTML(v) {
+        var jahre = [1, 5, 10, 15, 20, 25, 30], teile = [['energie', 'Energiepreis'], ['netz', 'Netzentgelte'], ['umlagen', 'Steuern und Umlagen'], ['betrieb', 'Betriebskosten']];
+        return '<table class="comparison-table pvc-netz-table"><thead><tr><th>Preisindex (Jahr 1 = 100)</th><th>%/a</th>' + jahre.map(function (j) { return '<th>Jahr ' + j + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            teile.map(function (t) {
+                return '<tr><td>' + esc(t[1]) + '</td><td class="num">' + fmt(Number(v['pr_st_' + t[0]]), 1) + '</td>' + jahre.map(function (j) { return '<td class="num">' + fmt(100 * Pr.index(v, t[0], j), 0) + '</td>'; }).join('') + '</tr>';
+            }).join('') + '</tbody></table><p class="pvc-chart-caption">Nominale Fortschreibung je Bestandteil. Der anzulegende Wert bleibt über die Förderdauer fest; danach folgt der Erlös dem Marktwert Solar und steigt mit dem Energiepreis.</p>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-pr-kpis');
+        if (!box) return;
+        var v = P.getValues(state), pr = results.preise;
+        var hin = U.el('pvc-pr-hinweis'), notes = [];
+        U.el('pvc-pr-entwicklung').innerHTML = entwicklungHTML(v);
+        if (!pr) {
+            box.innerHTML = '';
+            U.el('pvc-pr-tabelle').innerHTML = '';
+            if (hin) hin.innerHTML = '<div class="pvc-note warn">Erlöse und Energiewerte erscheinen, sobald in Tab 3 eine aktive PV-Teilanlage angelegt ist.</div>';
+            return;
+        }
+        var b = pr.speicher || pr.pv, spot = b.spot;
+        if (!spot) notes.push(['warn', 'Börsenpreise nicht geladen: Einspeiseerlöse ohne Stundenwerte (anzulegender Wert), kein Spotprofil möglich.']);
+        if (spot) notes.push(['', 'Börsenpreise ' + spot.jahr + ' (Day-Ahead DE-LU, Stundenmittel MEZ) skaliert auf ' + fmt(spot.mittelCt, 2) + ' ct/kWh (Faktor ' + fmt(spot.faktor, 3) + '). ' +
+            'Quelle: ' + Pr.QUELLE_SPOT + '. Das PV-Profil ist ein typisches Wetterjahr (TMY) und kennt die Kopplung von Sonnenstunden und Preisen im Referenzjahr nicht – der Marktwert Solar fällt dadurch eher etwas zu hoch aus.']);
+        if (v.pr_ohne_vorsteuer) notes.push(['', 'Ohne Vorsteuerabzug: Bezugskosten, Investition und Betrieb zählen in der Wirtschaftlichkeit mit ' + fmt(Number(v.pr_ust)) + ' % Umsatzsteuer (Faktor ' + fmt(Pr.bruttoFaktor(v), 2) + '); die Tabellen hier sind netto. Einspeiseerlöse bleiben netto.']);
+        if (pr.art === 'voll') notes.push(['warn', 'Volleinspeisung gewählt: In der Wirtschaftlichkeit (Tab 6) zählen nur die Erlöse der Spalte „Volleinspeisung“ – kein vermiedener Bezug, keine Netzentgelt-Vorteile, kein Speicher.']);
+        if (hin) hin.innerHTML = notes.map(function (n) { return '<div class="pvc-note ' + n[0] + '">' + esc(n[1]) + '</div>'; }).join('');
+
+        var negAnteil = b.einspeisungKWh > 0 ? b.einspeisungNegativKWh / b.einspeisungKWh : 0;
+        box.innerHTML =
+            kpi('Wert je vermiedener kWh', ct(b.energieWertCt), 'ct/kWh', b.modell === 'spot' ? 'Spotprofil + ' + fmt(Number(v.pr_spot_aufschlag), 2) + ' ct Aufschlag' : 'Festpreis Liefervertrag') +
+            (b.profilfaktor !== undefined ? kpi('Profilfaktor vermiedener Bezug', fmt(b.profilfaktor, 2), '', 'Börsenpreis zur Zeit des Eigenverbrauchs ÷ Jahresmittel', b.profilfaktor < 0.8 ? 'warn' : '') : '') +
+            (b.differenzEUR !== undefined ? kpi('Spot gegenüber Festpreis', fmt(b.differenzEUR), '€/a', 'bei gleichem Mittel ' + ct(b.festVergleichCt) + ' ct/kWh: ' + ct(b.energieWertCt) + ' statt ' + ct(b.festVergleichCt) + ' ct je kWh', b.differenzEUR < 0 ? 'warn' : 'good') : '') +
+            kpi('Erlös je eingespeister kWh', ct(b.erloesCt), 'ct/kWh', ({ marktpraemie: 'Marktprämie, AW ' + fmt(Number(v.pr_anzulegender_wert), 2) + ' ct', sonstige: 'sonstige Direktvermarktung', keine: 'keine Vergütung' })[v.pr_verguetung] + ' − ' + fmt(Number(v.pr_vermarktung), 2) + ' ct Vermarktung') +
+            (b.marktwertSolarCt !== null ? kpi('Marktwert Solar', ct(b.marktwertSolarCt), 'ct/kWh', 'mit dem PV-Profil gewichteter Börsenpreis') : '') +
+            (spot ? kpi('Einspeisung bei negativen Preisen', fmt(negAnteil * 100, 1), '%', fmt(b.einspeisungNegativKWh) + ' kWh/a · ' + fmt(spot.stundenNegativ) + ' Stunden mit negativem Preis', negAnteil > 0.2 ? 'warn' : '') : '');
+        U.el('pvc-pr-tabelle').innerHTML = tabelle(pr, v);
+
+        var nar = U.el('pvc-pr-narrativ');
+        if (nar) {
+            var t = 'Jede selbst verbrauchte kWh spart im ersten Jahr <b>' + ct(b.energieWertCt) + ' ct</b> Energiepreis (netto, zuzüglich der Netzentgelte, Steuern und Umlagen aus Tab 2), jede eingespeiste kWh bringt <b>' + ct(b.erloesCt) + ' ct</b>. ';
+            if (b.modell === 'spot' && b.differenzEUR !== undefined) {
+                t += 'Mit dem Spotprofil ist der vermiedene Bezug ' + eur(Math.abs(b.differenzEUR)) + ' pro Jahr ' + (b.differenzEUR < 0 ? 'weniger' : 'mehr') + ' wert als bei einem Festpreis gleichen Mittelwerts, weil PV-Strom vor allem mittags anfällt, wenn der Börsenpreis niedrig ist. ';
+            } else if (b.profilfaktor !== undefined) {
+                t += 'Beim Festpreis spielt die Uhrzeit keine Rolle. Mit einem börsenindizierten Vertrag wäre der vermiedene Bezug nur das ' + fmt(b.profilfaktor, 2) + '-Fache des mittleren Börsenpreises wert. ';
+            }
+            if (spot && negAnteil > 0.05) t += fmt(negAnteil * 100, 0) + ' % der Einspeisung fallen in Stunden mit negativem Preis' + (v.pr_negativ ? ' und werden nicht vergütet.' : '.');
+            nar.innerHTML = t;
+        }
+
+        // Diagramme: mittlerer Tagesverlauf und Monatsmarktwerte
+        var sp = Pr.spotProfil(v);
+        if (!sp) return;
+        var tv = Pr.tagesverlauf(sp), pvTag = new Array(24).fill(0), pvS = results.erzeugung.stunden;
+        for (var h = 0; h < 8760; h++) pvTag[h % 24] += pvS[h] / 365;
+        var o = U.chartOptions({ yTitle: 'Börsenpreis [ct/kWh]', unit: 'ct/kWh', decimals: 2, xTicks: 12 });
+        o.scales.y.beginAtZero = false;
+        o.scales.y2 = { position: 'right', beginAtZero: true, grid: { display: false }, ticks: { color: o.scales.y.ticks.color, callback: function (x) { return fmt(x); } }, title: { display: true, text: 'PV [kW]', color: o.scales.y.ticks.color } };
+        o.plugins.tooltip.callbacks.label = function (c) { return c.dataset.label + ': ' + fmt(c.parsed.y, c.dataset.yAxisID === 'y2' ? 0 : 2) + (c.dataset.yAxisID === 'y2' ? ' kW' : ' ct/kWh'); };
+        chart('pvc-pr-tag', {
+            type: 'line', options: o,
+            data: {
+                labels: tv.gesamt.map(function (_, k) { return (k < 10 ? '0' : '') + k + ':00'; }), datasets: [
+                    { label: 'Sommer (Apr–Sep)', data: tv.sommer, borderColor: '#f472b6', pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'Winter (Okt–Mär)', data: tv.winter, borderColor: '#38bdf8', pointRadius: 0, borderWidth: 2, fill: false },
+                    { label: 'Jahresmittel', data: tv.gesamt, borderColor: '#94a3b8', pointRadius: 0, borderWidth: 1, borderDash: [4, 3], fill: false },
+                    { label: 'PV mittlerer Tag', data: pvTag, borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.15)', pointRadius: 0, borderWidth: 1.5, fill: true, yAxisID: 'y2' }
+                ]
+            }
+        });
+        var cap = U.el('pvc-pr-tag-caption');
+        if (cap) cap.textContent = 'Mittlerer Tagesverlauf der Börsenpreise ' + sp.jahr + ' (skaliert) und der PV-Erzeugung: Mittags drückt PV die Preise, besonders im Sommer.';
+        if (b.marktwertSolarMonateCt) {
+            var mm = new Array(12).fill(0), mn = new Array(12).fill(0), mj = root.PVCPV.MONAT_JE_STUNDE;
+            for (var h2 = 0; h2 < 8760; h2++) { mm[mj[h2]] += sp.werte[h2]; mn[mj[h2]]++; }
+            var om = U.chartOptions({ yTitle: 'ct/kWh', unit: 'ct/kWh', decimals: 2 });
+            om.scales.y.beginAtZero = false;
+            var ds = [
+                { type: 'bar', label: 'Börsenpreis Monatsmittel', data: mm.map(function (x, k) { return x / mn[k]; }), backgroundColor: 'rgba(56,189,248,0.5)' },
+                { type: 'bar', label: 'Marktwert Solar', data: b.marktwertSolarMonateCt, backgroundColor: 'rgba(245,158,11,0.7)' }
+            ];
+            if (v.pr_verguetung === 'marktpraemie') ds.push({ type: 'line', label: 'Anzulegender Wert', data: new Array(12).fill(Number(v.pr_anzulegender_wert)), borderColor: '#34d399', pointRadius: 0, borderWidth: 2, borderDash: [5, 3] });
+            chart('pvc-pr-monate', { type: 'bar', options: om, data: { labels: MONATE, datasets: ds } });
+            var cm = U.el('pvc-pr-monate-caption');
+            if (cm) cm.textContent = 'Monatsmarktwert Solar gegenüber dem mittleren Börsenpreis. Liegt der Marktwert unter dem anzulegenden Wert, gleicht die Marktprämie die Differenz aus (außer in Stunden mit negativem Preis).';
+        }
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);

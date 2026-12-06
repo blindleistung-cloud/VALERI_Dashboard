@@ -283,7 +283,31 @@
                     <p class="pvc-intro">Bundeseinheitliche Werte des gewählten Preisjahres – gesperrt, bei Bedarf per 🔒 überschreibbar.</p>
                     <div class="pvc-fields" data-param-group="preise.umlagen"></div>
 
-                    <div class="pvc-placeholder">Energiepreise und Einspeiseerlöse folgen (#18).</div>
+                    <h4>Energiebezug</h4>
+                    <div class="pvc-fields" data-param-group="preise.energie"></div>
+                    <h4>Einspeisung</h4>
+                    <div class="pvc-fields" data-param-group="preise.einspeisung"></div>
+                    <h4>Preisentwicklung</h4>
+                    <div class="pvc-fields" data-param-group="preise.steigerung"></div>
+                    <h4>Umsatzsteuer</h4>
+                    <div class="pvc-fields" data-param-group="preise.steuer"></div>
+
+                    <h4>Energiewert und Einspeiseerlöse im ersten Jahr</h4>
+                    <div id="pvc-pr-hinweis"></div>
+                    <div class="pvc-kpis" id="pvc-pr-kpis"></div>
+                    <div id="pvc-pr-tabelle"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-pr-tag"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-pr-tag-caption"></p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-pr-monate"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-pr-monate-caption"></p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-pr-narrativ"></div>
+                    <div id="pvc-pr-entwicklung"></div>
 
                     <details class="pvc-param-details pvc-no-report">
                         <summary>Alle Parameter mit Kategorie, Quelle und Stand</summary>
@@ -320,6 +344,7 @@
     <script src="pv_campus_netz.js"></script>
     <script src="pv_campus_pv.js"></script>
     <script src="pv_campus_speicher.js"></script>
+    <script src="pv_campus_preise.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>

@@ -57,6 +57,8 @@ Pflege der Mittelspannungs-Netzentgelte je Regelzone: [docs/netzentgelte-pflegen
 
 PV-Ertragsprofile für den Referenzstandort Hannover (PVGIS, typisches Jahr, Raster Neigung × Azimut) erzeugt `python3 tools/build_pv_profiles.py` (Python 3.8+ ohne Zusatzpakete, braucht Internetzugang zu re.jrc.ec.europa.eu) nach `data/pv/hannover/`. Solange dort nur der Platzhalter `index.json` liegt, rechnet der Analysator mit einem eingebauten, deutlich gekennzeichneten Ersatzmodell.
 
+Day-Ahead-Börsenpreise (Gebotszone DE-LU, Stundenmittel MEZ) für das Spotprofil und die Einspeiseerlöse holt `node tools/build_spot_profiles.js [Jahre]` von der Energy-Charts-API (Fraunhofer ISE; Daten Bundesnetzagentur | SMARD.de, CC BY 4.0) nach `data/spot/`. Hinter einem Proxy: `NODE_USE_ENV_PROXY=1 node tools/build_spot_profiles.js`. Danach `node tools/build_data_js.js` ausführen.
+
 ## Technologies
 
 - **HTML5**: Semantic structure.
