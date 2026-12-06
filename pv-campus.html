@@ -318,7 +318,34 @@
                 <!-- TAB 6: ERGEBNISSE -->
                 <div id="tab-ergebnisse" class="tab-content">
                     <h3>6. Ergebnisse</h3>
-                    <div class="pvc-placeholder">Ergebnisse folgen (#19).</div>
+                    <p class="pvc-intro">Zahlungsreihe über die Nutzungsdauer, Kapitalwert, Investgrenze und Szenarien – Preise des Jahres 1 als Basis, nachschüssig abgezinst.</p>
+                    <div class="pvc-fields" data-param-group="wi.grund"></div>
+                    <div id="pvc-wi-hinweis"></div>
+                    <div class="pvc-kpis" id="pvc-wi-kpis"></div>
+                    <div class="pvc-two-col">
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-wi-kurve"></canvas></div>
+                            <p class="pvc-chart-caption">Kumulierter Barwert der Hauptvariante je Szenario; Schnittpunkt mit der Nulllinie = dynamische Amortisation.</p>
+                        </div>
+                        <div>
+                            <div class="pvc-chart-box"><canvas id="pvc-wi-wasserfall"></canvas></div>
+                            <p class="pvc-chart-caption">Zahlungen im ersten Betriebsjahr nach Vorteilsart (grün) und Kosten (rot).</p>
+                        </div>
+                    </div>
+                    <div class="narrative-box pvc-narrative" id="pvc-wi-narrativ"></div>
+                    <h4>Szenarien Likely / Worst / Best</h4>
+                    <div id="pvc-wi-szenarien"></div>
+                    <h4>Variantenvergleich</h4>
+                    <div id="pvc-wi-varianten"></div>
+                    <details class="pvc-param-details">
+                        <summary>Ersatz, Rückbau und Szenario-Bandbreiten</summary>
+                        <div class="pvc-fields" data-param-group="wi.kosten"></div>
+                        <div class="pvc-fields" data-param-group="wi.szenarien"></div>
+                    </details>
+                    <details class="pvc-param-details pvc-reihe-box">
+                        <summary>Zahlungsreihe der Hauptvariante (Likely)</summary>
+                        <div id="pvc-wi-reihe"></div>
+                    </details>
                 </div>
 
                 <!-- TAB 7: SENSITIVITÄT -->
@@ -345,6 +372,7 @@
     <script src="pv_campus_pv.js"></script>
     <script src="pv_campus_speicher.js"></script>
     <script src="pv_campus_preise.js"></script>
+    <script src="pv_campus_wirtschaft.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_lastgang.js"></script>
     <script src="pv_campus.js"></script>

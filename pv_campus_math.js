@@ -520,6 +520,12 @@
             out.preise.voll = Pr.bewertung({ v: v, last: prof.werte, netzbezug: prof.werte, einspeisung: einV, schrittH: prof.schrittH, pvStunden: pvS });
             out.preise.art = v.pr_einspeise_art === 'voll' ? 'voll' : 'ueberschuss';
         }
+        // Wirtschaftlichkeit (#19): Zahlungsreihen, Kapitalwert, Investgrenze, Szenarien, Varianten
+        if (root.PVCWirtschaft && out.preise) {
+            out.wirtschaft = root.PVCWirtschaft.auswertung(out, v, state.anlagen, {
+                cache: context && context.cache, profKey: prof === (cacheE && cacheE.lg) ? cacheE.lgKey : (cacheE && cacheE.synthKey)
+            });
+        }
         // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
         if (out.netz) {
             var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];

@@ -211,3 +211,11 @@ body.report-mode .pvc-anlage-nr { background: #eee; color: #000; }
 #tab-erzeugung h5, #tab-speicher h5 { margin: 1rem 0 0.4rem; font-size: 0.95rem; color: var(--text-secondary, #cbd5e1); }
 body.report-mode #tab-erzeugung h5, body.report-mode #tab-speicher h5 { color: #000; }
 #tab-speicher .pvc-param-details { margin-bottom: 1.25rem; }
+
+/* Tab 6 – Wirtschaftlichkeit (#19) */
+.pvc-table-scroll { overflow-x: auto; }
+.pvc-reihe { font-size: 0.8rem; white-space: nowrap; }
+.pvc-reihe td, .pvc-reihe th { padding: 0.3rem 0.5rem; }
+.pvc-haupt { color: var(--primary-color); }
+body.report-mode .pvc-reihe-box { display: block; }
+body.report-mode .pvc-reihe-box > *:not(summary) { display: block; }
