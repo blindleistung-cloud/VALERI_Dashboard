@@ -296,30 +296,36 @@
                         <div id="pvc-sp-preis"></div>
                         <div id="pvc-sp-grenze"></div>
                         <div id="pvc-sp-vergleich"></div>
-                        <div class="pvc-two-col">
-                            <div>
-                                <div class="pvc-chart-box"><canvas id="pvc-sp-soc"></canvas></div>
-                                <p class="pvc-chart-caption" id="pvc-sp-soc-caption"></p>
-                            </div>
-                            <div>
-                                <div class="pvc-tag-wahl pvc-no-report">
-                                    <label>Beispieltag
-                                        <select id="pvc-sp-tag-modus">
+                        <div class="pvc-tag-block">
+                            <div class="pvc-tag-wahl pvc-no-report">
+                                <label>Beispieltag
+                                    <select id="pvc-sp-tag-modus">
+                                        <optgroup label="Einzelner Tag">
                                             <option value="entladung">höchste Entladung</option>
                                             <option value="sonnig">sonnigster Tag (höchster PV-Ertrag)</option>
                                             <option value="spitze">höchste Netzbezugsspitze</option>
                                             <option value="spread">größter Börsenpreis-Abstand</option>
                                             <option value="datum">Datum wählen</option>
-                                        </select>
-                                    </label>
+                                        </optgroup>
+                                        <optgroup label="Typischer Tag (Median im Quartal)">
+                                            <option value="q:winter">Winter (Dez–Feb)</option>
+                                            <option value="q:fruehling">Frühling (Mär–Mai)</option>
+                                            <option value="q:sommer">Sommer (Jun–Aug)</option>
+                                            <option value="q:herbst">Herbst (Sep–Nov)</option>
+                                        </optgroup>
+                                    </select>
+                                </label>
+                                <span class="pvc-tag-datumwahl">
                                     <button type="button" class="pvc-icon-btn" id="pvc-sp-tag-zurueck" title="Vortag" aria-label="Vortag">◀</button>
                                     <input type="date" id="pvc-sp-tag-datum" aria-label="Datum des Beispieltags">
                                     <button type="button" class="pvc-icon-btn" id="pvc-sp-tag-vor" title="Folgetag" aria-label="Folgetag">▶</button>
-                                </div>
-                                <div class="pvc-chart-box"><canvas id="pvc-sp-tag"></canvas></div>
-                                <p class="pvc-chart-caption" id="pvc-sp-tag-caption"></p>
+                                </span>
                             </div>
+                            <div class="pvc-chart-box pvc-tag-chart"><canvas id="pvc-sp-tag"></canvas></div>
+                            <p class="pvc-chart-caption" id="pvc-sp-tag-caption"></p>
                         </div>
+                        <div class="pvc-chart-box"><canvas id="pvc-sp-soc"></canvas></div>
+                        <p class="pvc-chart-caption" id="pvc-sp-soc-caption"></p>
                         <div class="narrative-box pvc-narrative" id="pvc-sp-narrativ"></div>
                         <div id="pvc-sp-beitraege"></div>
                         <div id="pvc-sp-verlauf"></div>

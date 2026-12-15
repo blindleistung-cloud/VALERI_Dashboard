@@ -182,7 +182,7 @@ test('#37 Tooltip: Einheit und Nachkommastellen je Datenreihe (Ladezustand in %,
     assert.strictEqual(U.tooltipText({ label: 'Faktor', einheit: '' }, 2, {}), 'Faktor: 2');
     // Gemischte Diagramme setzen die Einheit an der Datenreihe
     const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
-    assert.ok(/label: 'Ladezustand', data: dsoc,[^}]*yAxisID: 'y2', einheit: '%'/.test(ui), 'Beispieltag');
+    assert.ok(/label: 'Ladezustand'( \+ med)?, data: dsoc,[^}]*yAxisID: 'y2', einheit: '%'/.test(ui), 'Beispieltag');
     assert.ok(/label: 'PV mittlerer Tag'[^}]*yAxisID: 'y2', einheit: 'kW'/.test(ui), 'Preise Tab 5');
     assert.ok(!/' kW' : ' ct\/kWh'/.test(ui), 'keine Sonderlösung mehr');
     // ⓘ-Erklärung und Glossar als HTML
@@ -201,4 +201,58 @@ test('#37 Seite: Glossar im Speicher-Tab und im Report-Anhang, Tagesauswahl, Skr
     for (const t of ['Bemessungshilfe Peak Shaving – unabhängig vom eingestellten Speicher', 'Peak Shaving ist ausgeschaltet – Ihr Speicher senkt die Jahreshöchstleistung nicht',
         'Netzbezug begrenzen auf', 'Benötigter Speicher', 'Ihr Speicher (eingestellt)', 'Bemessener Speicher', 'Annahmen der Bemessungshilfe', 'PV je Teilanlage gestapelt',
         'Wetter des typischen Jahres (PVGIS, ', 'Stundenwerte, daher Treppenform']) assert.ok(ui.includes(t), t);
+});
+
+/* #41 – volle Breite, typischer Tag je Quartal (Median) */
+test('#41 Quartale: Winter = Dez–Feb desselben Jahres, Frühling, Sommer, Herbst; 365 Tage vollständig', () => {
+    const k = M.kalender(2026);
+    const q = ['winter', 'fruehling', 'sommer', 'herbst'].map(key => S.quartalsTage(key, 365, k));
+    assert.deepStrictEqual(q.map(t => t.length), [90, 92, 92, 91]);
+    assert.strictEqual(new Set([].concat(...q)).size, 365);
+    const monate = t => Array.from(new Set(t.map(d => k[d].monat))).sort((a, b) => a - b);
+    assert.deepStrictEqual(monate(q[0]), [1, 2, 12]);
+    assert.deepStrictEqual(monate(q[1]), [3, 4, 5]);
+    assert.deepStrictEqual(monate(q[2]), [6, 7, 8]);
+    assert.deepStrictEqual(monate(q[3]), [9, 10, 11]);
+    assert.strictEqual(q[0][0], 0);                       // 1. Januar
+    assert.strictEqual(k[q[0][q[0].length - 1]].iso, '2026-12-31');
+    // ohne Kalender gleiche Einteilung (365 Tage)
+    assert.deepStrictEqual(Array.from(S.quartalsTage('winter', 365)), Array.from(q[0]));
+    assert.deepStrictEqual(Array.from(S.quartalsTage('gibtsnicht', 365, k)), []);
+});
+
+test('#41 Typischer Tag: Median je Schritt über die Tage des Quartals, getrennt je Reihe', () => {
+    assert.strictEqual(S.median([5, 1, 3]), 3);
+    assert.strictEqual(S.median([4, 1, 3, 2]), 2.5);
+    assert.strictEqual(S.median([]), null);
+    // drei Tage ¼-h: Tag 0 = 1, Tag 1 = 10, Tag 2 = 100 kW; Median = 10, Ausreißer ohne Einfluss
+    const schrittH = 0.25, spD = 96, last = new Float64Array(3 * spD);
+    for (let d = 0; d < 3; d++) for (let q = 0; q < spD; q++) last[d * spD + q] = [1, 10, 100][d] + q / 100;
+    const pv = new Float64Array(8760); for (let h = 0; h < 72; h++) pv[h] = h % 24 === 12 ? [0, 50, 60][Math.floor(h / 24)] : 0;
+    const t = S.typischerTag({ tage: [0, 1, 2], schrittH, schritte: { last }, stunden: { pv } });
+    assert.strictEqual(t.tage, 3);
+    assert.strictEqual(t.schritte.last.length, 96);
+    near(t.schritte.last[0], 10, 1e-12);
+    near(t.schritte.last[95], 10.95, 1e-12);
+    assert.strictEqual(t.stunden.pv.length, 24);
+    assert.strictEqual(t.stunden.pv[12], 50);
+    assert.strictEqual(t.stunden.pv[11], 0);
+    // gerade Anzahl Tage: Mittel der beiden mittleren
+    near(S.typischerTag({ tage: [0, 1], schrittH, schritte: { last } }).schritte.last[0], 5.5, 1e-12);
+    // konstante Tage → Median = Wert
+    const k = new Float64Array(10 * 24).fill(7);
+    assert.ok(S.typischerTag({ tage: [0, 3, 9], schrittH: 1, schritte: { k } }).schritte.k.every(x => x === 7));
+});
+
+test('#41 Seite: volle Breite, Beispieltag eigenständig mit Quartalsauswahl, Tabellen im Scroll-Rahmen', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'pv-campus.html'), 'utf8');
+    for (const v of ['q:winter', 'q:fruehling', 'q:sommer', 'q:herbst']) assert.ok(html.includes('value="' + v + '"'), v);
+    assert.ok(/Typischer Tag \(Median im Quartal\)/.test(html));
+    assert.ok(html.indexOf('id="pvc-sp-tag"') < html.indexOf('id="pvc-sp-soc"'), 'Beispieltag vor dem Jahresverlauf');
+    assert.ok(!/pvc-two-col">\s*<div>\s*<div class="pvc-chart-box"><canvas id="pvc-sp-soc"/.test(html), 'nicht mehr nebeneinander');
+    const css = fs.readFileSync(path.join(ROOT, 'pv_campus.css'), 'utf8');
+    assert.ok(/\.pvc-container \{ max-width: none; \}/.test(css));
+    assert.ok(/\.pvc-chart-box\.pvc-tag-chart \{ height: 460px; \}/.test(css));
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    assert.ok(ui.includes('function tabellenEinfassen()') && ui.includes('Typischer Tag im '));
 });
