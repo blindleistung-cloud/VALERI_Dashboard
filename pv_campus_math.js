@@ -496,7 +496,7 @@
         if (root.PVCSpeicher && v.sp_aktiv && prof.ok) {
             var cacheS = context && context.cache;
             var skey = JSON.stringify([ekey || null, cacheS && (prof === cacheS.lg ? cacheS.lgKey : cacheS.synthKey),
-                root.PVCParams.PARAMS.filter(function (p) { return /^(sp_|lg_einspeise|erz_einspeise|netz_|ul_|preisjahr)/.test(p.id); }).map(function (p) { return v[p.id]; })]);
+                root.PVCParams.PARAMS.filter(function (p) { return /^(sp_|lg_einspeise|erz_einspeise|netz_|ul_|preisjahr|pr_(?!st_))/.test(p.id); }).map(function (p) { return v[p.id]; })]);
             if (cacheS && cacheS.spKey === skey) out.speicher = cacheS.sp;
             else {
                 var kWpS = out.erzeugung ? out.erzeugung.kWp : 0;
@@ -512,7 +512,9 @@
             var Pr = root.PVCPreise, pvS = out.erzeugung.stunden;
             out.preise = { pv: Pr.bewertung({ v: v, last: prof.werte, netzbezug: out.bilanz.netzbezugReihe, einspeisung: out.bilanz.einspeisungReihe, schrittH: prof.schrittH, pvStunden: pvS }) };
             if (out.speicher && out.speicher.sim.netzbezugReihe) {
-                out.preise.speicher = Pr.bewertung({ v: v, last: prof.werte, netzbezug: out.speicher.sim.netzbezugReihe, einspeisung: out.speicher.sim.einspeisungReihe, schrittH: prof.schrittH, pvStunden: pvS });
+                // vorzeichenrichtig; Verschiebung gegenüber „nur PV“ zum Stundenwert (#38)
+                out.preise.speicher = Pr.bewertung({ v: v, last: prof.werte, netzbezug: out.speicher.sim.netzbezugReihe, einspeisung: out.speicher.sim.einspeisungReihe, schrittH: prof.schrittH, pvStunden: pvS,
+                    referenz: out.bilanz.netzbezugReihe });
             }
             // Volleinspeisung: gesamte Erzeugung bis zur Einspeisegrenze verkauft, kein vermiedener Bezug
             var gV = einspeisegrenzeKW(v, out.erzeugung.kWp), sphV = Math.round(1 / prof.schrittH), einV = new Float64Array(prof.werte.length);

@@ -96,6 +96,21 @@
             bedeutung: 'Wie oft der nutzbare Inhalt im Jahr rechnerisch einmal ganz entladen wird. Maß für die Auslastung und für die zyklische Alterung.'
         },
         {
+            id: 'preisabstand', gruppe: 'speicher', begriff: 'Preisabstand (Spread)',
+            formel: 'Börsenpreis beim Entladen − Börsenpreis beim Laden [ct/kWh], gewichtet mit der Energie',
+            bedeutung: 'Was die Preisoptimierung je verschobener kWh am Spotmarkt gewinnt, bevor Verluste und Verschleiß abgehen. Er schwankt von Jahr zu Jahr – deshalb der Vergleich der Referenzjahre und das Szenario „Preisspread“.'
+        },
+        {
+            id: 'fahrschwelle', gruppe: 'speicher', begriff: 'Fahrschwelle der Preisoptimierung',
+            formel: 'Entladepreis × Wirkungsgrad > Ladepreis + Schwelle (Verschleiß + Mindest-Spread je geladener kWh) + Netzentgelt und Umlagen auf die Verluste',
+            bedeutung: 'Der Speicher verschiebt nur, wenn der Preisabstand die Verluste, den Verschleiß und den eingestellten Mindest-Spread deckt. Darunter bleibt er für den Eigenverbrauch frei – zusätzliche Zyklen ohne Nutzen gibt es nicht.'
+        },
+        {
+            id: 'netzladung', gruppe: 'speicher', begriff: 'Netzladung',
+            formel: 'Laden aus dem Netz in günstigen Stunden, höchstens bis zur bisherigen Jahreshöchstleistung (bzw. Peak-Grenze)',
+            bedeutung: 'Die geladene Energie trägt Netzentgelt-Arbeitspreis, Steuern und Umlagen – beim Entladen in die eigene Last werden sie wieder vermieden, netto zählen nur die Verluste. Eine Rückspeisung ins Netz gibt es nicht.'
+        },
+        {
             id: 'bhGrenze', gruppe: 'bemessung', begriff: 'Netzbezug begrenzen auf (Bemessungshilfe)',
             formel: 'Grenze mit dem höchsten Netto unter rund 40 geprüften Grenzen zwischen heutiger Spitze nach PV und 40 % davon',
             bedeutung: 'Ergebnis der Bemessungshilfe: Auf diese Leistung lohnt es sich am meisten, den Netzbezug zu begrenzen. Sie ist unabhängig vom eingestellten Speicher.'
@@ -172,6 +187,13 @@
             case 'vollzyklen':
                 if (!isFinite(w.entladungKWh) || !(w.nutzbarKWh > 0)) return '';
                 return nf(w.entladungKWh) + ' kWh ÷ ' + nf(w.nutzbarKWh) + ' kWh = ' + nf(w.entladungKWh / w.nutzbarKWh) + ' Vollzyklen im Jahr.';
+            case 'preisabstand':
+                if (!isFinite(w.entladepreisCt) || !isFinite(w.ladepreisCt) || w.entladepreisCt === null || w.ladepreisCt === null) return '';
+                return nf(w.entladepreisCt, 2) + ' ct − ' + nf(w.ladepreisCt, 2) + ' ct = ' + nf(w.entladepreisCt - w.ladepreisCt, 2) + ' ct/kWh im Mittel des Jahres.';
+            case 'fahrschwelle':
+                if (!isFinite(w.schwelleCt) || !(w.eta > 0)) return '';
+                return 'Bei 5 ct Ladepreis lohnt das Entladen ab (5 + ' + nf(w.schwelleCt, 2) + ') ct ÷ ' + nf(w.eta * 100) + ' % = ' +
+                    nf((5 + w.schwelleCt) / w.eta, 1) + ' ct/kWh Börsenpreis (ohne Netzentgelt und Umlagen auf die Verluste).';
             case 'bhGrenze':
                 if (!dm || !dm.beste) return '';
                 return dm.beste.reduktionKW > 0 ? 'Heutige Spitze nach PV ' + nf(dm.peakKW, 1) + ' kW − ' + nf(dm.beste.reduktionKW, 1) + ' kW = ' + nf(dm.beste.grenzeKW, 1) + ' kW.'

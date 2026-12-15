@@ -47,6 +47,7 @@
      */
     var TREIBER = [
         { key: 'energie', label: 'Energiepreis', art: 'rel' },
+        { key: 'spread', label: 'Preisspread (Speicher)', art: 'rel' },
         { key: 'ev', label: 'Eigenverbrauch', art: 'rel' },
         { key: 'ertrag', label: 'PV-Ertrag', art: 'rel' },
         { key: 'zins', label: 'Zinssatz', art: 'pp' },
@@ -64,6 +65,7 @@
         return TREIBER.filter(function (t) {
             if (t.key === 'speicher') return m.investSpEUR > 0;
             if (t.key === 'ev') return y1.vermiedenKWh > 0;
+            if (t.key === 'spread') return Math.abs(y1.zeitEUR || 0) > 0.5;
             if (t.key === 'erloes') return y1.einKWh > 0;
             if (t.key === 'invest') return ziel !== 'investgrenze' && m.investPVEUR > 0;
             return true;
@@ -83,6 +85,9 @@
         switch (key) {
             case 'energie':
                 o.energieCt = m.energieCt * f; o.erloesNachCt = m.erloesNachCt * f; break;
+            case 'spread':
+                // Preisunterschiede skaliert, Mittel unverändert: wirkt auf den Zeitwert der Verschiebung (#38)
+                o.zeitFaktor = (m.zeitFaktor === undefined ? 1 : m.zeitFaktor) * f; break;
             case 'ev':
                 // Eigenverbrauch verschiebt sich zulasten bzw. zugunsten der Einspeisung (Energieerhaltung)
                 o.jahr = function (t, sk) {

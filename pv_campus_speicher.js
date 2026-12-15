@@ -130,14 +130,22 @@
                 help: 'Zweite Priorität. Der Speicher entlädt, sobald der Netzbezug die Leistungsgrenze überschreiten würde (#17).'
             },
             {
+                id: 'sp_strat_preis', group: 'sp.strategie', label: 'Preisoptimierung', type: 'bool', category: 'stellschraube', default: false,
+                checkLabel: '3. Preisoptimierung (Spotmarkt): günstig laden, in teuren Stunden entladen', relevant: aktiv, source: 'Gestaltungsvariante', asOf: '2026-12-15', wide: true,
+                abgeleitet: function (s) { return P.getValue(s, 'sp_strat_preis') && P.getValue(s, 'pr_modell') === 'fest' ? 'beim Festpreis ohne Wirkung – Energiepreis-Modell in Tab 5 auf Spotprofil oder strukturierte Beschaffung stellen' : ''; },
+                help: 'Dritte Priorität (#38). Fahrplan je Tag aus den Day-Ahead-Preisen: Laden in günstigen Stunden (PV-Überschuss, auf Wunsch aus dem Netz), Entladen in teuren Stunden – nur in die eigene Last, nie ins Netz. ' +
+                    'Gefahren wird nur, wenn der Preisabstand Verluste, Verschleiß und den Mindest-Preisspread deckt. Wirkt nur mit Börsenpreisen (Spotprofil oder strukturierte Beschaffung); beim Festpreis bringt zeitliches Verschieben nichts und die Strategie bleibt aus. ' +
+                    'Allein oder zusammen mit dem Eigenverbrauch wählbar; im Variantenvergleich steht sie dem Betrieb ohne Preisoptimierung gegenüber.'
+            },
+            {
                 id: 'sp_strat_ev', group: 'sp.strategie', label: 'Eigenverbrauch', type: 'bool', category: 'stellschraube', default: true,
-                checkLabel: '3. Eigenverbrauch: PV-Überschuss laden, bei Netzbezug entladen', relevant: aktiv, source: 'Gestaltungsvariante', asOf: STAND, wide: true,
-                help: 'Dritte Priorität. Nutzt nur den Energieinhalt, den Reserve und Peak Shaving nicht beanspruchen (#15).'
+                checkLabel: '4. Eigenverbrauch: PV-Überschuss laden, bei Netzbezug entladen', relevant: aktiv, source: 'Gestaltungsvariante', asOf: STAND, wide: true,
+                help: 'Vierte Priorität. Nutzt nur den Energieinhalt, den Reserve und Peak Shaving nicht beanspruchen (#15). Zusammen mit der Preisoptimierung wird jeder PV-Überschuss eingespeichert (ohne Verschleißschwelle); wann entladen wird, bestimmt dann der Preis-Fahrplan.'
             },
             {
                 id: 'sp_ev_prognose', group: 'sp.strategie', label: 'Prognosebasiertes Laden', type: 'bool', category: 'stellschraube', default: false,
                 checkLabel: 'Mittagsspitze laden statt morgens voll werden (ideale Tagesprognose)', wide: true,
-                relevant: function (s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_ev'); }, source: 'Gestaltungsvariante', asOf: STAND,
+                relevant: function (s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_ev') && !P.getValue(s, 'sp_strat_preis'); }, source: 'Gestaltungsvariante', asOf: STAND,
                 help: 'Der Speicher lädt nur den Teil des PV-Überschusses oberhalb einer Tagesschwelle, sodass er erst zur Mittagsspitze voll wird. Das verringert die Abregelung bei einer Einspeisegrenze. Gerechnet mit idealer Prognose (Tagesverlauf von PV und Last bekannt) – reale Prognosen erreichen etwas weniger. Lohnt sich nur, wenn sonst abgeregelt würde; ohne Abregelung kann der Eigenverbrauch leicht sinken, weil der Speicher später voll wird.'
             }
         ]);
@@ -168,7 +176,8 @@
             socMin: Number(v.sp_soc_min) / 100, socMax: Number(v.sp_soc_max) / 100,
             ev: v.sp_strat_ev ? { prognose: !!v.sp_ev_prognose } : null,
             reserve: null,
-            peak: null
+            peak: null,
+            preis: null
         };
         api_erweitern.forEach(function (fn) { fn(cfg, v, o); });
         return cfg;
@@ -182,14 +191,18 @@
      * Ein Jahr mit Speicher. Je Schritt in dieser Reihenfolge:
      *   1. PV deckt die Last direkt (Eigenverbrauch direkt).
      *   2. Peak Shaving entlädt bis zur Untergrenze von Reserve/Herstellergrenze.
-     *   3. Eigenverbrauch entlädt bis zur Untergrenze von Reserve und Peak-Vorhalt.
-     *   4. PV-Überschuss lädt (Eigenverbrauch; bei Prognose verzögert).
-     *   5. Netzladung für Reserve bzw. Peak-Vorhalt, falls erlaubt.
-     *   6. Rest des Überschusses wird bis zur Einspeisegrenze eingespeist, darüber abgeregelt.
+     *   3. Preisoptimierung entlädt in den laut Tagesfahrplan teuren Stunden (#38).
+     *   4. Eigenverbrauch entlädt bis zur Untergrenze von Reserve und Peak-Vorhalt
+     *      (mit Preisoptimierung bestimmt deren Fahrplan die Entladung).
+     *   5. PV-Überschuss lädt (Eigenverbrauch; bei Prognose verzögert; Preisoptimierung bis zum Fahrplanziel).
+     *   6. Netzladung für Reserve, Peak-Vorhalt bzw. Fahrplan, falls erlaubt.
+     *   7. Rest des Überschusses wird bis zur Einspeisegrenze eingespeist, darüber abgeregelt.
+     * Mit d.preisCt (ct/kWh je Stunde) wird die Verschiebung gegenüber „nur PV“ summiert:
+     * r.verschiebung = { kWh: Σ ΔB, wertCt: Σ ΔB × Preis } mit ΔB = Netzbezug nur PV − Netzbezug mit Speicher.
      * Der Ladezustand zu Jahresbeginn wird so gewählt, dass er dem am Jahresende
      * entspricht (zweiter Durchlauf mit dem Endwert).
      *
-     * @param {object} d   { last: kW je Schritt, schrittH, pv: kW je Stunde (8.760), grenzeKW, tage? }
+     * @param {object} d   { last: kW je Schritt, schrittH, pv: kW je Stunde (8.760), grenzeKW, tage?, preisCt? (8.760) }
      * @param {object} cfg konfiguration(…)
      * @param {object} [opt] { reihen: true → Zeitreihen; startE: Anfangsladezustand kWh }
      */
@@ -215,13 +228,14 @@
         var hooks = root.PVCSpeicher.strategien.filter(function (hk) { return !hk.aktiv || hk.aktiv(cfg); });
         var hU = hooks.filter(function (hk) { return hk.untergrenze; }), hN = hooks.filter(function (hk) { return hk.netzladung; });
         var hS = hooks.filter(function (hk) { return hk.nachSchritt; }), nU = hU.length, nN = hN.length, nS = hS.length, j;
-        var ctx = { cfg: cfg, d: d, dt: dt, spD: spD, spH: spH, Emin: Emin, Emax: Emax, ec: ec, ed: ed, K: K };
+        var ctx = { cfg: cfg, d: d, dt: dt, spD: spD, spH: spH, Emin: Emin, Emax: Emax, ec: ec, ed: ed, K: K, grenze: grenze };
+        var preisCt = d.preisCt || null, nP = preisCt ? preisCt.length : 0;
         hooks.forEach(function (hk) { if (hk.start) hk.start(ctx); });
 
         var monatJeStunde = root.PVCPV ? root.PVCPV.MONAT_JE_STUNDE : null;
         var monate = [];
         for (var m = 0; m < 12; m++) monate.push({ verbrauch: 0, erzeugung: 0, eigenverbrauch: 0, einspeisung: 0, abregelung: 0, netzbezug: 0, ladung: 0, entladung: 0 });
-        var s = { V: 0, G: 0, EVd: 0, ein: 0, ab: 0, B: 0, ladPV: 0, ladNetz: 0, entPeak: 0, entEV: 0, verl: 0, socSum: 0 };
+        var s = { V: 0, G: 0, EVd: 0, ein: 0, ab: 0, B: 0, ladPV: 0, ladNetz: 0, entPeak: 0, entEV: 0, entPreis: 0, verl: 0, socSum: 0, dB: 0, dBc: 0 };
         var maxL = 0, maxLi = 0, maxB = 0, maxBi = 0, maxEin = 0;
         var R = opt.reihen ? { netzbezug: new Float64Array(n), einspeisung: new Float64Array(n), soc: new Float32Array(n), entladung: new Float32Array(n), ladung: new Float32Array(n) } : null;
 
@@ -231,7 +245,7 @@
             var L = last[i] > 0 ? last[i] : 0;
             var G = h < pv.length ? pv[h] : 0;
             var ev = L < G ? L : G;
-            var D = L - ev, U = G - ev;
+            var D = L - ev, U = G - ev, D0 = D;
             ctx.D = D; ctx.U = U; ctx.E = E;
 
             // Untergrenzen (am Ende des Schritts einzuhalten)
@@ -245,14 +259,22 @@
             var floorEV = Math.min(Emax, Math.max(floorReserve, floorPeakVorhalt));
 
             var entMax = cfg.Pe, ladMax = cfg.Pl;
-            var dis = 0, disPeak = 0, disEV = 0;
+            var dis = 0, disPeak = 0, disEV = 0, disPreis = 0;
             // 2. Peak Shaving
             if (cfg.peak && D > cfg.peak.zielKW) {
                 disPeak = Math.min(D - cfg.peak.zielKW, entMax, Math.max(0, (E - floorReserve) * ed / dt));
                 D -= disPeak; E -= disPeak * dt / ed; entMax -= disPeak; dis += disPeak;
             }
-            // 3. Eigenverbrauch
-            if (cfg.ev && D > 0) {
+            // 3. Preisoptimierung: nur in Stunden, für die der Fahrplan eine Entladung vorsieht, bis zum Fahrplanziel
+            if (cfg.preis && ctx.preisEnt && D > 0) {
+                var zielP = Math.max(ctx.preisZiel, floorEV);
+                if (E > zielP + 1e-9) {
+                    disPreis = Math.min(D, entMax, (E - zielP) * ed / dt);
+                    D -= disPreis; E -= disPreis * dt / ed; entMax -= disPreis; dis += disPreis;
+                }
+            }
+            // 4. Eigenverbrauch (mit Preisoptimierung entlädt nur deren Fahrplan)
+            if (cfg.ev && !cfg.preis && D > 0) {
                 disEV = Math.min(D, entMax, Math.max(0, (E - floorEV) * ed / dt));
                 D -= disEV; E -= disEV * dt / ed; dis += disEV;
             }
@@ -265,7 +287,10 @@
                     var bedarf = Math.max(0, floorEV - E) / ec / dt;
                     wunsch = Math.max(Math.min(U, bedarf), U - ctx.prognoseSchwelle);
                 }
-                if (!cfg.ev) {
+                if (cfg.preis && !cfg.ev) {
+                    // Preisoptimierung allein: PV-Überschuss nur bis zum Fahrplanziel (bzw. den Untergrenzen)
+                    wunsch = Math.min(U, Math.max(0, Math.max(floorEV, ctx.preisZiel === undefined ? floorEV : ctx.preisZiel) - E) / ec / dt);
+                } else if (!cfg.ev) {
                     // ohne Eigenverbrauchsstrategie nur so weit laden, wie Reserve/Peak-Vorhalt es brauchen
                     wunsch = Math.min(U, Math.max(0, floorEV - E) / ec / dt);
                 }
@@ -280,6 +305,7 @@
                     if (w > 0) {
                         var l = Math.max(0, Math.min(w, ladMax, (Emax - E) / ec / dt));
                         E += l * dt * ec; ladMax -= l; ladNetz += l; D += l;
+                        if (hN[j].gebucht) hN[j].gebucht(ctx, l);
                     }
                 }
             }
@@ -294,13 +320,14 @@
             var lad = ladPV + ladNetz;
             var verl = lad * (1 - ec) + dis * (1 / ed - 1);
             s.V += L; s.G += G; s.EVd += ev; s.ein += ein; s.ab += ab; s.B += b;
-            s.ladPV += ladPV; s.ladNetz += ladNetz; s.entPeak += disPeak; s.entEV += disEV; s.verl += verl; s.socSum += E;
+            s.ladPV += ladPV; s.ladNetz += ladNetz; s.entPeak += disPeak; s.entEV += disEV; s.entPreis += disPreis; s.verl += verl; s.socSum += E;
+            if (nP) { s.dB += D0 - b; s.dBc += (D0 - b) * preisCt[h % nP]; }
             var mo = monatJeStunde ? monatJeStunde[h] : Math.min(11, Math.floor(h / 730));
             var M = monate[mo];
             M.verbrauch += L * dt; M.erzeugung += G * dt; M.eigenverbrauch += (ev + ladPV) * dt; M.einspeisung += ein * dt;
             M.abregelung += ab * dt; M.netzbezug += b * dt; M.ladung += lad * dt; M.entladung += dis * dt;
             if (R) { R.netzbezug[i] = b; R.einspeisung[i] = ein; R.soc[i] = K > 0 ? E / K : 0; R.entladung[i] = dis; R.ladung[i] = lad; }
-            ctx.E = E; ctx.dis = dis; ctx.lad = lad; ctx.b = b;
+            ctx.E = E; ctx.dis = dis; ctx.lad = lad; ctx.b = b; ctx.disPreis = disPreis; ctx.ladPV = ladPV; ctx.ladNetz = ladNetz;
             for (j = 0; j < nS; j++) hS[j].nachSchritt(ctx);
         }
 
@@ -313,7 +340,7 @@
             eigenverbrauchKWh: (s.EVd + s.ladPV) * dt,          // PV-Strom, der nicht ins Netz geht
             einspeisungKWh: s.ein * dt, abregelungKWh: s.ab * dt, netzbezugKWh: s.B * dt,
             ladungPVKWh: s.ladPV * dt, ladungNetzKWh: s.ladNetz * dt,
-            entladungKWh: (s.entPeak + s.entEV) * dt, entladungPeakKWh: s.entPeak * dt, entladungEVKWh: s.entEV * dt,
+            entladungKWh: (s.entPeak + s.entEV + s.entPreis) * dt, entladungPeakKWh: s.entPeak * dt, entladungEVKWh: s.entEV * dt, entladungPreisKWh: s.entPreis * dt,
             verlusteKWh: s.verl * dt, startE: startE, endeE: E,
             spitzeVorherKW: maxL, spitzeVorherIndex: maxLi, spitzeNachherKW: maxB, spitzeNachherIndex: maxBi,
             pvBeiSpitzeVorherKW: pv[Math.floor(maxLi / spH)] || 0,
@@ -321,6 +348,7 @@
             monate: monate
         };
         r.vollzyklen = r.entladungKWh / nutzbar;
+        if (nP) r.verschiebung = { kWh: s.dB * dt, wertCt: s.dBc * dt };
         r.mittlererSoc = K > 0 ? s.socSum / n / K : 0;
         r.eigenverbrauchsquote = r.erzeugungKWh > 0 ? r.eigenverbrauchKWh / r.erzeugungKWh : 0;
         r.autarkiegrad = r.verbrauchKWh > 0 ? (r.direktKWh + r.entladungKWh * (r.ladungPVKWh + r.ladungNetzKWh > 0 ? r.ladungPVKWh / (r.ladungPVKWh + r.ladungNetzKWh) : 0)) / r.verbrauchKWh : 0;
@@ -367,10 +395,10 @@
 
     var STRATEGIE_PROGNOSE = {
         name: 'ev-prognose',
-        aktiv: function (cfg) { return !!(cfg.ev && cfg.ev.prognose); },
+        aktiv: function (cfg) { return !!(cfg.ev && cfg.ev.prognose && !cfg.preis); },
         start: function (ctx) { ctx.prognoseTag = -1; ctx.prognoseSchwelle = undefined; },
         untergrenze: function (ctx) {
-            if (!ctx.cfg.ev || !ctx.cfg.ev.prognose) return null;
+            if (!ctx.cfg.ev || !ctx.cfg.ev.prognose || ctx.cfg.preis) return null;
             if (ctx.tag !== ctx.prognoseTag) { ctx.prognoseTag = ctx.tag; ctx.prognoseSchwelle = undefined; }
             if (ctx.prognoseSchwelle === undefined && ctx.U > 0) ctx.prognoseSchwelle = tagesSchwelle(ctx);
             return null;
@@ -626,6 +654,263 @@
         };
     });
 
+    /* ---------- Preisoptimierung am Spotmarkt (#38) ---------- */
+    var STAND_PREIS = '2026-12-15';
+    function preisAn(s) { return aktiv(s) && !!P.getValue(s, 'sp_strat_preis'); }
+
+    /** Zyklenfestigkeit: Vollzyklen bis 80 % Restkapazität allein durch Zyklen (aus der zyklischen Alterung). */
+    function zyklenfestigkeit(alterungZyk) {
+        var a = Number(alterungZyk);
+        return a > 0 ? 20 / a * 100 : Infinity;
+    }
+    /** Verschleißkosten je entladener kWh (ct/kWh) = Investition je kWh ÷ (Zyklenfestigkeit × Ladezustands-Spanne). */
+    function verschleissCt(v) {
+        var Z = zyklenfestigkeit(v.sp_alterung_zyk), sp = (Number(v.sp_soc_max) - Number(v.sp_soc_min)) / 100;
+        if (!isFinite(Z) || !(sp > 0)) return 0;
+        return Number(v.sp_invest_kwh) / (Z * sp) * 100;
+    }
+    function verschleissWerte(s) {
+        var o = {};
+        ['sp_alterung_zyk', 'sp_soc_max', 'sp_soc_min', 'sp_invest_kwh'].forEach(function (id) { o[id] = P.getValue(s, id); });
+        return o;
+    }
+    if (P && P.register) {
+        P.registerGroups({ 'sp.preis': { label: 'Speicher – Preisoptimierung', tab: 'tab-speicher' } });
+        P.register([
+            {
+                id: 'sp_preis_netzladen', group: 'sp.preis', label: 'Netzladung erlaubt', type: 'bool', category: 'stellschraube', default: true, wide: true,
+                checkLabel: 'In günstigen Stunden aus dem Netz laden (ohne neue Jahreshöchstleistung)', relevant: preisAn, source: 'Gestaltungsvariante (entschieden am 15.12.2026)', asOf: STAND_PREIS,
+                help: 'Ein: Der Speicher lädt in günstigen Stunden zusätzlich aus dem Netz, wenn der Abstand zur teuren Stunde die Schwelle übersteigt. Die Ladeleistung bleibt so begrenzt, dass keine neue Jahreshöchstleistung entsteht ' +
+                    '(mit Peak Shaving: unter dessen Grenze). Aus dem Netz geladener Strom geht nie zurück ins Netz. Aus: nur PV-Überschuss.'
+            },
+            {
+                id: 'sp_preis_min_spread', group: 'sp.preis', label: 'Mindest-Preisspread', unit: 'ct/kWh', type: 'number', step: 0.1, min: 0, max: 50,
+                category: 'annahme', default: 1.0, relevant: preisAn, source: 'Annahme: Sicherheitsabschlag für Abweichungen vom Fahrplan (Ausgleichsenergie)', asOf: STAND_PREIS,
+                help: 'Abstand je kWh, den eine Verschiebung über Verluste und Verschleiß hinaus mindestens bringen muss, bevor der Speicher sie fährt.'
+            },
+            {
+                id: 'sp_preis_verschleiss', group: 'sp.preis', label: 'Verschleißkosten je kWh Durchsatz', unit: 'ct/kWh', type: 'number', step: 0.1, min: 0, max: 100,
+                category: 'annahme', relevant: preisAn, asOf: STAND_PREIS,
+                default: function (s) { return Math.round(verschleissCt(verschleissWerte(s)) * 10) / 10; },
+                source: 'abgeleitet: Investition je kWh ÷ (Zyklenfestigkeit × Ladezustands-Spanne); Zyklenfestigkeit aus der zyklischen Alterung (Vollzyklen bis 80 % Restkapazität)',
+                abgeleitet: function (s) {
+                    var w = verschleissWerte(s), Z = zyklenfestigkeit(w.sp_alterung_zyk);
+                    var de = function (x, n) { return Number(x).toLocaleString('de-DE', { maximumFractionDigits: n || 0 }); };
+                    return isFinite(Z) ? 'Vorgabe: ' + de(w.sp_invest_kwh) + ' €/kWh ÷ (' + de(Z) + ' Vollzyklen × ' + de(Number(w.sp_soc_max) - Number(w.sp_soc_min)) + ' %) = ' +
+                        de(verschleissCt(w), 1) + ' ct/kWh' : 'ohne zyklische Alterung kein Verschleiß';
+                },
+                help: 'Jede entladene kWh verbraucht einen Teil der Zyklenfestigkeit. Gilt für Verschiebungen aus dem Netz und – bei Preisoptimierung ohne Eigenverbrauch – auch für PV-Strom. ' +
+                    'Die Vorgabe folgt Investition, zyklischer Alterung und Ladezustands-Spanne, solange kein eigener Wert eingetragen ist.'
+            }
+        ]);
+    }
+
+    /** Untergrenze des Ladezustands am Ende von Schritt i aus Reserve und Peak-Vorhalt (für den Fahrplan). */
+    function preisUntergrenze(ctx, i) {
+        var cfg = ctx.cfg, f = ctx.Emin;
+        if (cfg.peak) f = Math.max(f, cfg.peak.vorhalt * ctx.K);
+        if (cfg.reserve && ctx.res) {
+            var x = ctx.pr.fake;          // eigenes Objekt (kein Prototyp von ctx – das bremst die Schrittschleife)
+            x.res = ctx.res; x.i = i; x.k = i % ctx.spD; x.tag = Math.floor(i / ctx.spD);
+            var l = STRATEGIE_RESERVE.lage(x);
+            if (l.aktiv) f = Math.max(f, l.halten ? ctx.res.ziel : STRATEGIE_RESERVE.rampe(x));
+        }
+        return Math.min(f, ctx.Emax);
+    }
+
+    /**
+     * Fahrplan der Preisoptimierung (dynamische Programmierung über den Ladezustand in
+     * Stufen). Aufgestellt zu Jahresbeginn bis Tagesende und dann täglich um 12 Uhr bis
+     * zum Ende des Folgetags – dann sind dessen Day-Ahead-Preise bekannt (ideale Vorschau
+     * innerhalb dieses Horizonts). Je Stunde: Entladen in die eigene Last (Wert c_h + k),
+     * Laden aus PV (entgangener Einspeiseerlös) oder Netz (c_h + k), jeweils mit Verschleiß
+     * und Mindest-Preisspread als Schwelle; mit Eigenverbrauch ist PV-Laden frei.
+     * k = Netzentgelt-Arbeitspreis + Steuern/Umlagen je kWh (fallen bei Netzladung an und
+     * werden beim Entladen vermieden – netto zählen nur die Verluste).
+     */
+    function tagesFahrplan(ctx) {
+        var cfg = ctx.cfg, pr = cfg.preis, d = ctx.d, X = ctx.pr, dt = ctx.dt, spH = ctx.spH, spD = ctx.spD;
+        var n = d.last.length, i0 = ctx.i;
+        var ende = Math.min(n, (ctx.tag + (ctx.k >= 12 * spH ? 2 : 1)) * spD);
+        var H = Math.min(X.ziel.length, Math.ceil((ende - i0) / spH));
+        var N = X.N, lv = X.lv, ec = ctx.ec, ed = ctx.ed, Emin = ctx.Emin, k = pr.nebenkostenCt || 0;
+        var wAC = (pr.verschleissCt || 0) * ec + (pr.minSpreadCt || 0);    // Schwelle je geladener kWh (AC)
+        var cFrei = pr.ev ? 0 : wAC;
+        var nc = pr.wertCt.length, ne = pr.erloesCt ? pr.erloesCt.length : 0;
+        var h, a, j;
+        X.start = i0; X.H = H; X.plaene++;
+        for (h = 0; h < H; h++) {
+            var dR = 0, pR = 0, pF = 0, gR = 0, fl = Emin, hG = -1;
+            for (var q = 0; q < spH; q++) {
+                var i = i0 + h * spH + q;
+                if (i >= ende) break;
+                hG = Math.floor(i / spH);
+                var L = d.last[i] > 0 ? d.last[i] : 0, G = d.pv[hG] || 0;
+                if (L >= G) {
+                    var D0 = L - G;
+                    dR += Math.min(D0, cfg.Pe) * dt;
+                    if (pr.netzladen) gR += Math.max(0, Math.min(cfg.Pl, X.cap - D0)) * dt;
+                } else {
+                    var U0 = G - L, lp = Math.min(U0, cfg.Pl);
+                    pR += lp * dt; pF += Math.min(lp, Math.max(0, U0 - ctx.grenze)) * dt;   // über der Einspeisegrenze: ohnehin abgeregelt
+                }
+                var f = preisUntergrenze(ctx, i);
+                if (f > fl) fl = f;
+            }
+            X.dR[h] = dR; X.pR[h] = pR; X.pF[h] = pF; X.gR[h] = gR; X.fl[h] = fl;
+            X.c[h] = hG >= 0 ? pr.wertCt[hG % nc] : 0;
+            X.e[h] = hG >= 0 && ne ? pr.erloesCt[hG % ne] : 0;
+        }
+        // rückwärts: Wert V[a] des Ladezustands a am Stundenbeginn bis zum Horizontende (Restwert 0)
+        var V = X.V, Vn = X.Vn, rew = X.rew, wahl = X.wahl, NEG = -1e300;
+        for (a = 0; a <= N; a++) V[a] = 0;
+        var lvc = lv / ec, lvd = lv * ed;
+        for (h = H - 1; h >= 0; h--) {
+            var c = X.c[h], wertEnt = c + k, kostNetz = c + k + wAC, kostPV = X.e[h] + cFrei;
+            var pF = X.pF[h], pR = X.pR[h], gR = X.gR[h], dR = X.dR[h];
+            // Laden um j Stufen: erst abgeregelter PV-Überschuss, dann PV, dann Netz (je nach Leistungsgrenze der Stunde)
+            var jAuf = 0, jAb = 0;
+            rew[N] = 0;
+            for (j = 1; j <= N; j++) {
+                var ac = j * lvc;
+                if (ac > pR + gR + 1e-9) break;
+                var frei = ac < pF ? ac : pF, rest = ac - frei, pvl = rest < pR - pF ? rest : pR - pF, netz = rest - pvl;
+                rew[N + j] = -(frei * cFrei + pvl * kostPV + netz * kostNetz) - 1e-6 * j;
+                jAuf = j;
+            }
+            for (j = 1; j <= N; j++) {
+                var ab = j * lvd;
+                if (ab > dR + 1e-9) break;
+                rew[N - j] = ab * wertEnt - 1e-6 * j;
+                jAb = j;
+            }
+            var bmin = Math.max(0, Math.min(N, Math.ceil((X.fl[h] - Emin) / lv - 1e-9)));
+            for (a = 0; a <= N; a++) {
+                var best = a >= bmin ? V[a] : NEG, arg = a;
+                var bLo = a - jAb > bmin ? a - jAb : bmin, bHi = a + jAuf < N ? a + jAuf : N;
+                for (var b = bLo; b <= bHi; b++) {
+                    var x = rew[b - a + N] + V[b];
+                    if (x > best + 1e-9) { best = x; arg = b; }
+                }
+                if (best <= NEG) { best = V[a]; arg = a; }   // Untergrenze nicht erreichbar: halten (Reserve lädt selbst nach)
+                Vn[a] = best; wahl[h * (N + 1) + a] = arg;
+            }
+            for (a = 0; a <= N; a++) V[a] = Vn[a];
+        }
+        // vorwärts ab dem aktuellen Ladezustand: Ziel je Stunde, Entladestunden, geplante Netzladung
+        var E0 = ctx.E, a0 = Math.max(0, Math.min(N, Math.round((E0 - Emin) / lv)));
+        a = a0;
+        for (h = 0; h < H; h++) {
+            var bb = wahl[h * (N + 1) + a], jj = bb - a;
+            var z = bb === 0 ? Emin : bb === N ? ctx.Emax : E0 + (bb - a0) * lv;
+            X.ziel[h] = Math.max(Emin, Math.min(ctx.Emax, z));
+            X.ent[h] = jj < 0 ? 1 : 0;
+            var np = 0;
+            if (jj > 0) {
+                var ac2 = jj * lv / ec, frei2 = Math.min(ac2, X.pF[h]), pv2 = Math.min(ac2 - frei2, X.pR[h] - X.pF[h]);
+                np = Math.max(0, ac2 - frei2 - pv2);
+            }
+            X.netz[h] = np;
+            a = bb;
+        }
+    }
+
+    var STRATEGIE_PREIS = {
+        name: 'preis',
+        aktiv: function (cfg) { return !!cfg.preis; },
+        start: function (ctx) {
+            var cfg = ctx.cfg, pr = cfg.preis, d = ctx.d, n = d.last.length, spH = ctx.spH;
+            var cap = cfg.peak ? cfg.peak.zielKW : pr.capKW;
+            if (cap === undefined || cap === null) {
+                cap = 0;           // Jahreshöchstleistung „nur PV“: Netzladung darf sie nicht überschreiten
+                for (var i = 0; i < n; i++) { var r = (d.last[i] > 0 ? d.last[i] : 0) - (d.pv[Math.floor(i / spH)] || 0); if (r > cap) cap = r; }
+            }
+            var nutz = ctx.Emax - ctx.Emin, proH = Math.min(cfg.Pl * ctx.ec, cfg.Pe / ctx.ed);
+            var N = nutz > 1e-9 && proH > 0 ? Math.max(12, Math.min(48, Math.ceil(2 * nutz / proH))) : 0;
+            var HM = 36, mon = [];
+            for (var m = 0; m < 12; m++) mon.push({ netzKWh: 0, ladKWh: 0, ladP: 0, entKWh: 0, entP: 0 });
+            ctx.pr = {
+                cap: cap, N: N, lv: N ? nutz / N : 0, start: -1, H: 0, plaene: 0, netzJetzt: 0,
+                ziel: new Float64Array(HM), ent: new Uint8Array(HM), netz: new Float64Array(HM),
+                dR: new Float64Array(HM), pR: new Float64Array(HM), pF: new Float64Array(HM), gR: new Float64Array(HM), fl: new Float64Array(HM),
+                c: new Float64Array(HM), e: new Float64Array(HM),
+                wahl: new Int16Array(HM * (N + 1)), V: new Float64Array(N + 1), Vn: new Float64Array(N + 1), rew: new Float64Array(2 * N + 1),
+                fake: { cfg: cfg, d: d, dt: ctx.dt, spD: ctx.spD, spH: spH, K: ctx.K, Emin: ctx.Emin, Emax: ctx.Emax, ec: ctx.ec, ed: ctx.ed, res: null, i: 0, k: 0, tag: 0 }, monate: mon, tageNetz: 0, netzTag: -1
+            };
+            ctx.preisZiel = undefined; ctx.preisEnt = false; ctx.preisStunde = -1;
+        },
+        untergrenze: function (ctx) {
+            var X = ctx.pr;
+            if (!X.N) return null;
+            if (X.start < 0 || ctx.k === 12 * ctx.spH) tagesFahrplan(ctx);
+            var rel = Math.floor((ctx.i - X.start) / ctx.spH);
+            if (rel >= 0 && rel < X.H) { ctx.preisStunde = rel; ctx.preisZiel = X.ziel[rel]; ctx.preisEnt = X.ent[rel] === 1; }
+            else { ctx.preisStunde = -1; ctx.preisZiel = undefined; ctx.preisEnt = false; }
+            return null;
+        },
+        netzladung: function (ctx, E, D) {
+            var X = ctx.pr, rel = ctx.preisStunde;
+            if (!ctx.cfg.preis.netzladen || rel < 0 || !(X.netz[rel] > 1e-9)) return 0;
+            var ziel = X.ziel[rel];
+            if (E >= ziel - 1e-9) return 0;
+            return Math.min((ziel - E) / ctx.ec / ctx.dt, X.netz[rel] / ctx.dt, Math.max(0, X.cap - D));
+        },
+        gebucht: function (ctx, l) {
+            var X = ctx.pr;
+            if (ctx.preisStunde >= 0) X.netz[ctx.preisStunde] = Math.max(0, X.netz[ctx.preisStunde] - l * ctx.dt);
+            X.netzJetzt += l;
+        },
+        nachSchritt: function (ctx) {
+            var X = ctx.pr, dt = ctx.dt, sp = ctx.cfg.preis.spotCt, h = ctx.h;
+            var p = sp ? sp[h % sp.length] : 0;
+            var mj = root.PVCPV ? root.PVCPV.MONAT_JE_STUNDE : null;
+            var M = X.monate[mj ? mj[h % mj.length] : Math.min(11, Math.floor(h / 730))];
+            var ln = X.netzJetzt; X.netzJetzt = 0;
+            if (ln > 0) { M.netzKWh += ln * dt; if (X.netzTag !== ctx.tag) { X.netzTag = ctx.tag; X.tageNetz++; } }
+            var lad = (ctx.ladPV || 0) + (ctx.ladNetz || 0);
+            if (lad > 0) { M.ladKWh += lad * dt; M.ladP += lad * dt * p; }
+            if (ctx.disPreis > 0) { M.entKWh += ctx.disPreis * dt; M.entP += ctx.disPreis * dt * p; }
+        },
+        ergebnis: function (ctx, r) {
+            var X = ctx.pr, pr = ctx.cfg.preis, s = { netzKWh: 0, ladKWh: 0, ladP: 0, entKWh: 0, entP: 0 };
+            var monate = X.monate.map(function (m) {
+                Object.keys(s).forEach(function (key) { s[key] += m[key]; });
+                var lp = m.ladKWh > 0 ? m.ladP / m.ladKWh : null, ep = m.entKWh > 0 ? m.entP / m.entKWh : null;
+                return { netzladungKWh: m.netzKWh, ladungKWh: m.ladKWh, entladungKWh: m.entKWh, ladepreisCt: lp, entladepreisCt: ep, spreadCt: lp !== null && ep !== null ? ep - lp : null };
+            });
+            var lp0 = s.ladKWh > 0 ? s.ladP / s.ladKWh : null, ep0 = s.entKWh > 0 ? s.entP / s.entKWh : null;
+            r.preis = {
+                netzladungKWh: s.netzKWh, ladungKWh: s.ladKWh, entladungKWh: s.entKWh, tageMitNetzladung: X.tageNetz,
+                ladepreisCt: lp0, entladepreisCt: ep0, spreadCt: lp0 !== null && ep0 !== null ? ep0 - lp0 : null, monate: monate,
+                stufen: X.N, kappungKW: X.cap, fahrplaene: X.plaene,
+                schwelle: { verschleissCt: pr.verschleissCt, minSpreadCt: pr.minSpreadCt, nebenkostenCt: pr.nebenkostenCt, wirkungsgrad: ctx.cfg.eta }
+            };
+        }
+    };
+
+    /**
+     * Preis-Konfiguration aus den Parametern. o.preis kommt aus der Auswertung
+     * (Stundenwerte, Einspeiseerlöse, Netz-Nebenkosten, Kappung); ohne o.preis werden
+     * Stundenwerte aus dem Preismodell genommen. Beim Festpreis bleibt die Strategie aus.
+     */
+    api_erweitern.push(function (cfg, v, o) {
+        if (!v.sp_strat_preis) return;
+        var pi = o.preis;
+        if (!pi) {
+            var Pr = root.PVCPreise;
+            if (!Pr) return;
+            var b = Pr.energieBasis(v);
+            if (b.modell === 'fest' || !b.spot) return;
+            pi = { modell: b.modell, wertCt: b.stundenCt, spotCt: b.spot.werte, erloesCt: null, nebenkostenCt: 0 };
+        }
+        if (!pi.wertCt || pi.modell === 'fest') return;
+        cfg.preis = {
+            modell: pi.modell, wertCt: pi.wertCt, spotCt: pi.spotCt || null, erloesCt: pi.erloesCt || null, nebenkostenCt: Number(pi.nebenkostenCt) || 0, capKW: pi.capKW,
+            netzladen: !!v.sp_preis_netzladen, minSpreadCt: Number(v.sp_preis_min_spread) || 0, verschleissCt: Number(v.sp_preis_verschleiss) || 0, ev: !!v.sp_strat_ev
+        };
+    });
+
+
     /**
      * Kleinste Grenze, die der Speicher übers Jahr sicher hält (Bisektion über die
      * Simulation; Ziel = Grenze, ohne Sicherheitsabstand). Profil-kW.
@@ -852,7 +1137,7 @@
         return r;
     }
 
-    var STRATEGIE_LABEL = { reserve: 'Reserve', peak: 'Peak Shaving', ev: 'Eigenverbrauch' };
+    var STRATEGIE_LABEL = { reserve: 'Reserve', peak: 'Peak Shaving', ev: 'Eigenverbrauch', preis: 'Preisoptimierung' };
 
     /** Netzbezug und Spitze der Liegenschaft nach Simulation (Spitze im Verhältnis Profil skaliert). */
     function mitWerte(sim, lgK) {
@@ -866,12 +1151,39 @@
     }
 
     /**
+     * Eingang der Preisoptimierung (#38): Stundenwerte c_h, Börsenpreise, entgangener
+     * Einspeiseerlös je Stunde, Netz-Nebenkosten k je kWh (Arbeitspreis + Umlagen zum
+     * Grenzsatz) und Kappung der Netzladung auf die Jahreshöchstleistung „nur PV“.
+     */
+    function preisEingang(v, basis, pv, a, nurPVmit, nurPV) {
+        var Pr = root.PVCPreise, N = root.PVCNetz;
+        var mw = Pr.marktwertSolar(basis.spot.werte, pv), erl = Pr.erloesFunktion(v, basis.spot, mw, false), e = new Float64Array(8760);
+        for (var h = 0; h < 8760; h++) e[h] = erl(h);
+        var k = a.netz ? N.grenzwerte(nurPVmit.netzbezugKWh, nurPVmit.hoechstleistungKW, a.netz.tarif, a.netz.umlagen).naechsteKWhCt : 0;
+        return { modell: basis.modell, wertCt: basis.stundenCt, spotCt: basis.spot.werte, erloesCt: e, nebenkostenCt: k, capKW: nurPV.spitzeNachherKW };
+    }
+
+    /** Alterungsprüfung (#38): Zyklen bis zum Ersatz gegenüber der Zyklenfestigkeit. */
+    function alterungsPruefung(v, vollzyklenA) {
+        var Z = zyklenfestigkeit(v.sp_alterung_zyk), L = Math.max(1, Math.round(Number(v.sp_lebensdauer)));
+        var bis = vollzyklenA * L;
+        return {
+            zyklenfestigkeit: Z, lebensdauerA: L, vollzyklenA: vollzyklenA, zyklenBisErsatz: bis,
+            jahreBisZyklengrenze: vollzyklenA > 0 && isFinite(Z) ? Z / vollzyklenA : null,
+            ueberschritten: isFinite(Z) && bis > Z
+        };
+    }
+
+    /**
      * Speicher in der Energiebilanz: Jahr 1 mit Zeitreihen, Beitrag je Strategie
-     * (kumulativ in Prioritätsreihenfolge), Netzkosten ohne/mit, Stützjahre mit Alterung.
-     * @param {object} a { prof, v, erzeugung (oder null), liegenschaft, netz (oder null), grenzeKW }
+     * (kumulativ: Reserve → Peak → Eigenverbrauch → Preisoptimierung), Netzkosten ohne/mit,
+     * Energiewert der Verschiebung, Stützjahre mit Alterung. Mit Preisoptimierung zusätzlich
+     * der Betrieb ohne Preisoptimierung (Eigenverbrauch) als Vergleich und die Referenzjahre
+     * der Börsenpreise.
+     * @param {object} a { prof, v, erzeugung (oder null), liegenschaft, netz (oder null), grenzeKW, anlagen }
      */
     function auswertung(a) {
-        var v = a.v, prof = a.prof, N = root.PVCNetz, M = root.PVCMath;
+        var v = a.v, prof = a.prof, N = root.PVCNetz, M = root.PVCMath, Pr = root.PVCPreise;
         var pv = a.erzeugung ? a.erzeugung.stunden : new Float64Array(8760);
         var d = { last: prof.werte, schrittH: prof.schrittH, pv: pv, grenzeKW: a.grenzeKW, tage: prof.tage };
         var profMax = 0;
@@ -880,37 +1192,63 @@
         var nurPV = M.energiebilanz(prof.werte, prof.schrittH, pv, a.grenzeKW);
         var nurPVmit = mitWerte(nurPV, a.liegenschaft);
         var ko = { skala: a.liegenschaft.peakKW > 0 ? profMax / a.liegenschaft.peakKW : 1, peakKW: nurPVmit.hoechstleistungKW };
+        // Bewertung der Energie (#38): Stundenwert je kWh – Grundlage für Verschiebung und Fahrplan
+        var basis = Pr ? Pr.energieBasis(v, { last: prof.werte, schrittH: prof.schrittH, pvStunden: pv }) : null;
+        if (basis) d.preisCt = basis.stundenCt;
+        if (v.sp_strat_preis && basis && basis.modell !== 'fest' && basis.spot) ko.preis = preisEingang(v, basis, pv, a, nurPVmit, nurPV);
         var cfg = konfiguration(v, ko);
         var sim = simuliere(d, cfg, { reihen: true });
+        var ohne = { netzbezugKWh: a.liegenschaft.verbrauchKWh, hoechstleistungKW: a.liegenschaft.peakKW };
+        var vorteilNetz = function (m) { return a.netz ? N.vergleich(ohne, m, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0; };
+        var energieEUR = function (x) { return x && x.verschiebung ? x.verschiebung.wertCt / 100 : 0; };      // gegenüber „nur PV“
+        var zeitEUR = function (x) { return basis && x && x.verschiebung ? Pr.zeitwertCt(x.verschiebung, basis) / 100 : 0; };
         var out = { cfg: cfg, sim: sim, kosten: kosten(v), mit: mitWerte(sim, a.liegenschaft) };
         out.nurPV = { sim: nurPV, mit: nurPVmit };
-        var ohne = { netzbezugKWh: a.liegenschaft.verbrauchKWh, hoechstleistungKW: a.liegenschaft.peakKW };
+        out.basis = basis ? { modell: basis.modell, refCt: basis.refCt, mischCt: basis.mischCt, aufschlagCt: basis.aufschlagCt, spotJahr: basis.spot ? basis.spot.jahr : null } : null;
         if (a.netz) {
             out.vergleich = N.vergleich(ohne, out.mit, a.netz.tarif, a.netz.umlagen, v.netz_msb);
             out.nurPV.vergleich = N.vergleich(ohne, out.nurPV.mit, a.netz.tarif, a.netz.umlagen, v.netz_msb);
             out.speicherVorteilEUR = out.vergleich.vorteilEUR - out.nurPV.vergleich.vorteilEUR;
         }
-        // Beitrag je Strategie: kumulativ Reserve → Peak → Eigenverbrauch
-        var reihenfolge = ['reserve', 'peak', 'ev'].filter(function (k) { return cfg[k]; });
-        var vorher = { sim: nurPV, vorteil: out.nurPV.vergleich ? out.nurPV.vergleich.vorteilEUR : 0, mit: out.nurPV.mit };
+        out.speicherEnergieEUR = energieEUR(sim);
+        out.speicherZeitEUR = zeitEUR(sim);
+        // Vergleich ohne Preisoptimierung: gleicher Speicher im Eigenverbrauch
+        var cEV = null, simEV = null;
+        if (cfg.preis) {
+            cEV = Object.assign({}, cfg, { preis: null, ev: cfg.ev || { prognose: !!v.sp_ev_prognose } });
+            simEV = simuliere(d, cEV);
+        }
+        // Beitrag je Strategie: kumulativ Reserve → Peak → Eigenverbrauch → Preisoptimierung
+        var alle = ['reserve', 'peak', 'ev', 'preis'];
+        var reihenfolge = alle.filter(function (k) { return cfg[k]; });
+        var vorher = { sim: nurPV, vorteil: out.nurPV.vergleich ? out.nurPV.vergleich.vorteilEUR : 0, mit: out.nurPV.mit, energie: 0 };
         out.beitraege = reihenfolge.map(function (k, idx) {
             var c = Object.assign({}, cfg);
-            ['reserve', 'peak', 'ev'].forEach(function (x) { if (reihenfolge.indexOf(x) > idx) c[x] = null; });
-            var sk = idx === reihenfolge.length - 1 ? sim : simuliere(d, c);
+            alle.forEach(function (x) { if (reihenfolge.indexOf(x) > idx) c[x] = null; });
+            var sk = idx === reihenfolge.length - 1 ? sim : (k === 'ev' && cfg.preis ? simEV : simuliere(d, c));
             var mk = mitWerte(sk, a.liegenschaft);
-            var vk = a.netz ? N.vergleich(ohne, mk, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0;
+            var vk = vorteilNetz(mk), ek = energieEUR(sk);
             var b = {
                 strategie: k, label: STRATEGIE_LABEL[k],
                 eigenverbrauchPlusKWh: sk.eigenverbrauchKWh - vorher.sim.eigenverbrauchKWh,
                 netzbezugMinusKWh: vorher.sim.netzbezugKWh - sk.netzbezugKWh,
                 spitzeMinusKW: vorher.mit.hoechstleistungKW - mk.hoechstleistungKW,
-                entladungKWh: k === 'peak' ? sk.entladungPeakKWh : k === 'ev' ? sk.entladungEVKWh : 0,
-                vorteilEUR: vk - vorher.vorteil
+                entladungKWh: k === 'peak' ? sk.entladungPeakKWh : k === 'ev' ? sk.entladungEVKWh : k === 'preis' ? sk.entladungPreisKWh : 0,
+                vorteilEUR: vk - vorher.vorteil,
+                energieEUR: ek - vorher.energie
             };
-            vorher = { sim: sk, vorteil: vk, mit: mk };
+            b.gesamtEUR = b.vorteilEUR + b.energieEUR;
+            vorher = { sim: sk, vorteil: vk, mit: mk, energie: ek };
             return b;
         });
+        out.alterung = alterungsPruefung(v, sim.vollzyklen);
         out.kennzahlen = kennzahlenEV(out, v);
+        if (out.alterung.ueberschritten) {
+            var al = out.alterung, de = function (x) { return Math.round(x).toLocaleString('de-DE'); };
+            out.kennzahlen.hinweise.push('Mit rund ' + de(al.vollzyklenA) + ' Vollzyklen im Jahr erreicht der Speicher die angenommene Zyklenfestigkeit (≈ ' + de(al.zyklenfestigkeit) +
+                ' Vollzyklen bis 80 % Restkapazität) schon nach etwa ' + de(al.jahreBisZyklengrenze) + ' Jahren – vor dem Ersatz nach ' + de(al.lebensdauerA) +
+                ' Jahren. Die Stützjahre rechnen mit der gealterten Kapazität; Garantiebedingungen (Zyklen, Durchsatz) und Lebensdauer prüfen.');
+        }
         out.skala = ko.skala;
         out.daten = d;
         // Peak Shaving (#17): Spitzenstruktur (Ampel) und Wert der Spitzenreduktion
@@ -953,7 +1291,7 @@
         if (cfg.reserve) {
             var ohneRes = simuliere(d, Object.assign({}, cfg, { reserve: null }));
             var mo = mitWerte(ohneRes, a.liegenschaft);
-            var vo = a.netz ? N.vergleich(ohne, mo, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0;
+            var vo = vorteilNetz(mo);
             out.reserveKosten = {
                 entgangenerEigenverbrauchKWh: ohneRes.eigenverbrauchKWh - sim.eigenverbrauchKWh,
                 netzladungKWh: sim.ladungNetzKWh,
@@ -962,19 +1300,57 @@
             };
         }
         // Stützjahre: PV-Degradation und Speicheralterung (Ersatz nach Lebensdauer)
-        if (M.STUETZJAHRE) {
-            out.verlauf = M.STUETZJAHRE.map(function (j) {
-                var K = kapazitaetImJahr(v, j, sim.vollzyklen);
-                var pvJ = j === 1 || !a.anlagen ? pv : root.PVCPV.erzeugung(a.anlagen, { standortfaktor: Number(v.erz_standortfaktor) || 1, betriebsjahr: j }).stunden;
-                var sj = j === 1 ? sim : simuliere({ last: d.last, schrittH: d.schrittH, pv: pvJ, grenzeKW: d.grenzeKW, tage: d.tage }, konfiguration(v, Object.assign({}, ko, { kapazitaetKWh: K })),
-                    { startE: sim.startE * K / Math.max(1e-9, cfg.K) });
+        var pvJahr = {};
+        function pvIm(j) {
+            if (j === 1 || !a.anlagen) return pv;
+            if (!pvJahr[j]) pvJahr[j] = root.PVCPV.erzeugung(a.anlagen, { standortfaktor: Number(v.erz_standortfaktor) || 1, betriebsjahr: j }).stunden;
+            return pvJahr[j];
+        }
+        function verlaufFuer(vX, simX, cfgX) {
+            return M.STUETZJAHRE.map(function (j) {
+                var K = kapazitaetImJahr(v, j, simX.vollzyklen);
+                var sj = j === 1 ? simX : simuliere(Object.assign({}, d, { pv: pvIm(j) }), konfiguration(vX, Object.assign({}, ko, { kapazitaetKWh: K })),
+                    { startE: simX.startE * K / Math.max(1e-9, cfgX.K) });
                 var mj = mitWerte(sj, a.liegenschaft);
                 return {
                     jahr: j, kapazitaetKWh: K, erzeugungKWh: sj.erzeugungKWh, eigenverbrauchKWh: sj.eigenverbrauchKWh, einspeisungKWh: sj.einspeisungKWh,
                     abregelungKWh: sj.abregelungKWh, netzbezugKWh: sj.netzbezugKWh, spitzeNachherKW: mj.hoechstleistungKW, vollzyklen: sj.vollzyklen,
-                    vorteilEUR: a.netz ? N.vergleich(ohne, mj, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0
+                    entladungKWh: sj.entladungKWh, netzladungKWh: sj.ladungNetzKWh,
+                    vorteilEUR: vorteilNetz(mj), zeitEUR: zeitEUR(sj)
                 };
             });
+        }
+        if (M.STUETZJAHRE) out.verlauf = verlaufFuer(v, sim, cfg);
+        if (cfg.preis) {
+            var vEV = Object.assign({}, v, { sp_strat_preis: false, sp_strat_ev: true });
+            var mEV = mitWerte(simEV, a.liegenschaft);
+            out.ohnePreis = {
+                titel: 'Eigenverbrauch (ohne Preisoptimierung)', cfg: cEV, sim: simEV, mit: mEV, kosten: out.kosten,
+                vergleich: a.netz ? N.vergleich(ohne, mEV, a.netz.tarif, a.netz.umlagen, v.netz_msb) : null,
+                speicherEnergieEUR: energieEUR(simEV), speicherZeitEUR: zeitEUR(simEV)
+            };
+            if (out.nurPV.vergleich && out.ohnePreis.vergleich) out.ohnePreis.speicherVorteilEUR = out.ohnePreis.vergleich.vorteilEUR - out.nurPV.vergleich.vorteilEUR;
+            if (M.STUETZJAHRE) out.ohnePreis.verlauf = verlaufFuer(vEV, simEV, cEV);
+            out.preisMehrwertEUR = (out.speicherEnergieEUR - out.ohnePreis.speicherEnergieEUR) + ((out.speicherVorteilEUR || 0) - (out.ohnePreis.speicherVorteilEUR || 0));
+            out.alterungOhnePreis = alterungsPruefung(v, simEV.vollzyklen);
+            // Referenzjahre der Börsenpreise (gleiches Preisniveau, anderer Stundenverlauf)
+            out.preisJahre = Pr.spotJahre().map(function (jahr) {
+                var gleich = Number(jahr) === Number(basis.spot.jahr);
+                var vJ = Object.assign({}, v, { pr_spot_jahr: jahr });
+                var bJ = gleich ? basis : Pr.energieBasis(vJ, { last: prof.werte, schrittH: prof.schrittH, pvStunden: pv });
+                if (!bJ.spot) return null;
+                var dJ = Object.assign({}, d, { preisCt: bJ.stundenCt });
+                // Anfangsladezustand aus Jahr 1 übernehmen (ein Durchlauf statt zwei)
+                var sP = gleich ? sim : simuliere(dJ, konfiguration(vJ, Object.assign({}, ko, { preis: preisEingang(vJ, bJ, pv, a, nurPVmit, nurPV) })), { startE: sim.startE });
+                var sE = gleich ? simEV : simuliere(dJ, cEV, { startE: simEV.startE });
+                var st = Pr.spreadStatistik(bJ.spot.werte);
+                return {
+                    jahr: Number(jahr), aktuell: gleich, mittelCt: bJ.spot.mittelCt, spread4hCt: st.spread4hCt, tagesspreadCt: st.tagesspreadCt,
+                    vollzyklen: sP.vollzyklen, netzladungKWh: sP.preis ? sP.preis.netzladungKWh : 0, entladungKWh: sP.entladungPreisKWh,
+                    spreadCt: sP.preis ? sP.preis.spreadCt : null,
+                    mehrwertEUR: (energieEUR(sP) - energieEUR(sE)) + (vorteilNetz(mitWerte(sP, a.liegenschaft)) - vorteilNetz(mitWerte(sE, a.liegenschaft)))
+                };
+            }).filter(function (x) { return x; });
         }
         return out;
     }
@@ -986,7 +1362,7 @@
         auswertung: auswertung,
         konfiguration: konfiguration,
         konfigurationErweitern: api_erweitern,   // fn(cfg, v, o) – Strategie-Parameter (#15–#17)
-        strategien: [STRATEGIE_RESERVE, STRATEGIE_PEAK, STRATEGIE_PROGNOSE], // Hooks: start, untergrenze, netzladung, nachSchritt, ergebnis
+        strategien: [STRATEGIE_RESERVE, STRATEGIE_PEAK, STRATEGIE_PROGNOSE, STRATEGIE_PREIS], // Hooks: start, untergrenze, netzladung, gebucht, nachSchritt, ergebnis
         peakGrenzeKW: peakGrenzeKW,
         kleinsteGrenze: kleinsteGrenze,
         spitzenStruktur: spitzenStruktur,
@@ -1000,7 +1376,12 @@
         nutzbareKapazitaet: nutzbareKapazitaet,
         uebernahme: uebernahme,
         beispieltage: beispieltage,
-        kapazitaetText: kapazitaetText
+        kapazitaetText: kapazitaetText,
+        tagesFahrplan: tagesFahrplan,
+        zyklenfestigkeit: zyklenfestigkeit,
+        verschleissCt: verschleissCt,
+        alterungsPruefung: alterungsPruefung,
+        preisEingang: preisEingang
     };
     root.PVCSpeicher = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
