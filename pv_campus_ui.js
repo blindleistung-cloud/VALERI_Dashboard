@@ -1486,9 +1486,10 @@
         var lg = results.liegenschaft;
         var spalten = [
             { titel: 'ohne PV und Speicher', sim: null, mit: { netzbezugKWh: lg.verbrauchKWh, hoechstleistungKW: lg.peakKW, benutzungsdauerH: lg.benutzungsdauerH }, v: null },
-            { titel: 'nur PV', sim: sp.nurPV.sim, mit: sp.nurPV.mit, v: sp.nurPV.vergleich },
-            { titel: 'PV + Speicher', sim: sp.sim, mit: sp.mit, v: sp.vergleich }
+            { titel: 'nur PV', sim: sp.nurPV.sim, mit: sp.nurPV.mit, v: sp.nurPV.vergleich }
         ];
+        if (sp.ohnePreis) spalten.push({ titel: 'PV + Speicher (Eigenverbrauch)', sim: sp.ohnePreis.sim, mit: sp.ohnePreis.mit, v: sp.ohnePreis.vergleich });
+        spalten.push({ titel: sp.ohnePreis ? 'PV + Speicher (Preisoptimierung)' : 'PV + Speicher', sim: sp.sim, mit: sp.mit, v: sp.vergleich });
         var zeilen = [
             ['Netzbezug [kWh/a]', function (c) { return fmt(c.mit.netzbezugKWh); }],
             ['Jahreshöchstleistung [kW]', function (c) { return fmt(c.mit.hoechstleistungKW, 1); }],
@@ -1497,6 +1498,7 @@
             ['Autarkiegrad', function (c) { return c.sim ? pct(c.sim.autarkiegrad) : '–'; }],
             ['Einspeisung [kWh/a]', function (c) { return c.sim ? fmt(c.sim.einspeisungKWh) : '–'; }],
             ['Abregelung [kWh/a]', function (c) { return c.sim ? fmt(c.sim.abregelungKWh) : '–'; }],
+            ['Ladung aus dem Netz [kWh/a]', function (c) { return c.sim && c.sim.mitSpeicher ? fmt(c.sim.ladungNetzKWh) : '–'; }],
             ['Netzkosten [€/a]', function (c) { return c.v ? eur(c.v.mit.summeEUR) : results.netz ? eur(results.netz.ohne.summeEUR) : '–'; }],
             ['Vorteil gegenüber heute [€/a]', function (c) { return c.v ? eur(c.v.vorteilEUR) : '–'; }]
         ];
@@ -1507,11 +1509,14 @@
 
     function beitraegeHTML(sp) {
         if (!sp.beitraege.length) return '<div class="pvc-note warn">Keine Strategie gewählt – der Speicher bleibt ungenutzt.</div>';
-        return '<h5>Beitrag je Strategie (in Prioritätsreihenfolge hinzugenommen)</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Strategie</th><th>Eigenverbrauch + [kWh/a]</th><th>Netzbezug − [kWh/a]</th><th>Spitze − [kW]</th><th>Entladung [kWh/a]</th><th>Vorteil [€/a]</th></tr></thead><tbody>' +
+        return '<h5>Beitrag je Strategie (nacheinander hinzugenommen)</h5><table class="comparison-table pvc-netz-table"><thead><tr><th>Strategie</th><th>Eigenverbrauch + [kWh/a]</th><th>Netzbezug − [kWh/a]</th><th>Spitze − [kW]</th><th>Entladung [kWh/a]</th>' +
+            '<th>Netzkosten-Vorteil [€/a]</th><th>Energiewert [€/a]</th><th>Summe [€/a]</th></tr></thead><tbody>' +
             sp.beitraege.map(function (b) {
                 return '<tr><td>' + esc(b.label) + '</td><td class="num">' + fmt(b.eigenverbrauchPlusKWh) + '</td><td class="num">' + fmt(b.netzbezugMinusKWh) + '</td><td class="num">' + fmt(b.spitzeMinusKW, 1) +
-                    '</td><td class="num">' + fmt(b.entladungKWh) + '</td><td class="num">' + eur(b.vorteilEUR) + '</td></tr>';
-            }).join('') + '</tbody></table>';
+                    '</td><td class="num">' + fmt(b.entladungKWh) + '</td><td class="num">' + eur(b.vorteilEUR) + '</td><td class="num">' + eur(b.energieEUR || 0) + '</td><td class="num"><b>' + eur(b.gesamtEUR !== undefined ? b.gesamtEUR : b.vorteilEUR) + '</b></td></tr>';
+            }).join('') + '</tbody></table><p class="pvc-chart-caption">Reihenfolge Reserve → Peak Shaving → Eigenverbrauch → Preisoptimierung; jede Zeile zeigt, was die Strategie zu den vorherigen hinzufügt. ' +
+            'Die Preisoptimierung steht daher am Ende: ihr Beitrag ist der Mehrwert gegenüber dem Betrieb ohne sie (beim Fahren hat sie Vorrang vor dem Eigenverbrauch). ' +
+            'Energiewert = zusätzlich vermiedener bzw. verschobener Energiebezug nach dem Energiepreis-Modell in Tab 5; Netzkosten-Vorteil = Netzentgelte, Umlagen und Steuern.</p>';
     }
 
     function verlaufHTML(sp) {
@@ -1544,6 +1549,78 @@
             '<p class="pvc-chart-caption">Kosten der Reserve = Netzkosten mit Reserve minus Netzkosten mit gleicher Konfiguration ohne Reserve (entgangener Eigenverbrauch, Netzladung; ohne Energiebeschaffung). ' +
             (cfgR.netz ? 'Nachgeladen wird so spät wie möglich, damit PV-Überschuss Vorrang hat.' : 'Ohne Netzladung nutzt der Speicher die Reserve nur, soweit PV-Überschuss sie bis zur Zieluhrzeit wieder füllt (ideale Prognose).') + '</p>' +
             '<div class="pvc-note">' + esc(HINWEIS_NOTSTROM) + '</div>';
+    }
+
+    /* ---------- Preisoptimierung am Spotmarkt (#38) ---------- */
+    var MONATE_KURZ = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    function ctW(x, n) { return x === null || x === undefined || !isFinite(x) ? '–' : fmt(x, n === undefined ? 2 : n); }
+
+    /** Auswertung der Preisoptimierung: Kennzahlen, Vergleich mit dem Eigenverbrauch, Monate, Referenzjahre. */
+    function preisHTML(sp, results, state) {
+        if (!P.getValue(state, 'sp_strat_preis')) return '';
+        var x = sp.sim, r = x.preis, cp = sp.cfg.preis;
+        if (!cp || !r) {
+            return '<h5>Preisoptimierung (Spotmarkt)</h5><div class="pvc-note warn"><b>Preisoptimierung gewählt, aber ohne Wirkung:</b> Beim Energiepreis-Modell „Festpreis“ ist jede kWh zu jeder Stunde gleich viel wert – ' +
+                'zeitliches Verschieben brächte nur Verluste. Die Strategie bleibt deshalb aus. Für die Bewertung in Tab 5 „Spotprofil“ oder „Strukturierte Beschaffung (Termin + Spot)“ wählen.</div>';
+        }
+        var op = sp.ohnePreis, mw = sp.preisMehrwertEUR, al = sp.alterung, skala = sp.skala || 1;
+        var eta = sp.cfg.eta, wAC = cp.verschleissCt * Math.sqrt(eta) + cp.minSpreadCt;
+        var html = '<h5>Preisoptimierung (Spotmarkt)</h5><div class="pvc-kpis">' +
+            kpi('Mehrwert der Preisoptimierung', fmt(mw), '€/a', 'Jahr 1, Energie und Netzkosten, gegenüber dem gleichen Speicher im Eigenverbrauch', mw > 0 ? 'good' : 'warn') +
+            kpi('In teuren Stunden entladen', fmt(r.entladungKWh), 'kWh/a', 'davon vorher aus dem Netz geladen ' + fmt(r.netzladungKWh) + ' kWh an ' + fmt(r.tageMitNetzladung) + ' Tagen') +
+            kpi('Mittlerer Preisabstand', ctW(r.spreadCt), 'ct/kWh', 'Börsenpreis beim Entladen ' + ctW(r.entladepreisCt) + ' − beim Laden ' + ctW(r.ladepreisCt) + ' ct/kWh', '',
+                U.info('preisabstand', { entladepreisCt: r.entladepreisCt, ladepreisCt: r.ladepreisCt })) +
+            kpi('Fahrschwelle je geladener kWh', fmt(wAC, 2), 'ct/kWh', 'Verschleiß ' + fmt(cp.verschleissCt, 1) + ' ct je entladener kWh + Mindest-Spread ' + fmt(cp.minSpreadCt, 1) + ' ct; dazu die Verluste (Wirkungsgrad ' +
+                fmt(eta * 100) + ' %) auf Energie und ' + fmt(cp.nebenkostenCt, 2) + ' ct Netzentgelt/Umlagen', '', U.info('fahrschwelle', { schwelleCt: wAC, eta: eta })) +
+            kpi('Vollzyklen', fmt(x.vollzyklen), '1/a', 'ohne Preisoptimierung ' + fmt(op ? op.sim.vollzyklen : 0) + (al && isFinite(al.zyklenfestigkeit) ? ' · Zyklenfestigkeit ≈ ' + fmt(al.zyklenfestigkeit) + ' bis 80 %' : ''),
+                al && al.ueberschritten ? 'warn' : '') +
+            '</div>';
+        // Vergleich der Betriebsweisen
+        if (op) {
+            var spalten = [{ t: 'Eigenverbrauch (ohne Preisoptimierung)', s: op.sim, m: op.mit, e: op.speicherEnergieEUR, n: op.speicherVorteilEUR || 0 },
+                { t: 'mit Preisoptimierung', s: x, m: sp.mit, e: sp.speicherEnergieEUR, n: sp.speicherVorteilEUR || 0 }];
+            var zeilen = [
+                ['Vollzyklen [1/a]', function (c) { return fmt(c.s.vollzyklen); }],
+                ['Entladung [kWh/a]', function (c) { return fmt(c.s.entladungKWh); }],
+                ['Ladung aus PV / aus dem Netz [kWh/a]', function (c) { return fmt(c.s.ladungPVKWh) + ' / ' + fmt(c.s.ladungNetzKWh); }],
+                ['Speicherverluste [kWh/a]', function (c) { return fmt(c.s.verlusteKWh); }],
+                ['Netzbezug [kWh/a]', function (c) { return fmt(c.m.netzbezugKWh); }],
+                ['Jahreshöchstleistung [kW]', function (c) { return fmt(c.m.hoechstleistungKW, 1); }],
+                ['Energiewert gegenüber nur PV [€/a]', function (c) { return eur(c.e); }],
+                ['Netzkosten gegenüber nur PV [€/a]', function (c) { return eur(c.n); }],
+                ['Summe Jahr 1 [€/a]', function (c) { return '<b>' + eur(c.e + c.n) + '</b>'; }]
+            ];
+            html += '<table class="comparison-table pvc-netz-table"><thead><tr><th>Speicher im Jahr 1</th>' + spalten.map(function (c) { return '<th>' + esc(c.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+                zeilen.map(function (z) { return '<tr><td>' + esc(z[0]) + '</td>' + spalten.map(function (c) { return '<td class="num">' + z[1](c) + '</td>'; }).join('') + '</tr>'; }).join('') +
+                '</tbody></table><p class="pvc-chart-caption">Energiewert = verschobener bzw. vermiedener Bezug, bewertet nach dem Energiepreis-Modell in Tab 5 (' +
+                (cp.modell === 'struktur' ? 'strukturierte Beschaffung: Verschiebung zum Börsenpreis der Stunde' : 'Spotprofil: Börsenpreis der Stunde + Aufschlag') +
+                '). Bei Netzladung fallen Netzentgelt und Umlagen für die geladene Menge an und werden beim Entladen vermieden – netto zählen nur die Verluste. Die Kapitalwerte beider Betriebsweisen stehen in Tab 6.</p>';
+        }
+        // Monatsübersicht
+        var mon = r.monate;
+        html += '<details class="pvc-param-details" open><summary>Verlagerte Energie und Preisabstand je Monat</summary><div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table"><thead><tr><th>Monat</th>' +
+            '<th>aus dem Netz geladen [kWh]</th><th>geladen gesamt [kWh]</th><th>in teuren Stunden entladen [kWh]</th><th>Börsenpreis beim Laden [ct/kWh]</th><th>beim Entladen [ct/kWh]</th><th>Abstand [ct/kWh]</th></tr></thead><tbody>' +
+            mon.map(function (m, k) {
+                return '<tr><td>' + MONATE_KURZ[k] + '</td><td class="num">' + fmt(m.netzladungKWh) + '</td><td class="num">' + fmt(m.ladungKWh) + '</td><td class="num">' + fmt(m.entladungKWh) +
+                    '</td><td class="num">' + ctW(m.ladepreisCt) + '</td><td class="num">' + ctW(m.entladepreisCt) + '</td><td class="num">' + ctW(m.spreadCt) + '</td></tr>';
+            }).join('') +
+            '<tr><td><b>Jahr</b></td><td class="num"><b>' + fmt(r.netzladungKWh) + '</b></td><td class="num"><b>' + fmt(r.ladungKWh) + '</b></td><td class="num"><b>' + fmt(r.entladungKWh) + '</b></td><td class="num">' +
+            ctW(r.ladepreisCt) + '</td><td class="num">' + ctW(r.entladepreisCt) + '</td><td class="num"><b>' + ctW(r.spreadCt) + '</b></td></tr></tbody></table></div>' +
+            '<p class="pvc-chart-caption">Börsenpreise (Day-Ahead, skaliert) gewichtet mit der geladenen bzw. in teuren Stunden entladenen Energie. „Geladen gesamt“ enthält auch PV-Überschuss.</p></details>';
+        // Referenzjahre
+        if (sp.preisJahre && sp.preisJahre.length) {
+            html += '<table class="comparison-table pvc-netz-table"><thead><tr><th>Referenzjahr Börsenpreise</th><th>Ø Preis [ct/kWh]</th><th>Spread teuerste − günstigste 4 h [ct/kWh]</th><th>Vollzyklen</th>' +
+                '<th>Netzladung [kWh/a]</th><th>Mehrwert der Preisoptimierung [€/a]</th></tr></thead><tbody>' +
+                sp.preisJahre.map(function (j) {
+                    return '<tr' + (j.aktuell ? ' class="pvc-haupt"' : '') + '><td>' + j.jahr + (j.aktuell ? ' ★' : '') + '</td><td class="num">' + ctW(j.mittelCt) + '</td><td class="num">' + ctW(j.spread4hCt) +
+                        '</td><td class="num">' + fmt(j.vollzyklen) + '</td><td class="num">' + fmt(j.netzladungKWh) + '</td><td class="num">' + eur(j.mehrwertEUR) + '</td></tr>';
+                }).join('') + '</tbody></table><p class="pvc-chart-caption">★ gewähltes Referenzjahr (Tab 5). Alle Jahre auf dasselbe Preisniveau skaliert – nur der Stundenverlauf und damit der Spread unterscheidet sich. ' +
+                'Spread = Mittel über alle Tage aus den vier teuersten minus den vier günstigsten Stunden. Das Jahr 2026 folgt, sobald es vollständig vorliegt.</p>';
+        }
+        html += '<div class="pvc-note"><b>Annahmen:</b> Day-Ahead-Preise ideal bekannt – der Fahrplan wird täglich um 12 Uhr bis zum Ende des Folgetags aufgestellt (dann liegen dessen Auktionsergebnisse vor), Last und PV ebenfalls ideal vorhergesagt. ' +
+            'Netzladung ' + (cp.netzladen ? 'erlaubt, höchstens bis ' + fmt(r.kappungKW / skala) + ' kW Netzbezug (keine neue Jahreshöchstleistung)' : 'ausgeschaltet – nur PV-Überschuss') + '; keine Rückspeisung ins Netz. ' +
+            'Der Fahrplan muss in die Residualprognose bzw. den Day-Ahead-Fahrplan des Bilanzkreises eingehen; sonst landen die Abweichungen als Ausgleichsenergie im Bilanzkreis und der Nutzen kann sich umkehren.</div>';
+        return html;
     }
 
     function zeitpunkt(i, prof) {
@@ -1837,6 +1914,8 @@
         if (hin) hin.innerHTML = notes.map(function (t) { return '<div class="pvc-note warn">' + esc(t) + '</div>'; }).join('');
         U.el('pvc-sp-kpis').innerHTML =
             kpi('Vorteil durch den Speicher', fmt(sp.speicherVorteilEUR || 0), '€/a', 'Netzkosten PV + Speicher gegenüber nur PV', (sp.speicherVorteilEUR || 0) > 0 ? 'good' : 'warn') +
+            (sp.basis ? kpi('Energiewert durch den Speicher', fmt(sp.speicherEnergieEUR || 0), '€/a', 'vermiedener bzw. verschobener Energiebezug gegenüber nur PV, bewertet nach Tab 5 (' +
+                ({ fest: 'Festpreis', spot: 'Spotprofil', struktur: 'strukturierte Beschaffung' })[sp.basis.modell] + ')', (sp.speicherEnergieEUR || 0) > 0 ? 'good' : '') : '') +
             kpi('Vollzyklen', fmt(x.vollzyklen), '1/a', 'Entladung ' + fmt(x.entladungKWh) + ' kWh/a ÷ nutzbare Kapazität ' + fmt(x.nutzbarKWh) + ' kWh', '',
                 U.info('vollzyklen', { entladungKWh: x.entladungKWh, nutzbarKWh: x.nutzbarKWh })) +
             kpi('Mittlerer Ladezustand', pct(x.mittlererSoc), '', 'Spanne ' + fmt(P.getValue(state, 'sp_soc_min')) + '–' + fmt(P.getValue(state, 'sp_soc_max')) + ' %') +
@@ -1849,6 +1928,8 @@
         U.el('pvc-sp-reserve').innerHTML = reserveHTML(sp, results);
         var pe = U.el('pvc-sp-peak');
         if (pe) { pe.innerHTML = peakHTML(sp, results); peakSucheBinden(sp); }
+        var pz = U.el('pvc-sp-preis');
+        if (pz) pz.innerHTML = preisHTML(sp, results, state);
         var gr = U.el('pvc-sp-grenze');
         if (gr) { gr.innerHTML = grenzeHTML(sp, results, state); grenzeChart(sp); grenzeBinden(sp, state); }
         U.el('pvc-sp-vergleich').innerHTML = vergleichHTML(results, sp);
@@ -1859,6 +1940,8 @@
             nar.innerHTML = 'Der Speicher mit ' + fmt(x.kapazitaetKWh) + ' kWh Nennkapazität (davon ' + fmt(x.nutzbarKWh) + ' kWh nutzbar) durchläuft rund <b>' + fmt(x.vollzyklen) + ' Vollzyklen im Jahr</b> und gibt ' +
                 fmt(x.entladungKWh) + ' kWh ab; ' + fmt(x.verlusteKWh) + ' kWh gehen als Verluste verloren. ' +
                 (sp.vergleich ? 'Zusammen mit der PV sinken die Netzkosten um ' + eur(sp.vergleich.vorteilEUR) + ' pro Jahr, davon <b>' + eur(sp.speicherVorteilEUR) + '</b> durch den Speicher. ' : '') +
+                (sp.cfg.preis && sp.sim.preis ? 'Die Preisoptimierung verlagert ' + fmt(sp.sim.preis.entladungKWh) + ' kWh im Jahr in teure Stunden (mittlerer Preisabstand ' + ctW(sp.sim.preis.spreadCt) + ' ct/kWh) und bringt gegenüber dem reinen Eigenverbrauch <b>' +
+                    eur(sp.preisMehrwertEUR) + '</b> pro Jahr. ' : '') +
                 'Ob sich das bei ' + eur(k.investEUR) + ' Investition rechnet, zeigt die Wirtschaftlichkeit in Tab 6.';
         }
 
@@ -1893,7 +1976,7 @@
 
     /* ---------- Beispieltag (#37): Tagesauswahl, PV je Teilanlage, Monatsmittel ---------- */
     var tagWahl = { modus: 'entladung', tag: null }, tagLetzt = null, tagGebunden = false;
-    var MODUS_TEXT = { entladung: 'mit der höchsten Entladung', sonnig: 'mit dem höchsten PV-Ertrag', spitze: 'mit der höchsten Netzbezugsspitze (mit Speicher)', datum: '' };
+    var MODUS_TEXT = { entladung: 'mit der höchsten Entladung', sonnig: 'mit dem höchsten PV-Ertrag', spitze: 'mit der höchsten Netzbezugsspitze (mit Speicher)', spread: 'mit dem größten Börsenpreis-Abstand', datum: '' };
     var PVF = ['#f59e0b', '#fcd34d', '#fb923c', '#fde68a', '#ea580c', '#facc15'];
     var MONATSNAMEN = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
@@ -1922,6 +2005,17 @@
         return s0.map(function (x, k) { return n0[k] ? x / n0[k] : 0; });
     }
 
+    /** Tag mit dem größten Abstand zwischen höchstem und niedrigstem Börsenpreis (Stundenwerte). */
+    function spreadTag(spot, tage) {
+        var best = 0, bw = -Infinity;
+        for (var d = 0; d < tage; d++) {
+            var lo = Infinity, hi = -Infinity;
+            for (var q = 0; q < 24; q++) { var p = spot[(d * 24 + q) % spot.length]; if (p < lo) lo = p; if (p > hi) hi = p; }
+            if (hi - lo > bw + 1e-9) { bw = hi - lo; best = d; }
+        }
+        return best;
+    }
+
     function tagChart(state, results) {
         tagBinden();
         var sp = results.speicher, x = sp && sp.sim, prof = results.lastprofil;
@@ -1929,6 +2023,10 @@
         var spD = Math.round(24 / prof.schrittH), spH = Math.round(1 / prof.schrittH), soc = x.socReihe;
         var erz = results.erzeugung && results.erzeugung.anlagen.length ? results.erzeugung : null;
         var bt = S.beispieltage({ schrittH: prof.schrittH, entladung: x.entladungReihe, netzbezug: x.netzbezugReihe, pv: erz ? erz.stunden : null });
+        var cp = sp.cfg && sp.cfg.preis, spot = cp && cp.spotCt && cp.spotCt.length ? cp.spotCt : null;
+        var prSpot = results.preise && results.preise.pv && results.preise.pv.spot;
+        if (!spot && prSpot && prSpot.werte) spot = prSpot.werte;
+        bt.spread = spot ? spreadTag(spot, bt.tage) : bt.entladung;
         if (tagWahl.modus !== 'datum' || tagWahl.tag === null) tagWahl.tag = bt[tagWahl.modus === 'datum' ? 'entladung' : tagWahl.modus];
         tagWahl.tag = Math.max(0, Math.min(bt.tage - 1, tagWahl.tag));
         var d = tagWahl.tag, tagInfo = prof.tage && prof.tage[d];
@@ -1939,7 +2037,7 @@
         if (mo) mo.value = tagWahl.modus;
         if (da && prof.tage && prof.tage.length) { da.min = prof.tage[0].iso; da.max = prof.tage[prof.tage.length - 1].iso; da.value = tagInfo ? tagInfo.iso : ''; }
 
-        var lab = [], dl = [], db = [], dsoc = [], dmit = [];
+        var lab = [], dl = [], db = [], dsoc = [], dmit = [], dpr = [];
         var namen = {};
         (state.anlagen || []).forEach(function (a) { namen[a.id] = a.name || a.id; });
         var pvJe = erz ? erz.anlagen.map(function () { return []; }) : [];
@@ -1950,6 +2048,7 @@
             dl.push(prof.werte[ii]); db.push(x.netzbezugReihe[ii]); dsoc.push(soc[ii] * 100);
             if (erz) erz.anlagen.forEach(function (r, k) { pvJe[k].push(r.stunden[hh] || 0); });
             if (mittel) dmit.push(mittel[Math.floor(q / spH)]);
+            if (spot) dpr.push(spot[(d * 24 + Math.floor(q / spH)) % spot.length]);
         }
         var os = U.chartOptions({ yTitle: 'Ladezustand [%]' });
         var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
@@ -1964,6 +2063,12 @@
         if (mittel) ds.push({ label: 'PV Monatsmittel ' + MONATSNAMEN[monat], data: dmit, borderColor: 'rgba(245,158,11,0.75)', pointRadius: 0, borderWidth: 1, borderDash: [2, 3], fill: false, stack: 'mittel', order: 2 });
         ds.push({ label: 'Netzbezug', data: db, borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false, stack: 'bezug', order: 1 });
         ds.push({ label: 'Ladezustand', data: dsoc, borderColor: F.soc, pointRadius: 0, borderWidth: 2, fill: false, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 0 });
+        if (spot) {
+            ot.scales.y3 = { position: 'right', grid: { display: false }, ticks: { color: os.scales.y.ticks.color, callback: function (v) { return fmt(v) + ' ct'; } },
+                title: { display: true, text: 'Börsenpreis [ct/kWh]', color: os.scales.y.ticks.color } };
+            ds.push({ label: 'Börsenpreis (Day-Ahead)', data: dpr, borderColor: '#e879f9', pointRadius: 0, borderWidth: 1.5, borderDash: [1, 2], fill: false, stepped: prof.schrittH < 1 ? 'middle' : false,
+                yAxisID: 'y3', einheit: 'ct/kWh', nachkomma: 2, stack: 'preis', order: 0 });
+        }
         // Legende und Tooltip in fachlicher Reihenfolge, gezeichnet wird nach „order“ (PV hinten, Ladezustand vorn)
         ot.plugins.legend.labels.sort = function (a, b) { return a.datasetIndex - b.datasetIndex; };
         ot.plugins.tooltip.itemSort = function (a, b) { return a.datasetIndex - b.datasetIndex; };
@@ -1977,7 +2082,8 @@
             : erz.quelle !== 'pvgis' ? 'PV aus dem Ersatzmodell (Näherung ohne reales Wetter). ' : 'PV mit dem Wetter des typischen Jahres (PVGIS) – einzelne Tage können bewölkt sein. ';
         var datum = tagInfo ? P.formatDate(tagInfo.iso) : 'Tag ' + (d + 1);
         caption('pvc-sp-tag-caption', 'Beispieltag ' + (tagWahl.modus === 'datum' ? '' : MODUS_TEXT[tagWahl.modus] + ' ') + '(' + datum + '): Last' + (prof.schrittH < 1 ? ' (¼-h-Werte)' : ' (Stundenwerte)') +
-            ', PV je Teilanlage gestapelt' + (prof.schrittH < 1 ? ' (Stundenwerte, daher Treppenform)' : '') + ', Netzbezug mit Speicher und Ladezustand (rechte Achse). ' + wetter);
+            ', PV je Teilanlage gestapelt' + (prof.schrittH < 1 ? ' (Stundenwerte, daher Treppenform)' : '') + ', Netzbezug mit Speicher und Ladezustand (rechte Achse)' +
+            (spot ? ', dazu der Börsenpreis der Stunde (äußere rechte Achse' + (cp ? '; die Preisoptimierung lädt in den günstigen und entlädt in den teuren Stunden' : '') + ')' : '') + '. ' + wetter);
     }
 
     /** Glossar im Speicher-Tab und im Report-Anhang (#37); Texte ohne Zahlen, daher einmalig. */
@@ -2029,13 +2135,18 @@
             ['Einspeiseerlös [€/a]', function (b) { return eur(b.erloesEUR); }],
             ['… je kWh [ct/kWh]', function (b) { return ct(b.erloesCt); }]
         ];
+        if (pr.speicher && pr.speicher.zeitwertEUR !== undefined) {
+            zeilen.splice(3, 0, ['davon zeitliche Verschiebung durch den Speicher [€/a]', function (b) { return b.zeitwertEUR !== undefined ? eur(b.zeitwertEUR) : '–'; }]);
+        }
         if (foerd) zeilen.push(['davon Marktprämie [€/a]', function (b) { return eur(b.marktpraemieEUR); }]);
         zeilen.push(['Einspeisung bei negativen Preisen [kWh/a]', function (b) { return fmt(b.einspeisungNegativKWh); }]);
         if (foerd) zeilen.push(['Erlös nach Förderende [ct/kWh]', function (b) { return ct(b.erloesNachFoerderungCt); }]);
         return '<table class="comparison-table pvc-netz-table"><thead><tr><th>Jahr 1, netto</th>' + spalten.map(function (s) { return '<th>' + esc(s.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
             zeilen.map(function (z) { return '<tr><td>' + esc(z[0]) + '</td>' + spalten.map(function (s) { return '<td class="num">' + z[1](s.b) + '</td>'; }).join('') + '</tr>'; }).join('') +
             '</tbody></table><p class="pvc-chart-caption">Nur der Energieanteil des Bezugs; Netzentgelte, Steuern und Umlagen stehen in Tab 2–4. ' +
-            'Volleinspeisung zum Vergleich: gesamte Erzeugung bis zur Einspeisegrenze verkauft, kein Eigenverbrauch, keine Netzentgelt-Vorteile.</p>';
+            'Volleinspeisung zum Vergleich: gesamte Erzeugung bis zur Einspeisegrenze verkauft, kein Eigenverbrauch, keine Netzentgelt-Vorteile.' +
+            (pr.speicher && pr.speicher.zeitwertEUR !== undefined ? ' Zeitliche Verschiebung = was der Speicher dadurch gewinnt, dass er Bezug aus teuren in günstige Stunden verlegt (Stundenwert minus ' + ct(pr.speicher.refCt) + ' ct/kWh Bezugswert); ' +
+                'lädt er aus dem Netz, sinkt der vermiedene Bezug dafür um die Verluste.' : '') + '</p>';
     }
 
     function entwicklungHTML(v) {
@@ -2064,11 +2175,19 @@
             'Quelle: ' + Pr.QUELLE_SPOT + '. Das PV-Profil ist ein typisches Wetterjahr (TMY) und kennt die Kopplung von Sonnenstunden und Preisen im Referenzjahr nicht – der Marktwert Solar fällt dadurch eher etwas zu hoch aus.']);
         if (v.pr_ohne_vorsteuer) notes.push(['', 'Ohne Vorsteuerabzug: Bezugskosten, Investition und Betrieb zählen in der Wirtschaftlichkeit mit ' + fmt(Number(v.pr_ust)) + ' % Umsatzsteuer (Faktor ' + fmt(Pr.bruttoFaktor(v), 2) + '); die Tabellen hier sind netto. Einspeiseerlöse bleiben netto.']);
         if (pr.art === 'voll') notes.push(['warn', 'Volleinspeisung gewählt: In der Wirtschaftlichkeit (Tab 6) zählen nur die Erlöse der Spalte „Volleinspeisung“ – kein vermiedener Bezug, keine Netzentgelt-Vorteile, kein Speicher.']);
+        if (b.modell === 'struktur') notes.push(['', 'Strukturierte Beschaffung: Die Grundmenge ist über Terminprodukte (Base/Peak) abgesichert, die Restmenge wird am Spotmarkt beschafft. Vermiedener Bezug zählt mit dem Mischpreis ' + ct(b.mischCt) +
+            ' ct/kWh (Annahme, ' + esc(Pr.QUELLE_MISCHPREIS) + '). Verschiebt ein Speicher Bezug in andere Stunden, ändert sich nur die Spot-Residualmenge – diese Verschiebung zählt mit dem Börsenpreis der Stunde (Mischpreis + Abweichung vom Jahresmittel).']);
+        if (b.modell === 'fest' && v.sp_aktiv && v.sp_strat_preis) notes.push(['warn', 'Speicher-Strategie „Preisoptimierung“ gewählt, aber Energiepreis „Festpreis“: Bei einem Festpreis ist jede Stunde gleich viel wert, die Strategie bleibt ohne Wirkung. Für die Preisoptimierung „Spotprofil“ oder „Strukturierte Beschaffung“ wählen.']);
         if (hin) hin.innerHTML = notes.map(function (n) { return '<div class="pvc-note ' + n[0] + '">' + esc(n[1]) + '</div>'; }).join('');
 
         var negAnteil = b.einspeisungKWh > 0 ? b.einspeisungNegativKWh / b.einspeisungKWh : 0;
+        // Mit Speicher-Verschiebung (#38): Wert je kWh ohne den Zeitwert, der separat in €/a steht
+        var mitZeit = b.zeitwertEUR !== undefined && Math.abs(b.zeitwertEUR) > 0.5 && b.vermiedenKWh > 0;
+        var wertCt = mitZeit ? (b.energieWertEUR - b.zeitwertEUR) * 100 / b.vermiedenKWh : b.energieWertCt;
         box.innerHTML =
-            kpi('Wert je vermiedener kWh', ct(b.energieWertCt), 'ct/kWh', b.modell === 'spot' ? 'Spotprofil + ' + fmt(Number(v.pr_spot_aufschlag), 2) + ' ct Aufschlag' : 'Festpreis Liefervertrag') +
+            kpi('Wert je vermiedener kWh', ct(wertCt), 'ct/kWh', (b.modell === 'spot' ? 'Spotprofil + ' + fmt(Number(v.pr_spot_aufschlag), 2) + ' ct Aufschlag'
+                : b.modell === 'struktur' ? 'Mischpreis Strukturbeschaffung' : 'Festpreis Liefervertrag') +
+                (mitZeit ? '; dazu zeitliche Verschiebung durch den Speicher ' + eur(b.zeitwertEUR) + '/a' : '')) +
             (b.profilfaktor !== undefined ? kpi('Profilfaktor vermiedener Bezug', fmt(b.profilfaktor, 2), '', 'Börsenpreis zur Zeit des Eigenverbrauchs ÷ Jahresmittel', b.profilfaktor < 0.8 ? 'warn' : '') : '') +
             (b.differenzEUR !== undefined ? kpi('Spot gegenüber Festpreis', fmt(b.differenzEUR), '€/a', 'bei gleichem Mittel ' + ct(b.festVergleichCt) + ' ct/kWh: ' + ct(b.energieWertCt) + ' statt ' + ct(b.festVergleichCt) + ' ct je kWh', b.differenzEUR < 0 ? 'warn' : 'good') : '') +
             kpi('Erlös je eingespeister kWh', ct(b.erloesCt), 'ct/kWh', ({ marktpraemie: 'Marktprämie, AW ' + fmt(Number(v.pr_anzulegender_wert), 2) + ' ct', sonstige: 'sonstige Direktvermarktung', keine: 'keine Vergütung' })[v.pr_verguetung] + ' − ' + fmt(Number(v.pr_vermarktung), 2) + ' ct Vermarktung') +
@@ -2078,9 +2197,12 @@
 
         var nar = U.el('pvc-pr-narrativ');
         if (nar) {
-            var t = 'Jede selbst verbrauchte kWh spart im ersten Jahr <b>' + ct(b.energieWertCt) + ' ct</b> Energiepreis (netto, zuzüglich der Netzentgelte, Steuern und Umlagen aus Tab 2), jede eingespeiste kWh bringt <b>' + ct(b.erloesCt) + ' ct</b>. ';
+            var t = 'Jede selbst verbrauchte kWh spart im ersten Jahr <b>' + ct(wertCt) + ' ct</b> Energiepreis (netto, zuzüglich der Netzentgelte, Steuern und Umlagen aus Tab 2), jede eingespeiste kWh bringt <b>' + ct(b.erloesCt) + ' ct</b>. ';
             if (b.modell === 'spot' && b.differenzEUR !== undefined) {
                 t += 'Mit dem Spotprofil ist der vermiedene Bezug ' + eur(Math.abs(b.differenzEUR)) + ' pro Jahr ' + (b.differenzEUR < 0 ? 'weniger' : 'mehr') + ' wert als bei einem Festpreis gleichen Mittelwerts, weil PV-Strom vor allem mittags anfällt, wenn der Börsenpreis niedrig ist. ';
+            } else if (b.modell === 'struktur') {
+                t += 'Bei strukturierter Beschaffung ersetzt eigener PV-Strom Bezug zum Mischpreis von ' + ct(b.mischCt) + ' ct/kWh' +
+                    (b.zeitwertEUR !== undefined ? '; der Speicher verschiebt zusätzlich ' + fmt(Math.abs(b.verschiebungKWh)) + ' kWh Netzbezug zeitlich und gewinnt dadurch ' + eur(b.zeitwertEUR) + ' pro Jahr' : '') + '. ';
             } else if (b.profilfaktor !== undefined) {
                 t += 'Beim Festpreis spielt die Uhrzeit keine Rolle. Mit einem börsenindizierten Vertrag wäre der vermiedene Bezug nur das ' + fmt(b.profilfaktor, 2) + '-Fache des mittleren Börsenpreises wert. ';
             }
@@ -2243,7 +2365,9 @@
             kpi('Dynamische Amortisation', L.amortisation === null ? '–' : fmt(L.amortisation, 1), L.amortisation === null ? '' : 'a', L.amortisation === null ? 'nicht innerhalb des Betrachtungszeitraums' : 'Kapitalwert kumuliert ≥ 0') +
             kpi('Interner Zinsfuß', L.izf === null ? '–' : fmt(L.izf * 100, 1), L.izf === null ? '' : '%', 'Vergleich: Zins ' + fmt(w.zins * 100, 2) + ' %', L.izf !== null && L.izf > w.zins ? 'good' : '') +
             kpi('Stromgestehungskosten PV', h.lcoeCt === null || h.lcoeCt === undefined ? '–' : fmt(h.lcoeCt, 2), 'ct/kWh', 'Barwert der Kosten ÷ Barwert der Erzeugung' + (h.lcosCt ? ' · Speicher ' + fmt(h.lcosCt, 1) + ' ct je entladener kWh' : '')) +
-            (w.speicherMehrwert ? kpi('Mehrwert des Speichers', fmt(w.speicherMehrwert.kapitalwertEUR), '€', 'Kapitalwert PV + Speicher − nur PV (Likely)', w.speicherMehrwert.kapitalwertEUR >= 0 ? 'good' : 'warn') : '');
+            (w.speicherMehrwert ? kpi('Mehrwert des Speichers', fmt(w.speicherMehrwert.kapitalwertEUR), '€', 'Kapitalwert PV + Speicher − nur PV (Likely)', w.speicherMehrwert.kapitalwertEUR >= 0 ? 'good' : 'warn') : '') +
+            (w.preisMehrwert ? kpi('Mehrwert der Preisoptimierung', fmt(w.preisMehrwert.kapitalwertEUR), '€', 'Kapitalwert Preisoptimierung − Eigenverbrauch (Likely) · Worst ' + eur(w.preisMehrwert.worstEUR) + ' · Best ' + eur(w.preisMehrwert.bestEUR),
+                w.preisMehrwert.kapitalwertEUR >= 0 ? 'good' : 'warn') : '');
         U.el('pvc-wi-szenarien').innerHTML = szenarioTabelle(h, v, results.speicher && results.speicher.peakRisiko);
         U.el('pvc-wi-varianten').innerHTML = variantenTabelle(w);
         U.el('pvc-wi-reihe').innerHTML = reiheHTML(L);
@@ -2258,6 +2382,8 @@
                 'Die PV dürfte höchstens <b>' + eur(h.investgrenzeJe100kWp) + ' je 100 kWp</b> kosten (' + eur(h.investgrenzeJeKWp) + ' je kWp); nach der reinen Netzentgelt-Logik der Folien wären es nur ' + eur(h.nurNetzentgeltJe100kWp) + '. ' +
                 'Die Spanne Worst bis Best reicht von ' + eur(h.szenarien.worst.kapitalwert) + ' bis ' + eur(h.szenarien.best.kapitalwert) + '.';
             if (w.speicherMehrwert) t += ' Der Speicher ' + (w.speicherMehrwert.kapitalwertEUR >= 0 ? 'erhöht' : 'senkt') + ' den Kapitalwert gegenüber „nur PV“ um ' + eur(Math.abs(w.speicherMehrwert.kapitalwertEUR)) + '.';
+            if (w.preisMehrwert) t += ' Die Preisoptimierung am Spotmarkt ' + (w.preisMehrwert.kapitalwertEUR >= 0 ? 'bringt' : 'kostet') + ' gegenüber dem gleichen Speicher im Eigenverbrauch ' + eur(Math.abs(w.preisMehrwert.kapitalwertEUR)) +
+                ' Kapitalwert (Worst ' + eur(w.preisMehrwert.worstEUR) + ', Best ' + eur(w.preisMehrwert.bestEUR) + ' – das Szenario „Preisspread“ skaliert den zeitlichen Mehrwert).';
             nar.innerHTML = t;
         }
 

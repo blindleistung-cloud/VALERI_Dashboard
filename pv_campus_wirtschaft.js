@@ -83,7 +83,8 @@
                 help: 'Am Ende des Betrachtungszeitraums. Negativ = Restwert übersteigt den Rückbau.'
             }
         ].concat(
-            sz('energie', 'Energiepreis', '%', -20, 20, 'Abweichung des Energiepreises (Festpreis bzw. Börsenpreisniveau) gegenüber Likely.'),
+            sz('energie', 'Energiepreis', '%', -20, 20, 'Abweichung des Energiepreises (Festpreis, Mischpreis bzw. Börsenpreisniveau) gegenüber Likely.'),
+            sz('spread', 'Preisspread (Speicher)', '%', -30, 30, 'Abweichung der Preisunterschiede zwischen günstigen und teuren Stunden (#38). Wirkt auf den Wert der zeitlichen Verschiebung durch den Speicher; der Fahrplan bleibt unverändert, ein größerer Spread würde in Wirklichkeit zusätzlich mehr Zyklen auslösen.'),
             sz('steig', 'Preissteigerung', 'Prozentpunkte', -1, 1, 'Abweichung aller Preissteigerungsraten (Energie, Netz, Umlagen; Betrieb gegenläufig).'),
             sz('ertrag', 'PV-Ertrag', '%', -5, 5, 'Abweichung des PV-Ertrags (Wetter, Verschattung, Verfügbarkeit). Eigenverbrauch und Einspeisung werden neu simuliert.'),
             sz('netz', 'Netzentgelte', '%', -10, 10, 'Abweichung der Netzentgelte (Arbeits- und Leistungspreis). Bei regionalen Durchschnittswerten eher größer ansetzen.'),
@@ -120,7 +121,8 @@
     /**
      * Zahlungsreihe einer Variante.
      * @param {object} m {
-     *   T, r, jahr(t) → { vermiedenKWh, einKWh, netzbezugKWh, peakKW, erzeugungKWh, entladungKWh },
+     *   T, r, jahr(t) → { vermiedenKWh, einKWh, netzbezugKWh, peakKW, erzeugungKWh, entladungKWh, zeitEUR? },
+     *   zeitFaktor (Szenario Preisspread, Standard 1),
      *   ohne { netzbezugKWh, peakKW }, tarif, umlagen,
      *   energieCt, erloesCt, erloesNachCt, foerderdauer,
      *   st { energie, netz, umlagen, betrieb } (Dezimal), brutto,
@@ -145,7 +147,8 @@
                 jahr: t,
                 vermiedenKWh: y.vermiedenKWh, einspeisungKWh: y.einKWh, netzbezugKWh: y.netzbezugKWh, hoechstleistungKW: y.peakKW,
                 benutzungsdauerH: km.netzentgelt.benutzungsdauerH, tarifstufe: km.netzentgelt.stufe,
-                energie: y.vermiedenKWh * m.energieCt / 100 * ix(m.st.energie) * br,
+                // vermiedener Bezug zum Bezugswert + Zeitwert der Verschiebung durch den Speicher (#38)
+                energie: (y.vermiedenKWh * m.energieCt / 100 + (y.zeitEUR || 0) * (m.zeitFaktor === undefined ? 1 : m.zeitFaktor)) * ix(m.st.energie) * br,
                 netzentgelt: (ko.netzentgelt.summeEUR - km.netzentgelt.summeEUR) * ix(m.st.netz) * br,
                 umlagen: (ko.umlagen.summeEUR - km.umlagen.summeEUR) * ix(m.st.umlagen) * br,
                 einspeisung: y.einKWh * (t <= m.foerderdauer ? m.erloesCt : m.erloesNachCt * ix(m.st.energie)) / 100,
@@ -195,10 +198,14 @@
         };
     }
 
-    /** Jahreswerte PV + Speicher aus den Stützjahren der Speichersimulation. */
+    /**
+     * Jahreswerte PV + Speicher aus den Stützjahren der Speichersimulation. Der Zeitwert
+     * (Verschiebung gegenüber „nur PV“ zum Stundenwert, #38) wird mit interpoliert.
+     */
     function physikSpeicher(sp, lg, pvPhys) {
         var vl = sp.verlauf, V = sp.sim.verbrauchKWh, jahre = vl.map(function (j) { return j.jahr; });
         var verm = vl.map(function (j) { return V - j.netzbezugKWh; }), ein = vl.map(function (j) { return j.einspeisungKWh; });
+        var zeit = vl.map(function (j) { return j.zeitEUR || 0; });
         var pk = vl.map(function (j) { return j.spitzeNachherKW; }), erz = vl.map(function (j) { return j.erzeugungKWh; });
         var ent = sp.sim.entladungKWh;
         return function (t, sk) {
@@ -207,7 +214,7 @@
             var peak = interpol(pk, t, jahre) * (sk.peak || 1);
             if (sk.peakAusfall && pvPhys) peak = pvPhys(t, sk).peakKW;            // Worst Case: Peak Shaving verfehlt
             return { vermiedenKWh: v0, einKWh: interpol(ein, t, jahre) * (sk.ein || 1), netzbezugKWh: Math.max(0, lg.verbrauchKWh - v0),
-                peakKW: peak, erzeugungKWh: interpol(erz, t, jahre) * (sk.erz || 1), entladungKWh: ent };
+                peakKW: peak, erzeugungKWh: interpol(erz, t, jahre) * (sk.erz || 1), entladungKWh: ent, zeitEUR: t <= jahre[jahre.length - 1] ? interpol(zeit, t, jahre) : zeit[zeit.length - 1] };
         };
     }
 
@@ -239,7 +246,8 @@
 
     /**
      * Grundmodell einer Variante (Likely) aus Parametern und Bewertung Jahr 1.
-     * @param {object} a { v, phys, ohne, tarif, umlagen, bew (PVCPreise.bewertung), investPV, betriebPV, kWp, speicher (kosten|null) }
+     * @param {object} a { v, phys, ohne, tarif, umlagen, bew (PVCPreise.bewertung), energieCt? (Bezugswert, sonst bew.energieWertCt),
+     *                     investPV, betriebPV, kWp, speicher (kosten|null) }
      */
     function modell(a) {
         var v = a.v, T = Math.round(Number(v.wi_laufzeit)) || 25;
@@ -255,7 +263,7 @@
         }
         return {
             T: T, r: zinssatz(v), jahr: a.phys, ohne: a.ohne, tarif: a.tarif, umlagen: a.umlagen,
-            energieCt: a.bew.energieWertCt, erloesCt: a.bew.erloesCt, erloesNachCt: a.bew.erloesNachFoerderungCt,
+            energieCt: a.energieCt !== undefined ? a.energieCt : a.bew.energieWertCt, erloesCt: a.bew.erloesCt, erloesNachCt: a.bew.erloesNachFoerderungCt,
             foerderdauer: v.pr_verguetung === 'marktpraemie' ? Number(v.pr_foerderdauer) : 0,
             st: { energie: Number(v.pr_st_energie) / 100, netz: Number(v.pr_st_netz) / 100, umlagen: Number(v.pr_st_umlagen) / 100, betrieb: Number(v.pr_st_betrieb) / 100 },
             brutto: root.PVCPreise ? root.PVCPreise.bruttoFaktor(v) : 1,
@@ -268,12 +276,13 @@
     function szenario(m, v, name, skalen) {
         if (name === 'likely') return m;
         var k = name === 'worst' ? '_w' : '_b', g = function (id) { return Number(v['wi_sz_' + id + k]) || 0; };
-        var dSt = g('steig') / 100, fE = 1 + g('energie') / 100;
+        var dSt = g('steig') / 100, fE = 1 + g('energie') / 100, fS = 1 + g('spread') / 100;
         var sk = (skalen && skalen[name]) || {};
         var basisJahr = m.jahr;
         return Object.assign({}, m, {
             r: m.r + g('zins') / 100,
             energieCt: m.energieCt * fE, erloesNachCt: m.erloesNachCt * fE,
+            zeitFaktor: (m.zeitFaktor === undefined ? 1 : m.zeitFaktor) * fS,
             st: { energie: m.st.energie + dSt, netz: m.st.netz + dSt, umlagen: m.st.umlagen + dSt, betrieb: m.st.betrieb - dSt },
             investEUR: m.investEUR * (1 + g('invest') / 100),
             betriebEURa: m.betriebEURa * (1 + g('betrieb') / 100),
@@ -374,8 +383,16 @@
             phys: physikVoll(res.bilanz, lg, res.preise.voll.einspeisungKWh), bew: res.preise.voll, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: null
         })), { art: 'voll' }));
         if (res.speicher && res.preise.speicher && res.speicher.verlauf) {
-            varianten.push(rechne('speicher', (akt.length > 1 ? 'Alle Teilanlagen' : 'PV') + ' + Speicher', modell(Object.assign({}, basis, {
-                phys: physikSpeicher(res.speicher, lg, physA), bew: res.preise.speicher, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: res.speicher.kosten
+            // Bezugswert des Eigenverbrauchs; die Verschiebung durch den Speicher kommt als Zeitwert je Stützjahr dazu (#38)
+            var refCt = res.speicher.basis ? res.speicher.basis.refCt : res.preise.speicher.energieWertCt;
+            var pvName = akt.length > 1 ? 'Alle Teilanlagen' : 'PV', op = res.speicher.ohnePreis;
+            if (op && op.verlauf) {
+                varianten.push(rechne('speicher-ev', pvName + ' + Speicher (Eigenverbrauch)', modell(Object.assign({}, basis, {
+                    phys: physikSpeicher(op, lg, physA), bew: res.preise.speicher, energieCt: refCt, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: res.speicher.kosten
+                })), { art: 'speicher' }));
+            }
+            varianten.push(rechne('speicher', pvName + ' + Speicher' + (op ? ' (Preisoptimierung)' : ''), modell(Object.assign({}, basis, {
+                phys: physikSpeicher(res.speicher, lg, physA), bew: res.preise.speicher, energieCt: refCt, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: res.speicher.kosten
             })), { art: 'speicher' }));
         }
         var haupt = v.pr_einspeise_art === 'voll' ? 'voll' : res.speicher ? 'speicher' : 'pv';
@@ -389,6 +406,18 @@
             vs.lcoeCt = vp.lcoeCt;
             var ent = vs.szenarien.likely.barwerte.entladungKWh;
             vs.lcosCt = ent > 0 ? (vs.kostenBW - vp.kostenBW) / ent * 100 : null;
+            var ve = varianten.filter(function (x) { return x.id === 'speicher-ev'; })[0];
+            if (ve) {
+                ve.lcoeCt = vp.lcoeCt;
+                var entE = ve.szenarien.likely.barwerte.entladungKWh;
+                ve.lcosCt = entE > 0 ? (ve.kostenBW - vp.kostenBW) / entE * 100 : null;
+                // Mehrwert der Preisoptimierung gegenüber dem gleichen Speicher im Eigenverbrauch
+                out.preisMehrwert = {
+                    kapitalwertEUR: vs.szenarien.likely.kapitalwert - ve.szenarien.likely.kapitalwert,
+                    worstEUR: vs.szenarien.worst.kapitalwert - ve.szenarien.worst.kapitalwert,
+                    bestEUR: vs.szenarien.best.kapitalwert - ve.szenarien.best.kapitalwert
+                };
+            }
         }
         return out;
     }

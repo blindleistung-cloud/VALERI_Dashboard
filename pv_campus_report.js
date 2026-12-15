@@ -173,6 +173,12 @@
                 nf(w.zins * 100, 2) + ' % Zins' + (L.amortisation !== null ? ' und amortisiert sich nach ' + nf(L.amortisation, 1) + ' Jahren' : ' und amortisiert sich im Betrachtungszeitraum nicht') +
                 '. Worst bis Best: ' + eur(Wc.kapitalwert) + ' bis ' + eur(B.kapitalwert) + '. Die PV dürfte höchstens ' + eur(h.investgrenzeJe100kWp) + ' je 100 kWp kosten (netto).';
             if (w.speicherMehrwert) out.zusammenfassung += ' Der Speicher ' + (w.speicherMehrwert.kapitalwertEUR >= 0 ? 'erhöht' : 'senkt') + ' den Kapitalwert gegenüber „nur PV“ um ' + eur(Math.abs(w.speicherMehrwert.kapitalwertEUR)) + '.';
+            var spP = res.speicher && res.speicher.cfg && res.speicher.cfg.preis && res.speicher.sim.preis;
+            if (w.preisMehrwert && spP) {
+                out.zusammenfassung += ' Mit der Strategie Preisoptimierung lädt der Speicher in günstigen Börsenstunden' + (res.speicher.cfg.preis.netzladen ? ' (auch aus dem Netz, ' + mwh(spP.netzladungKWh) + ' im Jahr)' : '') +
+                    ' und entlädt in teuren (mittlerer Preisabstand ' + nf(spP.spreadCt, 1) + ' ct/kWh, ' + nf(res.speicher.sim.vollzyklen) + ' Vollzyklen); das ' + (w.preisMehrwert.kapitalwertEUR >= 0 ? 'erhöht' : 'senkt') +
+                    ' den Kapitalwert gegenüber dem Eigenverbrauchsbetrieb um ' + eur(Math.abs(w.preisMehrwert.kapitalwertEUR)) + ' (Worst ' + eur(w.preisMehrwert.worstEUR) + ', Best ' + eur(w.preisMehrwert.bestEUR) + ').';
+            }
 
             // Risiken
             if (Wc.kapitalwert < 0) out.risiken.push('Im Szenario Worst ist der Kapitalwert negativ (' + eur(Wc.kapitalwert) + '): Das Ergebnis hängt an den Annahmen zu Energiepreis, Ertrag und Investition.');
@@ -184,6 +190,11 @@
             if (se && se.knick) {
                 if (se.knick.tarifwechselDurchAnlage || se.knick.nahe2500) out.risiken.push('Die Benutzungsdauer liegt an der 2.500-h-Grenze (' + nf(se.knick.jahr1.benutzungsdauerH) + ' h im Jahr 1). Die Netzentgeltkurve hat dort einen Knick, keinen Sprung – der Wert jeder eingesparten kWh und jedes kW ändert sich.');
                 if (se.knick.kategoriewechselDurchAnlage || se.knick.nahe1GWh) out.risiken.push('Der Netzbezug liegt an der Staffelgrenze von 1 GWh für den Aufschlag für besondere Netznutzung.');
+            }
+            if (spP) {
+                out.risiken.push('Preisoptimierung: Der Mehrwert hängt am Preisabstand zwischen günstigen und teuren Stunden (Referenzjahr ' + (res.speicher.basis && res.speicher.basis.spotJahr ? res.speicher.basis.spotJahr : '–') +
+                    '). Der Fahrplan muss in die Residualprognose des Bilanzkreises eingehen, sonst wird die Verschiebung als Ausgleichsenergie abgerechnet.');
+                if (res.speicher.alterung && res.speicher.alterung.ueberschritten) out.risiken.push('Mit ' + nf(res.speicher.sim.vollzyklen) + ' Vollzyklen im Jahr erreicht der Speicher seine Zyklenfestigkeit vor dem Ende der kalendarischen Lebensdauer – Ersatz früher als angesetzt.');
             }
             if (res.speicher && res.speicher.peakRisiko) out.risiken.push('Peak Shaving: Verfehlt der Speicher die Spitze in einem einzigen Viertelstundenwert, entfällt der Leistungspreisvorteil des Jahres (angesetzte Ausfallwahrscheinlichkeit ' + nf(res.speicher.peakRisiko.ausfallP * 100) + ' %/a; im Worst Case ganz).');
             var pr = res.preise && res.preise.pv;
@@ -200,6 +211,7 @@
             var best = w.varianten.filter(function (x) { return x.art !== 'teil'; }).slice().sort(function (a, b) { return b.szenarien.likely.kapitalwert - a.szenarien.likely.kapitalwert; })[0];
             if (best && best !== h) out.empfehlung.push('Die Variante „' + best.titel + '“ erreicht einen höheren Kapitalwert (' + eur(best.szenarien.likely.kapitalwert) + ') als die Hauptvariante.');
             if (w.speicherMehrwert) out.empfehlung.push(w.speicherMehrwert.kapitalwertEUR >= 0 ? 'Der Speicher trägt sich selbst – mit PV gemeinsam umsetzen.' : 'Der Speicher trägt sich unter den getroffenen Annahmen nicht; PV ohne Speicher umsetzen und den Speicher bei sinkenden Preisen neu bewerten.');
+            if (w.preisMehrwert && spP && w.preisMehrwert.kapitalwertEUR > 0) out.empfehlung.push('Preisoptimierung: mit dem Energieversorger bzw. Bilanzkreisverantwortlichen klären, wie der Speicherfahrplan in die Day-Ahead-Beschaffung eingeht und ob Netzladung vertraglich möglich ist.');
             if (durchschnitt) out.empfehlung.push('Nächster Schritt: Preisblatt des zuständigen Verteilnetzbetreibers eintragen.');
             if (!lastgang) out.empfehlung.push('Nächster Schritt: gemessenen ¼-h-Lastgang des Vorjahres importieren.');
         }
@@ -212,6 +224,8 @@
         if (res.preise && res.preise.pv && res.preise.pv.spot) out.grenzen.push('Börsenpreise: Stundenprofil des Referenzjahres ' + res.preise.pv.spot.jahr + ', auf das eingestellte Niveau skaliert. Wetterjahr der PV und Preisjahr stammen nicht aus demselben Jahr – die Korrelation von Sonne und niedrigen Preisen ist nur näherungsweise erfasst.');
         out.grenzen.push('Anzulegender Wert nominal fest über die Förderdauer; Einspeisung danach zum Marktpreis.');
         if (res.speicher) out.grenzen.push('Speicher: Fahrplan ohne Prognosefehler, außer wo die Strategie es abbildet; Alterung über Ersatz nach der Lebensdauer.');
+        if (res.speicher && res.speicher.cfg && res.speicher.cfg.preis) out.grenzen.push('Preisoptimierung: Day-Ahead-Preise, Last und PV als ideal bekannt angenommen (Fahrplan täglich um 12 Uhr bis zum Ende des Folgetags); keine Intraday- oder Regelenergie-Erlöse, keine Rückspeisung ins Netz. ' +
+            'Der Verschleiß je entladener kWh geht als Fahrschwelle ein, die Alterung selbst weiter über den Ersatz nach der Lebensdauer.');
         out.grenzen.push('Szenarien Worst/Best verändern alle Annahmen gleichzeitig in die ungünstige bzw. günstige Richtung; die Sensitivität verändert je eine Annahme. Keine Steuern auf Ertrag, keine Finanzierungsstruktur außer dem Zinssatz.');
         return out;
     }
