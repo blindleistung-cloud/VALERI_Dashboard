@@ -282,6 +282,10 @@
                             <div class="pvc-fields" data-param-group="sp.technik"></div>
                             <div class="pvc-fields" data-param-group="sp.kosten"></div>
                         </details>
+                        <details class="pvc-param-details pvc-glossar-box">
+                            <summary>Begriffe der 2.500-h-Grenze und des Speichers (Glossar)</summary>
+                            <div id="pvc-sp-glossar"></div>
+                        </details>
 
                         <h4>Ergebnis mit Speicher</h4>
                         <div id="pvc-sp-hinweis"></div>
@@ -296,6 +300,19 @@
                                 <p class="pvc-chart-caption" id="pvc-sp-soc-caption"></p>
                             </div>
                             <div>
+                                <div class="pvc-tag-wahl pvc-no-report">
+                                    <label>Beispieltag
+                                        <select id="pvc-sp-tag-modus">
+                                            <option value="entladung">höchste Entladung</option>
+                                            <option value="sonnig">sonnigster Tag (höchster PV-Ertrag)</option>
+                                            <option value="spitze">höchste Netzbezugsspitze</option>
+                                            <option value="datum">Datum wählen</option>
+                                        </select>
+                                    </label>
+                                    <button type="button" class="pvc-icon-btn" id="pvc-sp-tag-zurueck" title="Vortag" aria-label="Vortag">◀</button>
+                                    <input type="date" id="pvc-sp-tag-datum" aria-label="Datum des Beispieltags">
+                                    <button type="button" class="pvc-icon-btn" id="pvc-sp-tag-vor" title="Folgetag" aria-label="Folgetag">▶</button>
+                                </div>
                                 <div class="pvc-chart-box"><canvas id="pvc-sp-tag"></canvas></div>
                                 <p class="pvc-chart-caption" id="pvc-sp-tag-caption"></p>
                             </div>
@@ -432,6 +449,7 @@
             <div id="pvc-report-netz"></div>
             <div id="pvc-report-erz"></div>
             <div class="pvc-param-table-box"></div>
+            <div id="pvc-report-glossar"></div>
         </section>
     </main>
 
@@ -445,6 +463,7 @@
     <script src="pv_campus_wirtschaft.js"></script>
     <script src="pv_campus_sensitivitaet.js"></script>
     <script src="pv_campus_report.js"></script>
+    <script src="pv_campus_glossar.js"></script>
     <script src="pv_campus_math.js"></script>
     <script src="pv_campus_beispiele.js"></script>
     <script src="pv_campus_lastgang.js"></script>
