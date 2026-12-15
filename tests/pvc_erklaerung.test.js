@@ -1,0 +1,204 @@
+'use strict';
+/* #37 – Speicher-Tab verständlich machen: Begriffe, Kapazität, Bemessungshilfe, Beispieltag, Tooltip-Einheiten */
+const fs = require('fs');
+const path = require('path');
+const { loadPVC, near, assert, readJSON } = require('./helpers');
+
+const ROOT = path.join(__dirname, '..');
+const ctx = loadPVC();
+const Gl = ctx.PVCGlossar, S = ctx.PVCSpeicher, P = ctx.PVCParams, PVC = ctx.PVC, N = ctx.PVCNetz, M = ctx.PVCMath;
+
+/* Folienwerte MS (CLAUDE.md): 0,82 ct + 139,46 €/kW·a ab 2.500 h; 5,64 ct + 19,02 €/kW·a darunter */
+const TARIF = { grenzeH: 2500, ab: { ap: 0.82, lp: 139.46 }, unter: { ap: 5.64, lp: 19.02 } };
+const UML = { stromsteuer: 2.05, kwkg: 0.446, offshore: 0.941, aufschlagA: 1.559, aufschlagB: 0.05, konzession: 0.11, grenzeKWh: 1000000 };
+
+function wFuer(E, Pk) { return { netzbezugKWh: E, hoechstleistungKW: Pk, grenzwerte: N.grenzwerte(E, Pk, TARIF, UML), tarif: TARIF }; }
+
+test('#37 Glossar: jeder Begriff hat Formel und Bedeutung; Gruppen grenze, speicher, bemessung', () => {
+    assert.ok(Gl.BEGRIFFE.length >= 12);
+    for (const b of Gl.BEGRIFFE) {
+        assert.ok(b.id && b.begriff && b.formel && b.bedeutung, b.id);
+        assert.ok(['grenze', 'speicher', 'bemessung'].includes(b.gruppe), b.id);
+    }
+    for (const id of ['benutzungsdauer', 'grenzleistung', 'abstandLeistung', 'abstandNetzbezug', 'naechsteKW', 'naechsteKWh', 'knick', 'vorladeSoc', 'vollzyklen', 'nennkapazitaet']) {
+        assert.ok(Gl.begriff(id), id);
+    }
+    assert.ok(Gl.begriff('abstandLeistung').vorzeichen && Gl.begriff('abstandNetzbezug').vorzeichen, 'Vorzeichen erklärt');
+    assert.deepStrictEqual(Array.from(Gl.glossar(['grenze']).map(b => b.gruppe).filter((g, i, a) => a.indexOf(g) === i)), ['grenze']);
+    assert.strictEqual(Gl.erklaerung('gibtsnicht', {}), null);
+});
+
+test('#37 Erklärungen mit Ihren Zahlen: Referenzfall 2.200.000 kWh / 690 kW (3.188 h, Tarif ab 2.500 h)', () => {
+    const w = wFuer(2200000, 690);
+    assert.ok(/2\.200\.000 kWh ÷ 690,0 kW = 3\.188 h → Tarif ab 2\.500 h/.test(Gl.erklaerung('benutzungsdauer', w).beispiel), Gl.erklaerung('benutzungsdauer', w).beispiel);
+    assert.ok(/= 880,0 kW/.test(Gl.erklaerung('grenzleistung', w).beispiel) && /darunter/.test(Gl.erklaerung('grenzleistung', w).beispiel));
+    const al = Gl.erklaerung('abstandLeistung', w).beispiel;
+    assert.ok(/= −190,0 kW/.test(al) && /bereits unter P\*/.test(al), al);
+    const an = Gl.erklaerung('abstandNetzbezug', w).beispiel;
+    assert.ok(/= \+475\.000 kWh\/a/.test(an), an);
+    assert.ok(/139,46 €\/\(kW·a\)/.test(Gl.erklaerung('naechsteKW', w).beispiel));
+    // Knick, kein Sprung: bei 2.500 h kosten beide Tarife je kWh fast gleich viel
+    const k = Gl.erklaerung('knick', w).beispiel;
+    assert.ok(/unter 6,40 ct\/kWh, ab 6,40 ct\/kWh/.test(k), k);
+    // Spitze über P*: Vorzeichen umgekehrt
+    const w2 = wFuer(1200000, 690);
+    assert.ok(/= \+210,0 kW/.test(Gl.erklaerung('abstandLeistung', w2).beispiel));
+    assert.ok(/−525\.000 kWh\/a/.test(Gl.erklaerung('abstandNetzbezug', w2).beispiel));
+    assert.ok(/Tarif unter 2\.500 h/.test(Gl.erklaerung('benutzungsdauer', w2).beispiel));
+    // Spalte der Variantentabelle wird genannt; Klartext für title-Attribute
+    const mitTitel = Gl.erklaerung('grenzleistung', Object.assign({ titel: 'mit PV' }, w));
+    assert.ok(/^Spalte „mit PV“: /.test(mitTitel.beispiel));
+    assert.ok(/Grenzleistung P\*: P\* = Netzbezug/.test(Gl.alsText(mitTitel)));
+    // Ohne Zahlen: Erklärung ohne Beispiel, kein Fehler
+    assert.strictEqual(Gl.erklaerung('benutzungsdauer', null).beispiel, '');
+    assert.strictEqual(Gl.erklaerung('bhNetto', {}).beispiel, '');
+});
+
+test('#37 Leseanleitung: links von P* hoher, rechts niedriger Leistungspreis; Knick, kein Sprung; Lage heute', () => {
+    const t = Gl.leseanleitung(wFuer(1200000, 690));
+    assert.ok(/Links von P\*/.test(t[0]) && /139,46/.test(t[0]));
+    assert.ok(/Rechts von P\*/.test(t[1]) && /19,02/.test(t[1]));
+    assert.ok(/knickt/.test(t[2]) && /springt nicht/.test(t[2]));
+    assert.ok(/rechts von P\* \(Tarif unter 2\.500 h\)/.test(t[3]), t[3]);
+    assert.ok(/links von P\*/.test(Gl.leseanleitung(wFuer(2200000, 690))[3]));
+});
+
+test('#37 Kapazität: Feld heißt Nennkapazität, nutzbare Kapazität = Nenn × SoC-Spanne als abgeleiteter Wert', () => {
+    const p = P.def('sp_kapazitaet');
+    assert.strictEqual(p.label, 'Nennkapazität (neu)');
+    assert.ok(typeof p.abgeleitet === 'function');
+    near(S.nutzbareKapazitaet(500, 5, 95), 450, 1e-9);
+    near(Gl.nutzbareKapazitaet(500, 5, 95), 450, 1e-9);
+    const s = PVC.createDefaultState();
+    P.setValue(s, 'sp_aktiv', true);
+    assert.strictEqual(P.resolve(p.abgeleitet, s), 'nutzbar 450 kWh (Ladezustand 5–95 %)');
+    P.setValue(s, 'sp_soc_min', 10);
+    assert.strictEqual(S.kapazitaetText(s), 'nutzbar 425 kWh (Ladezustand 10–95 %)');
+    assert.ok(/× \(95 % − 10 %\) = 425 kWh nutzbar/.test(Gl.erklaerung('nennkapazitaet', { nennKWh: 500, socMinPct: 10, socMaxPct: 95 }).beispiel));
+    // Rechnung und Bezeichnung stimmen überein: Simulation nutzt die gleiche Spanne, Vollzyklen auf die nutzbare Kapazität
+    const r = M.computeAll(s, { cache: {} });
+    const x = r.speicher.sim;
+    near(x.kapazitaetKWh, 500, 1e-6, 'Jahr 1 = Nennkapazität neu');
+    near(x.nutzbarKWh, S.nutzbareKapazitaet(500, 10, 95), 1e-6);
+    near(x.vollzyklen, x.entladungKWh / x.nutzbarKWh, 1e-9);
+    // Beispielprojekte und Import unverändert: gleicher Wert, gleiche Bedeutung
+    const t = PVC.deserializeState(JSON.stringify(PVC.buildExport(s)));
+    assert.strictEqual(P.getValue(t, 'sp_kapazitaet'), 500);
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    assert.ok(!/Nutzbare Kapazität \(neu\)/.test(ui + fs.readFileSync(path.join(ROOT, 'pv_campus_speicher.js'), 'utf8')));
+    assert.ok(/kWh Nennkapazität \(davon ' \+ fmt\(x\.nutzbarKWh\) \+ ' kWh nutzbar\)/.test(ui), 'Narrativ einheitlich');
+});
+
+test('#37 Bemessungshilfe: Knöpfe nennen vorher die geänderten Felder; nur vergrößern', () => {
+    const v = { sp_strat_peak: false, sp_peak_modus: 'reduktion_kw', sp_peak_grenze: 700, sp_peak_sicherheit: 10, sp_kapazitaet: 500, sp_entladeleistung: 600, sp_ladeleistung: 100 };
+    const beste = { grenzeKW: 625.8, kapazitaetKWh: 79, leistungKW: 97.7 };
+    const nur = S.uebernahme(v, beste, false);
+    assert.deepStrictEqual(Array.from(nur.map(a => a.id)), ['sp_strat_peak', 'sp_peak_modus', 'sp_peak_grenze']);
+    assert.deepStrictEqual(Array.from(nur.map(a => a.neu)), [true, 'grenze', 636]);
+    assert.ok(nur.every(a => a.aendert));
+    const mit = S.uebernahme(v, beste, true);
+    const kap = mit.find(a => a.id === 'sp_kapazitaet'), le = mit.find(a => a.id === 'sp_entladeleistung'), la = mit.find(a => a.id === 'sp_ladeleistung');
+    assert.strictEqual(kap.neu, 500); assert.strictEqual(kap.aendert, false, 'nie verkleinern');
+    assert.strictEqual(le.neu, 600); assert.strictEqual(la.neu, 100); assert.strictEqual(la.aendert, false);
+    const klein = S.uebernahme(Object.assign({}, v, { sp_kapazitaet: 50, sp_ladeleistung: 50, sp_strat_peak: true, sp_peak_modus: 'grenze', sp_peak_grenze: 636 }), beste, true);
+    assert.deepStrictEqual(Array.from(klein.filter(a => a.aendert).map(a => a.id + '=' + a.neu)), ['sp_kapazitaet=80', 'sp_ladeleistung=100']);
+});
+
+test('#37 Bemessungshilfe im Rechenkern: ignoriert eingestellte Größe, Beispiele zu Grenze, Speicher und Netto', () => {
+    const s = PVC.createDefaultState();
+    P.setValue(s, 'sp_aktiv', true);
+    s.anlagen = [ctx.PVCPV.createAnlage('schraegdach', { kWp: 500 })];
+    const r1 = M.computeAll(s, { cache: {} });
+    P.setValue(s, 'sp_kapazitaet', 2000);
+    P.setValue(s, 'sp_entladeleistung', 900);
+    const r2 = M.computeAll(s, { cache: {} });
+    const d1 = r1.speicher.dimensionierung, d2 = r2.speicher.dimensionierung;
+    near(d1.beste.grenzeKW, d2.beste.grenzeKW, 1e-9, 'unabhängig von Kapazität und Leistung');
+    near(d1.beste.nettoEURa, d2.beste.nettoEURa, 1e-9);
+    const w = { dm: d1 };
+    if (d1.beste.reduktionKW > 0) {
+        assert.ok(/= [\d.]+,\d kW\.$/.test(Gl.erklaerung('bhGrenze', w).beispiel));
+        assert.ok(/kWh Nennkapazität/.test(Gl.erklaerung('bhSpeicher', w).beispiel));
+    }
+    assert.ok(/ € − [\d.]+ € = −?[\d.]+ €\/a\./.test(Gl.erklaerung('bhNetto', w).beispiel), Gl.erklaerung('bhNetto', w).beispiel);
+});
+
+test('#37 Beispieltage: höchste Entladung, sonnigster Tag, höchste Netzspitze', () => {
+    const dt = 0.25, spD = 96, tage = 10, n = spD * tage;
+    const ent = new Float64Array(n), bez = new Float64Array(n), pv = new Float64Array(8760);
+    for (let i = 0; i < n; i++) { bez[i] = 100; }
+    ent[2 * spD + 40] = 50; ent[2 * spD + 41] = 50;          // Tag 3: 25 kWh Entladung
+    ent[6 * spD + 10] = 80;                                  // Tag 7: 20 kWh
+    for (let h = 0; h < 24; h++) pv[5 * 24 + h] = h > 8 && h < 16 ? 300 : 0;   // Tag 6 sonnig
+    pv[1 * 24 + 12] = 900;                                   // Tag 2: kurz hoch, wenig Energie
+    bez[8 * spD + 70] = 450;                                 // Tag 9: Jahresspitze
+    const b = S.beispieltage({ schrittH: dt, entladung: ent, netzbezug: bez, pv: pv });
+    assert.deepStrictEqual({ e: b.entladung, s: b.sonnig, p: b.spitze, t: b.tage }, { e: 2, s: 5, p: 8, t: 10 });
+    // ohne PV und ohne Entladung: erster Tag
+    const b0 = S.beispieltage({ schrittH: 1, entladung: new Float64Array(48), netzbezug: new Float64Array(48), pv: null });
+    assert.deepStrictEqual([b0.entladung, b0.sonnig, b0.spitze, b0.tage], [0, 0, 0, 2]);
+});
+
+const idx = readJSON('data/pv/hannover/index.json');
+test('#37 Tagesgang −30° / +30° spiegelbildlich um den wahren Mittag; Summe nie über AC-Leistung', () => {
+    const files = idx.quelle === 'pvgis' ? ['data/pv/hannover/index.js'].concat(idx.dateien.map(f => 'data/' + f + '.js')) : [];
+    const c = loadPVC({}, files);
+    const A = c.PVCPV, MJ = A.MONAT_JE_STUNDE;
+    const ost = A.createAnlage('schraegdach', { kWp: 500, neigung: 30, azimut: -30 }), west = A.createAnlage('schraegdach', { kWp: 500, neigung: 30, azimut: 30 });
+    const e = A.erzeugung([ost, west]);
+    const MITTAG = 12 + (15 - 9.738) * 4 / 60;             // wahrer Mittag Hannover im Jahresmittel ≈ 12:21 MEZ
+    function mittel(st, monate) {
+        const s0 = new Array(24).fill(0), n0 = new Array(24).fill(0);
+        for (let h = 0; h < 8760; h++) if (!monate || monate.includes(MJ[h])) { s0[h % 24] += st[h]; n0[h % 24]++; }
+        return s0.map((x, k) => x / n0[k]);
+    }
+    const sp = p => { let s = 0, w = 0; p.forEach((x, k) => { s += x; w += x * (k + 0.5); }); return w / s; };
+    const po = mittel(e.anlagen[0].stunden), pw = mittel(e.anlagen[1].stunden);
+    assert.ok(sp(po) < MITTAG && sp(pw) > MITTAG, '−30° vormittags, +30° nachmittags');
+    assert.ok(Math.abs((sp(po) + sp(pw)) / 2 - MITTAG) < 0.15, 'Jahresmittel symmetrisch: ' + ((sp(po) + sp(pw)) / 2).toFixed(2) + ' h');
+    // gespiegelter Verlauf: P_ost(t) ≈ P_west(2·Mittag − t), linear interpoliert
+    const bei = (p, t) => { const x = t - 0.5, i = Math.floor(x), f = x - i; return (p[i] || 0) * (1 - f) + (p[i + 1] || 0) * f; };
+    let diff = 0, sum = 0;
+    for (let k = 0; k < 24; k++) { diff += Math.abs(po[k] - bei(pw, 2 * MITTAG - (k + 0.5))); sum += po[k]; }
+    assert.ok(diff / sum < 0.12, 'Spiegelabweichung ' + (diff / sum * 100).toFixed(1) + ' %');
+    // Sommermonate (Apr–Sep) einzeln: Mitte innerhalb ±0,35 h (Zeitgleichung, Wetter)
+    for (let m = 3; m <= 8; m++) {
+        const mo = sp(mittel(e.anlagen[0].stunden, [m])), mw = sp(mittel(e.anlagen[1].stunden, [m]));
+        assert.ok(Math.abs((mo + mw) / 2 - MITTAG) < 0.35, 'Monat ' + (m + 1) + ': ' + ((mo + mw) / 2).toFixed(2));
+    }
+    // Summe nie über der AC-Leistung (kWp ÷ DC/AC je Teilanlage)
+    const ac = A.acLeistung(ost) + A.acLeistung(west);
+    let max = 0; for (const x of e.stunden) if (x > max) max = x;
+    assert.ok(max <= ac + 1e-9, 'max ' + max.toFixed(1) + ' kW ≤ ' + ac.toFixed(1) + ' kW');
+    for (let h = 0; h < 8760; h++) near(e.stunden[h], e.anlagen[0].stunden[h] + e.anlagen[1].stunden[h], 1e-9);
+});
+
+test('#37 Tooltip: Einheit und Nachkommastellen je Datenreihe (Ladezustand in %, sonst kW)', () => {
+    const c = loadPVC({}, ['pv_campus_ui.js']);
+    const U = c.PVCUI;
+    assert.strictEqual(U.tooltipText({ label: 'Ladezustand', einheit: '%', nachkomma: 0 }, 95, { decimals: 1 }), 'Ladezustand: 95 %');
+    assert.strictEqual(U.tooltipText({ label: 'Last' }, 412.34, { decimals: 1 }), 'Last: 412,3 kW');
+    assert.strictEqual(U.tooltipText({ label: 'Ersparnis' }, 1234, { unit: '€/a' }), 'Ersparnis: 1.234 €/a');
+    assert.strictEqual(U.tooltipText({ label: 'Faktor', einheit: '' }, 2, {}), 'Faktor: 2');
+    // Gemischte Diagramme setzen die Einheit an der Datenreihe
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    assert.ok(/label: 'Ladezustand', data: dsoc,[^}]*yAxisID: 'y2', einheit: '%'/.test(ui), 'Beispieltag');
+    assert.ok(/label: 'PV mittlerer Tag'[^}]*yAxisID: 'y2', einheit: 'kW'/.test(ui), 'Preise Tab 5');
+    assert.ok(!/' kW' : ' ct\/kWh'/.test(ui), 'keine Sonderlösung mehr');
+    // ⓘ-Erklärung und Glossar als HTML
+    const html = U.info('grenzleistung', wFuer(2200000, 690));
+    assert.ok(/class="pvc-info pvc-no-report"/.test(html) && /Mit Ihren Zahlen:/.test(html) && /880,0 kW/.test(html));
+    assert.strictEqual(U.info('unbekannt', {}), '');
+    assert.ok((U.glossarHTML().match(/<dt>/g) || []).length === Gl.BEGRIFFE.length);
+});
+
+test('#37 Seite: Glossar im Speicher-Tab und im Report-Anhang, Tagesauswahl, Skript eingebunden', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'pv-campus.html'), 'utf8');
+    for (const id of ['id="pvc-sp-glossar"', 'id="pvc-report-glossar"', 'id="pvc-sp-tag-modus"', 'id="pvc-sp-tag-datum"', 'id="pvc-sp-tag-zurueck"', 'id="pvc-sp-tag-vor"',
+        'value="sonnig"', 'value="spitze"', 'value="datum"', 'Begriffe der 2.500-h-Grenze']) assert.ok(html.includes(id), id);
+    assert.ok(html.indexOf('pv_campus_glossar.js') > 0 && html.indexOf('pv_campus_glossar.js') < html.indexOf('pv_campus_ui.js'));
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    for (const t of ['Bemessungshilfe Peak Shaving – unabhängig vom eingestellten Speicher', 'Peak Shaving ist ausgeschaltet – Ihr Speicher senkt die Jahreshöchstleistung nicht',
+        'Netzbezug begrenzen auf', 'Benötigter Speicher', 'Ihr Speicher (eingestellt)', 'Bemessener Speicher', 'Annahmen der Bemessungshilfe', 'PV je Teilanlage gestapelt',
+        'Wetter des typischen Jahres (PVGIS, ', 'Stundenwerte, daher Treppenform']) assert.ok(ui.includes(t), t);
+});

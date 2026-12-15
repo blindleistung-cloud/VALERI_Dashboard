@@ -25,6 +25,18 @@
     /* ------------------------------------------------------------------ */
 
     function aktiv(s) { return !!P.getValue(s, 'sp_aktiv'); }
+
+    /** Nutzbare Kapazität = Nennkapazität × Ladezustands-Spanne (#37). */
+    function nutzbareKapazitaet(nennKWh, socMinPct, socMaxPct) {
+        return Math.max(0, Number(nennKWh) * (Number(socMaxPct) - Number(socMinPct)) / 100);
+    }
+    /** Abgeleiteter Wert unter dem Kapazitätsfeld, z. B. „nutzbar 450 kWh (Ladezustand 5–95 %)“. */
+    function kapazitaetText(s) {
+        var k = Number(P.getValue(s, 'sp_kapazitaet')), lo = Number(P.getValue(s, 'sp_soc_min')), hi = Number(P.getValue(s, 'sp_soc_max'));
+        if (!isFinite(k) || !isFinite(lo) || !isFinite(hi)) return '';
+        var de = function (x) { return Number(x).toLocaleString('de-DE', { maximumFractionDigits: 0 }); };
+        return 'nutzbar ' + de(nutzbareKapazitaet(k, lo, hi)) + ' kWh (Ladezustand ' + de(lo) + '–' + de(hi) + ' %)';
+    }
     var api_erweitern = [];          // Strategie-Parameter → Konfiguration (#15–#17)
 
     if (P && P.register) {
@@ -41,9 +53,11 @@
                 help: 'Schaltet den Speicher in der Energiebilanz ein. Ohne Speicher bleiben alle Ergebnisse wie in Tab 3.'
             },
             {
-                id: 'sp_kapazitaet', group: 'sp.grund', label: 'Nutzbare Kapazität (neu)', unit: 'kWh', type: 'number', step: 10, min: 1, max: 100000,
+                id: 'sp_kapazitaet', group: 'sp.grund', label: 'Nennkapazität (neu)', unit: 'kWh', type: 'number', step: 10, min: 1, max: 100000,
                 category: 'stellschraube', default: 500, relevant: aktiv, source: 'Gestaltungsvariante', asOf: STAND,
-                help: 'Nennkapazität des Speichers bei Inbetriebnahme. Davon nutzbar ist der Bereich zwischen minimalem und maximalem Ladezustand.'
+                abgeleitet: kapazitaetText,
+                help: 'Nennkapazität des Speichers bei Inbetriebnahme (Datenblatt; Grundlage der Kosten in €/kWh). Nutzbar ist nur der Bereich zwischen minimalem und maximalem Ladezustand: ' +
+                    'nutzbare Kapazität = Nennkapazität × (max. − min. Ladezustand). Die Alterung senkt die Nennkapazität Jahr für Jahr.'
             },
             {
                 id: 'sp_ladeleistung', group: 'sp.grund', label: 'Ladeleistung', unit: 'kW', type: 'number', step: 10, min: 1, max: 100000,
@@ -732,6 +746,56 @@
             wertUnterEURkW: tarif.unter.lp, wertAbEURkW: tarif.ab.lp };
     }
 
+    /**
+     * Feldänderungen der Knöpfe „Beste Grenze übernehmen“ / „Grenze und Speichergröße übernehmen“ (#37),
+     * damit die Oberfläche sie vorher anzeigen kann. Der Speicher regelt auf Grenze − Sicherheitsabstand,
+     * deshalb wird die beste Grenze plus Sicherheitsabstand eingetragen. Größen werden nur vergrößert.
+     * @param {object} v       P.getValues(state)
+     * @param {object} beste   peakDimensionierung(...).beste
+     * @param {boolean} groesse auch Kapazität und Leistung setzen
+     * @returns {Array<{id,label,einheit,alt,neu,aendert}>}
+     */
+    function uebernahme(v, beste, groesse) {
+        var sicherheit = Number(v.sp_peak_sicherheit) || 0;
+        var liste = [
+            { id: 'sp_strat_peak', label: 'Peak Shaving', einheit: '', alt: !!v.sp_strat_peak, neu: true },
+            { id: 'sp_peak_modus', label: 'Vorgabe der Leistungsgrenze', einheit: '', alt: v.sp_peak_modus, neu: 'grenze' },
+            { id: 'sp_peak_grenze', label: 'Leistungsgrenze Netzbezug', einheit: 'kW', alt: Number(v.sp_peak_grenze), neu: Math.ceil(beste.grenzeKW + sicherheit) }
+        ];
+        if (groesse) {
+            liste.push(
+                { id: 'sp_kapazitaet', label: 'Nennkapazität', einheit: 'kWh', alt: Number(v.sp_kapazitaet), neu: Math.max(Number(v.sp_kapazitaet), Math.ceil(beste.kapazitaetKWh / 10) * 10) },
+                { id: 'sp_entladeleistung', label: 'Entladeleistung', einheit: 'kW', alt: Number(v.sp_entladeleistung), neu: Math.max(Number(v.sp_entladeleistung), Math.ceil(beste.leistungKW / 5) * 5) },
+                { id: 'sp_ladeleistung', label: 'Ladeleistung', einheit: 'kW', alt: Number(v.sp_ladeleistung), neu: Math.max(Number(v.sp_ladeleistung), Math.ceil(beste.leistungKW / 5) * 5) });
+        }
+        liste.forEach(function (a) { a.aendert = a.alt !== a.neu; });
+        return liste;
+    }
+
+    /**
+     * Beispieltage für das Tagesdiagramm (#37): Tag mit der höchsten Entladung, sonnigster Tag
+     * (höchster PV-Ertrag) und Tag der höchsten Netzbezugsspitze. Bei Gleichstand der erste Tag.
+     * @param {object} a { schrittH, entladung (Reihe kW), netzbezug (Reihe kW), pv (8.760 h kW oder null) }
+     * @returns {{entladung:number, sonnig:number, spitze:number, tage:number}} Tagesindex ab 0
+     */
+    function beispieltage(a) {
+        var spD = Math.round(24 / a.schrittH), n = (a.entladung || a.netzbezug).length, tage = Math.floor(n / spD);
+        var out = { entladung: 0, sonnig: 0, spitze: 0, tage: tage }, bE = -1, bS = -1, bP = -1;
+        for (var d = 0; d < tage; d++) {
+            var e = 0, p = 0, pv = 0, q;
+            for (q = 0; q < spD; q++) {
+                var i = d * spD + q;
+                if (a.entladung) e += a.entladung[i];
+                if (a.netzbezug && a.netzbezug[i] > p) p = a.netzbezug[i];
+            }
+            if (a.pv) for (q = 0; q < 24; q++) pv += a.pv[d * 24 + q] || 0;
+            if (e > bE + 1e-9) { bE = e; out.entladung = d; }
+            if (pv > bS + 1e-9) { bS = pv; out.sonnig = d; }
+            if (p > bP + 1e-9) { bP = p; out.spitze = d; }
+        }
+        return out;
+    }
+
     /** Netzbezug nach PV (ohne Speicher) im Liegenschaftsmaßstab. */
     function nettoReihe(prof, pv, faktorPV, skala) {
         var n = prof.werte.length, sph = Math.round(1 / prof.schrittH), r = new Float64Array(n);
@@ -932,7 +996,11 @@
         kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,
         kosten: kosten,
-        kapazitaetImJahr: kapazitaetImJahr
+        kapazitaetImJahr: kapazitaetImJahr,
+        nutzbareKapazitaet: nutzbareKapazitaet,
+        uebernahme: uebernahme,
+        beispieltage: beispieltage,
+        kapazitaetText: kapazitaetText
     };
     root.PVCSpeicher = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
