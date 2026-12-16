@@ -551,28 +551,66 @@
     /* ------------------------------------------------------------------ */
 
     /**
-     * Wenige Eckwerte eines Rechenergebnisses, an denen man sofort sieht, ob
-     * eine Eingabe angekommen ist (Diagramme skalieren ihre Achsen automatisch
-     * und sehen bei proportionalen Änderungen gleich aus).
-     * @returns {Array<{id, label, wert, einheit, nachkomma}>} fehlende Werte = null
+     * Eckwerte eines Rechenergebnisses für die Rechenstand-Leiste (#31). An ihnen
+     * sieht man sofort, ob und wie eine Eingabe wirkt (Diagramme skalieren ihre
+     * Achsen automatisch und sehen bei proportionalen Änderungen gleich aus).
+     * Zahlen stehen in `wert` (fehlend = null), Textwerte in `text`; `zusatz`
+     * ist eine kurze Einordnung unter dem Wert.
+     * @returns {Array<{id, label, wert, text?, einheit, nachkomma, zusatz?, vorzeichen?}>}
      */
     function eckwerte(r) {
         r = r || {};
         var e = r.erzeugung || {}, b = r.bilanz || {}, h = (r.wirtschaft && r.wirtschaft.haupt) || null;
         var lik = h && h.szenarien && h.szenarien.likely;
         function zahl(x) { return typeof x === 'number' && isFinite(x) ? x : null; }
+        function de(x, n) { return x.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n }); }
+
+        // Hauptvariante: bestimmt Kapitalwert, Investgrenze und Amortisation
+        var VARIANTE = { pv: 'PV', speicher: 'PV + Speicher', voll: 'Volleinspeisung' };
+        var variante = h ? (VARIANTE[h.id] || h.titel || null) : null;
+
+        // Netzseite der Hauptvariante: Netzbezug und Spitze nach PV (und Speicher); Volleinspeisung = wie ohne PV
+        var nv = null, ohne = null;
+        if (r.netz && r.netz.varianten && r.bilanz) {
+            var key = h ? (h.id === 'voll' ? 'ohne' : h.id) : (r.speicher && r.speicher.mit ? 'speicher' : 'pv');
+            r.netz.varianten.forEach(function (x) { if (x.key === key) nv = x; if (x.key === 'ohne') ohne = x; });
+        }
+        var bd = nv && nv.grenzwerte ? zahl(nv.grenzwerte.benutzungsdauerH) : null;
+        var G = (r.netz && r.netz.tarif && r.netz.tarif.grenzeH) || GRENZE_BENUTZUNGSDAUER_H;
+        var ne = nv ? zahl(nv.netzentgeltEUR) : null;
+        var ersparnis = ne !== null && ohne ? ohne.netzentgeltEUR - ne : null;
+
+        var amort = lik ? zahl(lik.amortisation) : null;
+        var T = h && h.modell ? h.modell.T : null;
+
         return [
+            { id: 'variante', label: 'Hauptvariante', wert: null, text: variante, einheit: '', nachkomma: 0,
+                zusatz: h && h.titel && h.titel !== variante ? h.titel : null },
             { id: 'kwp', label: 'PV-Leistung', wert: zahl(e.kWp), einheit: 'kWp', nachkomma: 1 },
             { id: 'ertrag', label: 'PV-Ertrag', wert: zahl(e.ertragKWh) === null ? null : e.ertragKWh / 1000, einheit: 'MWh/a', nachkomma: 1 },
             { id: 'ev', label: 'Eigenverbrauch', wert: zahl(b.eigenverbrauchsquote) === null ? null : b.eigenverbrauchsquote * 100, einheit: '%', nachkomma: 1 },
-            { id: 'kw', label: 'Kapitalwert' + (h && h.titel ? ' ' + h.titel : ''), wert: lik ? zahl(lik.kapitalwert) : null, einheit: '€', nachkomma: 0 },
-            { id: 'grenze', label: 'Investgrenze', wert: h ? zahl(h.investgrenzeJeKWp) : null, einheit: '€/kWp', nachkomma: 0 }
+            { id: 'bd', label: 'Benutzungsdauer', wert: bd, einheit: 'h', nachkomma: 0,
+                zusatz: bd === null ? null : (bd >= G ? 'ab ' : 'unter ') + de(G, 0) + ' h' },
+            { id: 'ne', label: 'Netzentgelt nachher', wert: ne, einheit: '€/a', nachkomma: 0,
+                zusatz: ersparnis === null ? null : (Math.round(ersparnis) >= 0 ? 'Ersparnis ' + de(Math.round(ersparnis), 0) : 'Mehrkosten ' + de(-Math.round(ersparnis), 0)) + ' €/a ggü. ohne PV' },
+            { id: 'kw', label: 'Kapitalwert', wert: lik ? zahl(lik.kapitalwert) : null, einheit: '€', nachkomma: 0, vorzeichen: true },
+            { id: 'grenze', label: 'Investgrenze', wert: h ? zahl(h.investgrenzeJeKWp) : null, einheit: '€/kWp', nachkomma: 0 },
+            { id: 'amort', label: 'Amortisation dyn.', wert: amort, einheit: 'a', nachkomma: 1,
+                text: lik && amort === null ? 'keine' : undefined, zusatz: lik && amort === null && T ? 'nicht innerhalb von ' + T + ' Jahren' : null }
         ];
+    }
+
+    /** Was die Leiste für einen Eckwert anzeigt – Zahl in angezeigter Genauigkeit, sonst Text oder null. */
+    function eckwertAnzeige(x) {
+        if (!x) return null;
+        if (x.wert !== null && x.wert !== undefined) return Math.round(x.wert * Math.pow(10, x.nachkomma || 0));
+        return x.text === undefined ? null : x.text;
     }
 
     /**
      * Vergleicht zwei Eckwert-Listen. Eine Änderung zählt erst, wenn sie in der
-     * angezeigten Genauigkeit sichtbar ist.
+     * angezeigten Genauigkeit sichtbar ist. Textwerte und Wechsel zwischen Zahl
+     * und „fehlt“ zählen als Änderung ohne Differenz (delta = null).
      * @returns {Object<string, {delta, geaendert}>}
      */
     function eckwerteVergleich(alt, neu) {
@@ -581,10 +619,46 @@
         (alt || []).forEach(function (x) { a[x.id] = x; });
         (neu || []).forEach(function (x) {
             var v = a[x.id];
-            if (!v || v.wert === null || x.wert === null) { out[x.id] = { delta: null, geaendert: !!v && v.wert !== x.wert }; return; }
-            var d = x.wert - v.wert, f = Math.pow(10, x.nachkomma);
-            out[x.id] = { delta: d, geaendert: Math.round(x.wert * f) !== Math.round(v.wert * f) };
+            var geaendert = !!v && eckwertAnzeige(v) !== eckwertAnzeige(x);
+            var beideZahl = v && typeof v.wert === 'number' && typeof x.wert === 'number';
+            out[x.id] = { delta: beideZahl ? x.wert - v.wert : null, geaendert: geaendert };
         });
+        return out;
+    }
+
+    /**
+     * Bezug der Änderungsanzeige: der gemerkte Vergleichsstand, sonst die
+     * vorherige Berechnung. Mit Vergleichsstand summieren sich die Wirkungen
+     * mehrerer Eingaben.
+     * @param {Array} neu      Eckwerte der aktuellen Berechnung
+     * @param {Array|null} vorher   Eckwerte der vorherigen Berechnung
+     * @param {Array|null} gemerkt  Eckwerte des gemerkten Vergleichsstands
+     * @returns {{bezug: 'vergleich'|'vorher'|null, vergleich: Object, anzahl: number}}
+     */
+    function eckwerteBezug(neu, vorher, gemerkt) {
+        var basis = gemerkt || vorher || null;
+        var vgl = basis ? eckwerteVergleich(basis, neu) : {};
+        return {
+            bezug: gemerkt ? 'vergleich' : vorher ? 'vorher' : null,
+            vergleich: vgl,
+            anzahl: Object.keys(vgl).filter(function (k) { return vgl[k].geaendert; }).length
+        };
+    }
+
+    /**
+     * Was im Ergebnis fehlt, warum und in welchem Tab es sich beheben lässt.
+     * @returns {Array<{text, tab}>} leere Liste = vollständig
+     */
+    function rechenlueckenDetails(r) {
+        r = r || {};
+        var out = [];
+        var lpUngueltig = r.lastprofil && !r.lastprofil.ok;
+        var keinePV = !r.erzeugung || !r.erzeugung.anlagen || !r.erzeugung.anlagen.length;
+        if (lpUngueltig) out.push({ text: 'Lastprofil (Tab 1) ungültig' + (r.lastprofil.hinweise && r.lastprofil.hinweise.length ? ' – ' + r.lastprofil.hinweise[0] : ''), tab: 'tab-liegenschaft' });
+        if (keinePV) out.push({ text: 'keine aktive PV-Teilanlage (Tab 3)', tab: 'tab-erzeugung' });
+        if (!r.netz) out.push({ text: 'Netzentgelte unvollständig (Tab 2)', tab: 'tab-netz' });
+        if (!r.bilanz) out.push({ text: 'Energiebilanz fehlt', tab: lpUngueltig ? 'tab-liegenschaft' : 'tab-erzeugung' });
+        if (!r.wirtschaft) out.push({ text: 'Wirtschaftlichkeit fehlt', tab: lpUngueltig ? 'tab-liegenschaft' : keinePV ? 'tab-erzeugung' : 'tab-preise' });
         return out;
     }
 
@@ -593,14 +667,7 @@
      * @returns {string[]} leere Liste = vollständig
      */
     function rechenluecken(r) {
-        r = r || {};
-        var out = [];
-        if (r.lastprofil && !r.lastprofil.ok) out.push('Lastprofil (Tab 1) ungültig' + (r.lastprofil.hinweise && r.lastprofil.hinweise.length ? ' – ' + r.lastprofil.hinweise[0] : ''));
-        if (!r.erzeugung || !r.erzeugung.anlagen || !r.erzeugung.anlagen.length) out.push('keine aktive PV-Teilanlage (Tab 3)');
-        if (!r.netz) out.push('Netzentgelte unvollständig (Tab 2)');
-        if (!r.bilanz) out.push('Energiebilanz fehlt');
-        if (!r.wirtschaft) out.push('Wirtschaftlichkeit fehlt');
-        return out;
+        return rechenlueckenDetails(r).map(function (x) { return x.text; });
     }
 
     var api = {
@@ -627,6 +694,8 @@
         computeAll: computeAll,
         eckwerte: eckwerte,
         eckwerteVergleich: eckwerteVergleich,
+        eckwerteBezug: eckwerteBezug,
+        rechenlueckenDetails: rechenlueckenDetails,
         rechenluecken: rechenluecken
     };
 

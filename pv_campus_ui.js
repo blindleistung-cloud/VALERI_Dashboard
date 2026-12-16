@@ -2746,56 +2746,124 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /* ====================================================================== */
-/* Rechenstand-Leiste: Zeitpunkt der letzten Berechnung und Eckwerte      */
-/* mit Änderung gegenüber der vorherigen Berechnung                        */
+/* Rechenstand-Leiste (#31): Ergebnis-Cockpit mit Kacheln, Änderung        */
+/* gegenüber der vorherigen Berechnung oder einem gemerkten Vergleichsstand */
 /* ====================================================================== */
 (function (root) {
     'use strict';
     var U = root.PVCUI, M = root.PVCMath;
     if (!U || !M || !M.eckwerte || typeof document === 'undefined') return;
     var fmt = U.fmt, esc = U.esc;
-    var vorher = null, letzteNr = -1;
+    var LEUCHTEN_MS = 3000;
+    var letzteNr = -1;
 
     function uhrzeit(d) {
         return d ? d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
     }
 
-    function deltaText(x, d) {
-        if (!d || !d.geaendert || d.delta === null) return '';
+    function deltaHTML(x, d, bezug) {
+        if (!d || !d.geaendert) return '<span class="pvc-rs-delta ruhig">&nbsp;</span>';
+        var gegen = bezug === 'vergleich' ? 'gegenüber dem gemerkten Vergleichsstand' : 'gegenüber der vorherigen Berechnung';
+        if (d.delta === null) return '<span class="pvc-rs-delta neutral" title="Geändert ' + gegen + '">◆ geändert</span>';
         var auf = d.delta > 0;
-        return '<i class="pvc-rs-delta ' + (auf ? 'auf' : 'ab') + '" title="Änderung gegenüber der vorherigen Berechnung">' +
-            (auf ? '▲ +' : '▼ −') + esc(fmt(Math.abs(d.delta), x.nachkomma)) + ' ' + esc(x.einheit === '%' ? '%-Pkt.' : x.einheit) + '</i>';
+        return '<span class="pvc-rs-delta ' + (auf ? 'auf' : 'ab') + '" title="Änderung ' + gegen + '">' +
+            (auf ? '▲ +' : '▼ −') + esc(fmt(Math.abs(d.delta), x.nachkomma)) + ' ' + esc(x.einheit === '%' ? '%-Pkt.' : x.einheit) + '</span>';
+    }
+
+    function kachelHTML(x, d, leuchtet, bezug) {
+        var hatZahl = x.wert !== null && x.wert !== undefined;
+        var wert = hatZahl ? esc(fmt(x.wert, x.nachkomma)) + (x.einheit ? ' <small>' + esc(x.einheit) + '</small>' : '')
+            : x.text ? esc(x.text) : '–';
+        var klasse = 'pvc-rs-kachel' + (leuchtet ? ' leuchtet' : '') + (!hatZahl && !x.text ? ' fehlt' : '') +
+            (x.vorzeichen && hatZahl ? (x.wert >= 0 ? ' pos' : ' neg') : '');
+        return '<div class="' + klasse + '" data-eckwert="' + esc(x.id) + '" title="' + esc(x.label + (x.zusatz ? ': ' + x.zusatz : '')) + '">' +
+            '<span class="pvc-rs-label">' + esc(x.label) + '</span>' +
+            '<span class="pvc-rs-zahl">' + wert + '</span>' +
+            '<span class="pvc-rs-zusatz">' + (x.zusatz ? esc(x.zusatz) : '&nbsp;') + '</span>' +
+            deltaHTML(x, d, bezug) + '</div>';
+    }
+
+    /** Zeichnet die Leiste aus dem Rechenstand; `nachRechnung` = Kacheln mit Änderung leuchten lassen. */
+    function zeichne(results, nachRechnung) {
+        var box = U.el('pvc-rechenstand');
+        if (!box) return;
+        var rs = root.PVC.getRechenstand();
+        var neu = rs.eckwerte || M.eckwerte(results);
+        var vs = root.PVC.getVergleichsstand ? root.PVC.getVergleichsstand() : null;
+        var anz = M.eckwerteBezug(neu, rs.vorher, vs && vs.eckwerte);
+        var frisch = nachRechnung && rs.vorher ? M.eckwerteVergleich(rs.vorher, neu) : {};
+
+        U.el('pvc-rs-werte').innerHTML = neu.map(function (x) {
+            return kachelHTML(x, anz.vergleich[x.id], !!(frisch[x.id] && frisch[x.id].geaendert), anz.bezug);
+        }).join('');
+        if (nachRechnung) {
+            clearTimeout(zeichne._t);
+            zeichne._t = setTimeout(function () {
+                Array.prototype.forEach.call(document.querySelectorAll('#pvc-rs-werte .leuchtet'), function (k) { k.classList.remove('leuchtet'); });
+            }, LEUCHTEN_MS);
+        }
+
+        var luecken = M.rechenlueckenDetails(results);
+        box.classList.remove('ausstehend');
+        box.classList.toggle('unvollstaendig', luecken.length > 0);
+        U.el('pvc-rs-status').textContent = luecken.length ? '⚠ unvollständig:' : '✓ berechnet ' + uhrzeit(rs.zeit);
+        U.el('pvc-rs-luecken').innerHTML = luecken.map(function (l) {
+            return '<button type="button" class="pvc-rs-sprung" data-tab="' + esc(l.tab) + '" title="Zum Tab springen, in dem sich das beheben lässt">' + esc(l.text) + ' →</button>';
+        }).join('');
+
+        var bezugText = '';
+        if (anz.bezug === 'vergleich') {
+            bezugText = '📌 Bezug: Vergleich von ' + uhrzeit(vs.zeit) + ' – ' + (anz.anzahl ? anz.anzahl + (anz.anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' abweichend' : 'keine Abweichung');
+        } else if (anz.bezug === 'vorher') {
+            bezugText = 'Bezug: vorherige Berechnung – ' + (anz.anzahl ? anz.anzahl + (anz.anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' geändert' : 'Eckwerte unverändert');
+        }
+        U.el('pvc-rs-bezug').textContent = bezugText;
+        var knopf = U.el('pvc-rs-vergleich');
+        knopf.disabled = !rs.eckwerte;
+        knopf.textContent = vs ? '✕ Vergleich lösen' : '📌 Als Vergleich merken';
+        knopf.classList.toggle('aktiv', !!vs);
+        knopf.title = vs ? 'Änderungen wieder auf die vorherige Berechnung beziehen.'
+            : 'Aktuellen Stand merken: Danach beziehen sich die Änderungen auf diesen Stand, so dass sich die Wirkung mehrerer Eingaben aufsummiert.';
     }
 
     function render(state, results) {
-        var box = U.el('pvc-rechenstand');
-        if (!box) return;
         var rs = root.PVC.getRechenstand ? root.PVC.getRechenstand() : { nr: 0 };
         if (rs.nr === letzteNr) return;                                     // nur nach echter Neuberechnung
         letzteNr = rs.nr;
-        var neu = M.eckwerte(results);
-        var vgl = vorher ? M.eckwerteVergleich(vorher, neu) : {};
-        var anzahl = Object.keys(vgl).filter(function (k) { return vgl[k].geaendert; }).length;
-        U.el('pvc-rs-werte').innerHTML = neu.filter(function (x) { return x.wert !== null; }).map(function (x) {
-            return '<span class="pvc-rs-wert">' + esc(x.label) + ' <b>' + esc(fmt(x.wert, x.nachkomma)) + ' ' + esc(x.einheit) + '</b>' + deltaText(x, vgl[x.id]) + '</span>';
-        }).join('');
-        var luecken = M.rechenluecken ? M.rechenluecken(results) : [];
-        U.el('pvc-rs-status').textContent = (luecken.length ? '⚠ Berechnet ' : '✓ Berechnet ') + uhrzeit(rs.zeit) +
-            (vorher ? (anzahl ? ' – ' + anzahl + (anzahl === 1 ? ' Eckwert' : ' Eckwerte') + ' geändert' : ' – Eckwerte unverändert') : '') +
-            (luecken.length ? ' – unvollständig: ' + luecken.join(' · ') : '');
-        box.classList.toggle('unvollstaendig', luecken.length > 0);
-        box.classList.remove('ausstehend');
-        if (vorher) { box.classList.remove('blitz'); void box.offsetWidth; box.classList.add('blitz'); }
-        vorher = neu;
+        zeichne(results, true);
     }
 
     function ausstehend() {
         var box = U.el('pvc-rechenstand');
         if (!box) return;
         box.classList.add('ausstehend');
-        U.el('pvc-rs-status').textContent = '⟳ Eingabe übernommen – rechnet …';
+        U.el('pvc-rs-status').textContent = '⟳ rechnet …';
     }
 
-    U.renderers.push(render);
+    function einrichten() {
+        var box = U.el('pvc-rechenstand');
+        if (!box || box._eingerichtet) return;
+        box._eingerichtet = true;
+        U.el('pvc-rs-vergleich').addEventListener('click', function () {
+            if (root.PVC.getVergleichsstand()) root.PVC.loeseVergleich(); else root.PVC.merkeVergleich();
+            zeichne(root.PVC.getResults(), false);
+        });
+        U.el('pvc-rs-luecken').addEventListener('click', function (ev) {
+            var b = ev.target.closest ? ev.target.closest('.pvc-rs-sprung') : null;
+            if (!b) return;
+            root.PVC.openTab(b.getAttribute('data-tab'));
+            var nav = U.el('pvc-tabs');
+            if (nav && nav.scrollIntoView) nav.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        // Beim Scrollen einzeilig: der Anker liegt direkt über der Leiste; ist er aus dem Bild, klebt die Leiste oben.
+        var anker = U.el('pvc-rs-anker');
+        if (anker && typeof root.IntersectionObserver === 'function') {
+            new root.IntersectionObserver(function (e) {
+                box.classList.toggle('kompakt', !e[0].isIntersecting);
+            }).observe(anker);
+        }
+    }
+
+    U.renderers.push(function (state, results) { einrichten(); render(state, results); });
     if (root.PVC && root.PVC.onPending) root.PVC.onPending(ausstehend);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
