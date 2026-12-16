@@ -1081,6 +1081,67 @@
         return out;
     }
 
+    /** Meteorologische Quartale (#41): Winter = Dezember bis Februar (Dezember desselben Simulationsjahres). */
+    var QUARTALE = {
+        winter: { label: 'Winter (Dez–Feb)', monate: [12, 1, 2] },
+        fruehling: { label: 'Frühling (Mär–Mai)', monate: [3, 4, 5] },
+        sommer: { label: 'Sommer (Jun–Aug)', monate: [6, 7, 8] },
+        herbst: { label: 'Herbst (Sep–Nov)', monate: [9, 10, 11] }
+    };
+
+    /**
+     * Tagesindizes eines Quartals.
+     * @param {string} key  winter | fruehling | sommer | herbst
+     * @param {number} anzahl Tage im Jahr (Länge der Reihen)
+     * @param {Array} [kalender] [{ monat (1–12) }] je Tag; ohne Kalender Monat aus dem Tag des Jahres (365 Tage)
+     */
+    function quartalsTage(key, anzahl, kalender) {
+        var q = QUARTALE[key];
+        if (!q) return [];
+        var bis = [31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 366], out = [];
+        for (var d = 0; d < anzahl; d++) {
+            var m = kalender && kalender[d] ? kalender[d].monat : 1 + bis.filter(function (b) { return d >= b; }).length;
+            if (q.monate.indexOf(m) >= 0) out.push(d);
+        }
+        return out;
+    }
+
+    /** Median einer Zahlenliste (bei gerader Anzahl Mittel der beiden mittleren Werte). */
+    function median(werte) {
+        var n = werte.length;
+        if (!n) return null;
+        var a = Array.prototype.slice.call(werte).sort(function (x, y) { return x - y; });
+        return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+    }
+
+    /**
+     * Typischer Tag (#41): je Schritt des Tages der Median über die gewählten Tage,
+     * für jede Reihe getrennt.
+     * @param {object} a { tage: [Tagesindex], schritte: { name: Reihe je Schritt }, schrittH,
+     *                     stunden: { name: Reihe je Stunde (8.760) } }
+     * @returns {{ tage: number, schritte: { name: number[] }, stunden: { name: number[24] } }}
+     */
+    function typischerTag(a) {
+        var spD = Math.round(24 / a.schrittH), tage = a.tage, out = { tage: tage.length, schritte: {}, stunden: {} }, buf = new Array(tage.length);
+        Object.keys(a.schritte || {}).forEach(function (k) {
+            var r = a.schritte[k], z = [];
+            for (var q = 0; q < spD; q++) {
+                for (var t = 0; t < tage.length; t++) buf[t] = r[tage[t] * spD + q] || 0;
+                z.push(median(buf));
+            }
+            out.schritte[k] = z;
+        });
+        Object.keys(a.stunden || {}).forEach(function (k) {
+            var r = a.stunden[k], z = [];
+            for (var h = 0; h < 24; h++) {
+                for (var t = 0; t < tage.length; t++) buf[t] = r[(tage[t] * 24 + h) % r.length] || 0;
+                z.push(median(buf));
+            }
+            out.stunden[k] = z;
+        });
+        return out;
+    }
+
     /** Netzbezug nach PV (ohne Speicher) im Liegenschaftsmaßstab. */
     function nettoReihe(prof, pv, faktorPV, skala) {
         var n = prof.werte.length, sph = Math.round(1 / prof.schrittH), r = new Float64Array(n);
@@ -1376,6 +1437,10 @@
         nutzbareKapazitaet: nutzbareKapazitaet,
         uebernahme: uebernahme,
         beispieltage: beispieltage,
+        QUARTALE: QUARTALE,
+        quartalsTage: quartalsTage,
+        median: median,
+        typischerTag: typischerTag,
         kapazitaetText: kapazitaetText,
         tagesFahrplan: tagesFahrplan,
         zyklenfestigkeit: zyklenfestigkeit,

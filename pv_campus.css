@@ -1,6 +1,6 @@
 /* pv_campus.css – modulspezifische Ergänzungen zu style.css */
 
-.pvc-container { max-width: 1280px; }
+.pvc-container { max-width: none; }           /* volle Bildschirmbreite (#41), Seitenrand aus .container */
 
 .pvc-header { position: relative; text-align: center; margin-bottom: 0; }
 .pvc-back { position: absolute; left: 0; top: 0; flex: none; }
@@ -336,6 +336,11 @@ details.pvc-info[open] > summary { color: #fff; }
 .pvc-uebernahme .btn-secondary { flex: none; font-size: 0.85rem; padding: 0.5rem 0.9rem; }
 .pvc-vorschau { margin: 0.4rem 0 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--text-muted); }
 .pvc-vorschau b { color: var(--text-main); }
+.pvc-tag-block { margin-top: 1rem; }
+.pvc-chart-box.pvc-tag-chart { height: 460px; }
+.pvc-tag-datumwahl { display: inline-flex; align-items: center; gap: 0.4rem; }
+.pvc-tag-datumwahl[hidden] { display: none; }
+@media (max-width: 700px) { .pvc-chart-box.pvc-tag-chart { height: 340px; } }
 .pvc-tag-wahl { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.4rem; font-size: 0.85rem; color: var(--text-muted); }
 .pvc-tag-wahl select, .pvc-tag-wahl input[type="date"] {
     width: auto; padding: 0.35rem 0.5rem; border-radius: 8px; background: rgba(15, 23, 42, 0.6); color: var(--text-main);
