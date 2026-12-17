@@ -25,6 +25,7 @@
     /* ------------------------------------------------------------------ */
 
     function aktiv(s) { return !!P.getValue(s, 'sp_aktiv'); }
+    function pauschal(s) { return aktiv(s) && P.getValue(s, 'sp_invest_modus') !== 'aufstellung'; }
 
     /** Nutzbare Kapazität = Nennkapazität × Ladezustands-Spanne (#37). */
     function nutzbareKapazitaet(nennKWh, socMinPct, socMaxPct) {
@@ -100,13 +101,19 @@
                 help: 'Nach dieser Zeit wird der Speicher ersetzt (Ersatzinvestition); die Kapazität ist danach wieder neu.'
             },
             {
+                id: 'sp_invest_modus', group: 'sp.kosten', label: 'Investition angeben als', type: 'select', category: 'stellschraube', default: 'pauschal',
+                options: [{ value: 'pauschal', label: '€/kWh und €/kW' }, { value: 'aufstellung', label: 'Kostenaufstellung' }],
+                relevant: aktiv, source: 'Gestaltungsvariante', asOf: '2026-12-17',
+                help: 'Kostenaufstellung (#33): Investition aus Positionen (Batterie, Umrichter, Gehäuse, Brandschutz, Energiemanagement, Anbindung, Montage, Planung) mit Größendegression; Werte in data/kosten/speicher.json.'
+            },
+            {
                 id: 'sp_invest_kwh', group: 'sp.kosten', label: 'Investition je kWh', unit: '€/kWh', type: 'number', step: 10, min: 0, max: 5000,
-                category: 'stellschraube', default: 400, relevant: aktiv, source: ANNAHME_SPEICHER, asOf: STAND,
+                category: 'stellschraube', default: 400, relevant: pauschal, source: ANNAHME_SPEICHER, asOf: STAND,
                 help: 'Kapazitätsabhängiger Anteil der Investition (Batteriemodule, Gehäuse), netto.'
             },
             {
                 id: 'sp_invest_kw', group: 'sp.kosten', label: 'Investition je kW', unit: '€/kW', type: 'number', step: 10, min: 0, max: 5000,
-                category: 'stellschraube', default: 150, relevant: aktiv, source: ANNAHME_SPEICHER, asOf: STAND,
+                category: 'stellschraube', default: 150, relevant: pauschal, source: ANNAHME_SPEICHER, asOf: STAND,
                 help: 'Leistungsabhängiger Anteil (Wechselrichter, Netzanschluss, Schutztechnik), bezogen auf die größere von Lade- und Entladeleistung.'
             },
             {
@@ -155,10 +162,23 @@
     /* Konfiguration aus den Parametern                                     */
     /* ------------------------------------------------------------------ */
 
+    /**
+     * Investition eines Speichers mit Kapazität K und Leistung L: pauschal (€/kWh + €/kW)
+     * oder aus der Kostenaufstellung (#33).
+     * @returns {{investEUR, aufstellung: null|object}}
+     */
+    function investition(K, L, v, ov) {
+        if (v.sp_invest_modus === 'aufstellung' && root.PVCKosten) {
+            var r = root.PVCKosten.speicher(K, L, ov);
+            if (r) return { investEUR: r.summe, aufstellung: r };
+        }
+        return { investEUR: K * Number(v.sp_invest_kwh) + L * Number(v.sp_invest_kw), aufstellung: null };
+    }
+
     /** Investition, Betrieb und Ersatz des Speichers (netto, €). */
-    function kosten(v) {
-        var inv = v.sp_kapazitaet * v.sp_invest_kwh + Math.max(v.sp_ladeleistung, v.sp_entladeleistung) * v.sp_invest_kw;
-        return { investEUR: inv, betriebEURa: inv * v.sp_betrieb / 100, ersatzEUR: inv * v.sp_ersatz / 100, lebensdauerA: v.sp_lebensdauer };
+    function kosten(v, ov) {
+        var i = investition(Number(v.sp_kapazitaet), Math.max(Number(v.sp_ladeleistung), Number(v.sp_entladeleistung)), v, ov), inv = i.investEUR;
+        return { investEUR: inv, betriebEURa: inv * v.sp_betrieb / 100, ersatzEUR: inv * v.sp_ersatz / 100, lebensdauerA: v.sp_lebensdauer, aufstellung: i.aufstellung };
     }
 
     /**
@@ -672,6 +692,11 @@
     function verschleissWerte(s) {
         var o = {};
         ['sp_alterung_zyk', 'sp_soc_max', 'sp_soc_min', 'sp_invest_kwh'].forEach(function (id) { o[id] = P.getValue(s, id); });
+        // Kostenaufstellung (#33): kapazitätsabhängige Positionen (Batterie, Gehäuse) je kWh
+        if (P.getValue(s, 'sp_invest_modus') === 'aufstellung' && root.PVCKosten) {
+            var r = root.PVCKosten.speicher(Number(P.getValue(s, 'sp_kapazitaet')), Math.max(Number(P.getValue(s, 'sp_ladeleistung')), Number(P.getValue(s, 'sp_entladeleistung'))), s.kostenSpeicher);
+            if (r) o.sp_invest_kwh = Math.round(r.kapazitaetEURkWh);
+        }
         return o;
     }
     if (P && P.register) {
@@ -1005,7 +1030,7 @@
         var punkte = Ts.map(function (T) {
             var b = bedarfFuerGrenze(a.netto, a.schrittH, T, eta);
             var K = b.inhaltKWh / spanne;
-            var invest = K * Number(v.sp_invest_kwh) + b.leistungKW * Number(v.sp_invest_kw);
+            var invest = investition(K, b.leistungKW, v, a.kostenSpeicher).investEUR;
             var kostenA = invest / L + invest * betrieb;
             var verlust = b.energieUeberKWh * (1 / eta - 1);
             var nutzen = basis - N.netzkosten(a.netzbezugKWh + verlust, T, tarif, a.umlagen, 0).summeEUR;
@@ -1263,7 +1288,7 @@
         var vorteilNetz = function (m) { return a.netz ? N.vergleich(ohne, m, a.netz.tarif, a.netz.umlagen, v.netz_msb).vorteilEUR : 0; };
         var energieEUR = function (x) { return x && x.verschiebung ? x.verschiebung.wertCt / 100 : 0; };      // gegenüber „nur PV“
         var zeitEUR = function (x) { return basis && x && x.verschiebung ? Pr.zeitwertCt(x.verschiebung, basis) / 100 : 0; };
-        var out = { cfg: cfg, sim: sim, kosten: kosten(v), mit: mitWerte(sim, a.liegenschaft) };
+        var out = { cfg: cfg, sim: sim, kosten: kosten(v, a.kostenSpeicher), mit: mitWerte(sim, a.liegenschaft) };
         out.nurPV = { sim: nurPV, mit: nurPVmit };
         out.basis = basis ? { modell: basis.modell, refCt: basis.refCt, mischCt: basis.mischCt, aufschlagCt: basis.aufschlagCt, spotJahr: basis.spot ? basis.spot.jahr : null } : null;
         if (a.netz) {
@@ -1324,7 +1349,7 @@
         if (a.netz) {
             var lgK = a.liegenschaft, dimFuer = function (f, sk, mitPV) {
                 return peakDimensionierung({ netto: nettoReihe(prof, pv, f, ko.skala), schrittH: prof.schrittH, netzbezugKWh: mitPV.netzbezugKWh,
-                    peakKW: mitPV.hoechstleistungKW, v: v, tarif: a.netz.tarif, umlagen: a.netz.umlagen });
+                    peakKW: mitPV.hoechstleistungKW, v: v, tarif: a.netz.tarif, umlagen: a.netz.umlagen, kostenSpeicher: a.kostenSpeicher });
             };
             out.dimensionierung = dimFuer(1, ko.skala, nurPVmit);
             var kWp = a.erzeugung ? a.erzeugung.kWp : 0;
@@ -1433,6 +1458,7 @@
         kennzahlenEV: kennzahlenEV,
         simuliere: simuliere,
         kosten: kosten,
+        investition: investition,
         kapazitaetImJahr: kapazitaetImJahr,
         nutzbareKapazitaet: nutzbareKapazitaet,
         uebernahme: uebernahme,

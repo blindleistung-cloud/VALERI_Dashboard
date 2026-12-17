@@ -62,6 +62,10 @@
     /** Stellschrauben, die für das Modell eine Wirkung haben können. */
     function treiberFuer(m, ziel) {
         var y1 = m.jahr(1);
+        // große Positionen der Kostenaufstellung (≥ 10 % der PV-Baukosten, #33) als eigene Balken
+        var pos = ziel === 'investgrenze' ? [] : (m.kostenPos || []).map(function (k) {
+            return { key: 'kpos:' + k.id, label: 'Kosten ' + k.label, art: 'rel', pos: true, eur: k.eur };
+        });
         return TREIBER.filter(function (t) {
             if (t.key === 'speicher') return m.investSpEUR > 0;
             if (t.key === 'ev') return y1.vermiedenKWh > 0;
@@ -69,7 +73,7 @@
             if (t.key === 'erloes') return y1.einKWh > 0;
             if (t.key === 'invest') return ziel !== 'investgrenze' && m.investPVEUR > 0;
             return true;
-        });
+        }).concat(pos);
     }
 
     /**
@@ -119,13 +123,18 @@
                 o.betriebEURa = m.betriebEURa * f; o.betriebSpEURa = m.betriebSpEURa * f; break;
             case 'erloes':
                 o.erloesCt = m.erloesCt * f; break;
+            default:
+                if (key.indexOf('kpos:') === 0) {
+                    var k = (m.kostenPos || []).filter(function (p) { return 'kpos:' + p.id === key; })[0];
+                    if (k) { o.investEUR = m.investEUR + k.eur * x; o.investPVEUR = m.investPVEUR + k.eur * x; }
+                }
         }
         return o;
     }
 
     /** Zielgröße einer Zahlungsreihe. */
     function zielwert(sc, m, ziel) {
-        if (ziel === 'investgrenze') return m.kWp > 0 ? ((sc.investgrenzeEUR / m.brutto) - m.investSpEUR) / m.kWp * 100 : null;
+        if (ziel === 'investgrenze') return m.kWp > 0 ? ((sc.investgrenzeEUR / m.brutto) - m.investSpEUR - (m.investNetzEUR || 0)) / m.kWp * 100 : null;
         return sc.kapitalwert;
     }
 
@@ -181,7 +190,7 @@
     function spinne(m, opt, ctx) {
         var ziel = opt.ziel || 'kapitalwert', schritte = opt.schritte || [-30, -20, -10, 0, 10, 20, 30];
         var R = rechner(m, ziel, ctx);
-        var reihen = treiberFuer(m, ziel).filter(function (t) { return t.art === 'rel'; }).map(function (t) {
+        var reihen = treiberFuer(m, ziel).filter(function (t) { return t.art === 'rel' && !t.pos; }).map(function (t) {
             return {
                 key: t.key, label: t.label,
                 punkte: schritte.map(function (p) {

@@ -235,6 +235,14 @@
                     <div class="pvc-kpis" id="pvc-erz-kpis"></div>
                     <h4>Übersicht</h4>
                     <div id="pvc-anlagen-summe"></div>
+                    <div id="pvc-kosten-bereich" hidden>
+                        <h4>Kosten je kWp nach Positionen</h4>
+                        <div class="pvc-chart-box"><canvas id="pvc-kosten-vergleich"></canvas></div>
+                        <p class="pvc-chart-caption" id="pvc-kosten-vergleich-caption"></p>
+                        <div id="pvc-kosten-vergleich-tabelle"></div>
+                    </div>
+                    <div class="pvc-fields" data-param-group="ko.netz"></div>
+                    <div id="pvc-kosten-netz"></div>
                     <div class="pvc-two-col">
                         <div>
                             <div class="pvc-chart-box"><canvas id="pvc-erz-monate"></canvas></div>
@@ -295,6 +303,7 @@
                             <div class="pvc-fields" data-param-group="sp.technik"></div>
                             <div class="pvc-fields" data-param-group="sp.kosten"></div>
                         </details>
+                        <div id="pvc-sp-kosten"></div>
                         <details class="pvc-param-details pvc-glossar-box">
                             <summary>Begriffe der 2.500-h-Grenze und des Speichers (Glossar)</summary>
                             <div id="pvc-sp-glossar"></div>
@@ -414,6 +423,7 @@
                     <div class="pvc-btn-row pvc-no-report pvc-export-row">
                         <button type="button" class="btn-secondary" onclick="PVC.exportZahlungsreihe()" title="Zahlungsreihen Worst/Likely/Best und Variantenvergleich">⬇️ Zahlungsreihe (CSV)</button>
                         <button type="button" class="btn-secondary" onclick="PVC.exportZeitreihen()" title="Last, PV, Netzbezug, Einspeisung, Speicher und Börsenpreis im ersten Jahr">⬇️ Zeitreihen Jahr 1 (CSV)</button>
+                        <button type="button" class="btn-secondary" onclick="PVC.exportKosten()" title="Kostenaufstellungen der Teilanlagen, des Speichers und des Netzanschlusses">⬇️ Kostenaufstellung (CSV)</button>
                         <button type="button" class="btn-secondary" onclick="PVC.exportDiagramme()" title="Alle sichtbaren Diagramme dieses Tabs als PNG">🖼️ Diagramme (PNG)</button>
                     </div>
                     <details class="pvc-param-details" data-abschnitt="wi.kosten,wi.szenarien">
@@ -469,6 +479,7 @@
             <p class="pvc-intro">Jeder Wert mit Kategorie, Quelle und Stand. Überschriebene oder geänderte Vorgabewerte sind gekennzeichnet.</p>
             <div id="pvc-report-netz"></div>
             <div id="pvc-report-erz"></div>
+            <div id="pvc-report-kosten"></div>
             <div class="pvc-param-table-box"></div>
             <div id="pvc-report-glossar"></div>
         </section>
@@ -479,6 +490,7 @@
     <script src="pv_campus_params.js"></script>
     <script src="pv_campus_netz.js"></script>
     <script src="pv_campus_pv.js"></script>
+    <script src="pv_campus_kosten.js"></script>
     <script src="pv_campus_speicher.js"></script>
     <script src="pv_campus_preise.js"></script>
     <script src="pv_campus_wirtschaft.js"></script>

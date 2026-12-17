@@ -122,10 +122,10 @@ test('#35 Plausibilität im kWp-Modus: Warnung über dem Flächenpotenzial, Kenn
 
 test('#35 Migration: alte Eingaben ohne leistungModus laden unverändert; Export → Import identisch', () => {
     const { PVC } = loadPVC();
-    assert.strictEqual(PVC.SCHEMA_VERSION, 2);
+    assert.ok(PVC.SCHEMA_VERSION >= 2);
     const alt = { schemaVersion: 1, values: {}, anlagen: [{ id: 'x1', name: 'Dach', typ: 'schraegdach', kWp: 210, neigung: 35, azimut: 0 }] };
     const s = PVC.migrateState(alt);
-    assert.strictEqual(s.schemaVersion, 2);
+    assert.strictEqual(s.schemaVersion, PVC.SCHEMA_VERSION);
     assert.strictEqual(s.anlagen[0].leistungModus, 'kwp');
     assert.strictEqual(s.anlagen[0].kWp, 210);
     assert.strictEqual(s.anlagen[0].flaeche, 0);

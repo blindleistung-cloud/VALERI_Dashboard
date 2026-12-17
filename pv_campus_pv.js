@@ -70,13 +70,15 @@
         { key: 'degradation', label: 'Degradation', unit: '%/a', type: 'number', min: 0, max: 3, step: 0.05, cat: 'annahme', stufe: 'experte' },
         { key: 'ibnJahr', label: 'Inbetriebnahmejahr', unit: '', type: 'number', min: 2020, max: 2060, step: 1, cat: 'stellschraube', stufe: 'experte' },
         { key: 'investModus', label: 'Investition angeben als', type: 'select', cat: 'stellschraube', stufe: 'einfach',
-            options: [{ value: 'kwp', label: '€/kWp' }, { value: 'gesamt', label: 'Gesamtbetrag €' }] },
+            options: [{ value: 'kwp', label: '€/kWp' }, { value: 'gesamt', label: 'Gesamtbetrag €' }, { value: 'aufstellung', label: 'Kostenaufstellung' }],
+            help: 'Kostenaufstellung (#33): Investition aus Positionen (Module, Wechselrichter, Unterkonstruktion, Installation, Montage, Nebenkosten) mit Vorgaben je Bauform und Größe; Menge und Preis je Position im Expertenmodus änderbar.' },
         { key: 'investEURkWp', label: 'Investition spezifisch', unit: '€/kWp', type: 'number', min: 0, max: 10000, step: 10, cat: 'stellschraube', stufe: 'einfach' },
         { key: 'investGesamt', label: 'Investition gesamt', unit: '€', type: 'number', min: 0, max: 1e9, step: 1000, cat: 'stellschraube', stufe: 'einfach' },
         { key: 'betriebEURkWpa', label: 'Betriebskosten', unit: '€/(kWp·a)', type: 'number', min: 0, max: 200, step: 0.5, cat: 'annahme', stufe: 'experte' }
     ];
     var FELD = {};
     FELDER.forEach(function (f) { FELD[f.key] = f; });
+    var INVEST_MODI = ['kwp', 'gesamt', 'aufstellung'];
     /** Felder, deren Änderung im Flächenmodus die Leistung neu bestimmt. */
     var FLAECHEN_FELDER = { flaeche: 1, neigung: 1, nutzbarAnteil: 1, leistungsdichte: 1, verschattungswinkel: 1, modultiefe: 1 };
 
@@ -136,7 +138,8 @@
         var vorgaben = feldVorgaben(a.typ);
         delete vorgaben.gebaeude;
         Object.keys(vorgaben).forEach(function (k) { a[k] = clamp(zahl(a[k], vorgaben[k]), FELD[k]); });
-        if (a.investModus !== 'gesamt') a.investModus = 'kwp';
+        if (INVEST_MODI.indexOf(a.investModus) < 0) a.investModus = 'kwp';
+        a.kosten = root.PVCKosten ? root.PVCKosten.normalizeOverrides(a.kosten, 'pv') : (a.kosten && typeof a.kosten === 'object' ? a.kosten : {});
         a.investGesamt = clamp(zahl(a.investGesamt, Math.round(a.investEURkWp * a.kWp)), FELD.investGesamt);
         // Leistung aus Fläche (#35); ältere Teilanlagen bleiben im Modus „kwp“
         a.leistungModus = a.leistungModus === 'flaeche' ? 'flaeche' : 'kwp';
@@ -238,7 +241,7 @@
         if (!r.ok) return r;
         a.kWp = clamp(Math.round(r.kWp * 10) / 10, FELD.kWp);
         if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
-        else if (a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
+        else if (a.investModus === 'gesamt' && a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
         return r;
     }
 
@@ -264,7 +267,9 @@
             if (f.stufe === 'experte' && f.optional) return a.leistungModus === 'flaeche' && a[f.key] !== null && a[f.key] !== undefined;
             if (f.stufe !== 'experte' || !(f.key in v)) return false;
             return f.type === 'number' ? Math.abs(Number(a[f.key]) - v[f.key]) > 1e-9 : String(a[f.key] || '') !== String(v[f.key]);
-        }).map(function (f) { return { key: f.key, label: f.label }; });
+        }).map(function (f) { return { key: f.key, label: f.label }; }).concat(
+            a && a.investModus === 'aufstellung' && a.kosten && Object.keys(a.kosten).length
+                ? [{ key: 'kosten', label: 'Kostenaufstellung (' + Object.keys(a.kosten).length + ' Position' + (Object.keys(a.kosten).length > 1 ? 'en' : '') + ')' }] : []);
     }
 
     /** Liefert eine Fehlermeldung zu einem Feldwert oder null. */
@@ -306,12 +311,13 @@
             a.typ = raw;
             a.neigung = t.neigung; a.azimut = t.azimut;
             a.investEURkWp = t.investEURkWp; a.betriebEURkWpa = t.betriebEURkWpa;
+            a.kosten = {};                                                               // Kostenvorgaben je Bauform
             a.nutzbarAnteil = null; a.verschattungswinkel = null; a.modultiefe = null;   // Vorgaben je Bauform
             if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
             flaecheAnwenden(a);
             return { ok: true, error: null };
         }
-        if (key === 'investModus') { a.investModus = raw === 'gesamt' ? 'gesamt' : 'kwp'; return { ok: true, error: null }; }
+        if (key === 'investModus') { a.investModus = INVEST_MODI.indexOf(raw) >= 0 ? raw : 'kwp'; return { ok: true, error: null }; }
         if (key === 'flaecheBezug') { a.flaecheBezug = raw === 'grund' ? 'grund' : 'geneigt'; flaecheAnwenden(a); return { ok: true, error: null }; }
         if (key === 'leistungModus') {
             var neu = raw === 'flaeche' ? 'flaeche' : 'kwp';
@@ -325,7 +331,7 @@
                 if (a.kWpEingabe !== null && a.kWpEingabe !== undefined) a.kWp = a.kWpEingabe;
                 a.kWpEingabe = null;
                 if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
-                else if (a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
+                else if (a.investModus === 'gesamt' && a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
             }
             return { ok: true, error: null };
         }
@@ -333,7 +339,25 @@
         return { ok: true, error: null };
     }
 
-    function investition(a) { return a.investModus === 'gesamt' ? a.investGesamt : a.investEURkWp * a.kWp; }
+    /**
+     * Investition einer Teilanlage (netto, €). Modus „Kostenaufstellung“ (#33): Summe der
+     * Positionen; solange die Kostendaten fehlen, ersatzweise der €/kWp-Wert.
+     */
+    function investition(a, variante) {
+        if (a.investModus === 'gesamt') return a.investGesamt;
+        if (a.investModus === 'aufstellung' && root.PVCKosten) {
+            var s = root.PVCKosten.summePV(a, variante);
+            if (s !== null) return s;
+        }
+        return a.investEURkWp * a.kWp;
+    }
+
+    /** Überschreibt Menge oder Preis einer Kostenposition (leer = Vorgabe). */
+    function setKosten(a, posId, feld, raw) {
+        if (!root.PVCKosten) return { ok: false, error: 'Kostenmodul fehlt' };
+        a.kosten = a.kosten || {};
+        return root.PVCKosten.setOverride(a.kosten, posId, feld, raw);
+    }
 
     /**
      * Teilflächen für die Ertragsberechnung. Ost-West wird als zwei Flächen
@@ -393,6 +417,8 @@
         expertenAbweichungen: expertenAbweichungen,
         setFeld: setFeld,
         investition: investition,
+        setKosten: setKosten,
+        INVEST_MODI: INVEST_MODI,
         teilflaechen: teilflaechen,
         acLeistung: acLeistung,
         summen: summen,

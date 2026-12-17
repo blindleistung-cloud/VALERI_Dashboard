@@ -81,6 +81,39 @@ Früh in der Planung ist meist nur die Fläche bekannt. Je Teilanlage (Tab 3) gi
 - Übersichtstabelle mit den Spalten Fläche und kWp/m². Der Report zeigt den Rechenweg je Teilanlage und den Hinweis „Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen.“
 - Das Feld `leistungModus` (`kwp` | `flaeche`) kam mit `schemaVersion` 2. Ältere Eingaben werden beim Laden migriert und bleiben im Modus `kwp`. Tests in `tests/pvc_flaeche.test.js`.
 
+## Kostenaufstellung im PV-Campus Analysator
+
+Statt eines Pauschalwerts je kWp lässt sich die Investition je Teilanlage (Tab 3, „Investition angeben als: Kostenaufstellung“) und für den Speicher (Tab 4, Expertenfeld „Investition angeben als: Kostenaufstellung“) nach Positionen aufstellen.
+
+| Bereich | Positionen | Menge aus |
+|---|---|---|
+| PV-Teilanlage | Module, Wechselrichter, Unterkonstruktion (je Bauform), DC- und AC-Installation, Kabeltrasse, Abgang NSHV, Montage, Gerüst, Kran, Planung, Statik, Brandschutz, Blitzschutz, Genehmigung, Fernwirktechnik/Monitoring, Unvorhergesehenes | kWp, kW AC (kWp ÷ DC/AC-Verhältnis), Fläche (eingegeben oder aus der Leistung geschätzt), Trassenlänge je Bauform, Stück |
+| Speicher | Batterie, Umrichter, Gehäuse, Brandschutz, EMS, Netzanbindung, Montage, Planung, Unvorhergesehenes | kWh, kW |
+| Netzanschluss MS (einmal je Liegenschaft) | Übergabe-/Trafostation, Transformator, Messung, Planung | kVA = AC-Leistung aller aktiven Teilanlagen |
+
+- Werte min/typ/max, Größendegression (log-linear zwischen Stützstellen), Quelle und Stand stehen in `data/kosten/{pv,speicher,netzanschluss}.json`. Grundlage sind öffentliche Richtwerte (Stromgestehungskosten-Studie, Modulpreisindex, Marktübersichten, HOAI); die Summe liegt je Bauform bei der Referenzgröße innerhalb von ± 15 % des bisherigen Pauschalwerts (Test).
+- Kalibrierung (Standardwerte, typische Preise, Referenzgröße):
+
+  | Bauform | Referenz | Aufstellung | Pauschalwert | Abweichung |
+  |---|---|---|---|---|
+  | Schrägdach | 250 kWp | 949 €/kWp | 1.000 €/kWp | −5,1 % |
+  | Flachdach Süd | 250 kWp | 893 €/kWp | 950 €/kWp | −6,0 % |
+  | Flachdach Ost-West | 250 kWp | 841 €/kWp | 900 €/kWp | −6,5 % |
+  | Fassade | 150 kWp | 1.522 €/kWp | 1.500 €/kWp | +1,5 % |
+  | Carport | 150 kWp | 1.504 €/kWp | 1.600 €/kWp | −6,0 % |
+  | Freifläche | 1.000 kWp | 656 €/kWp | 700 €/kWp | −6,3 % |
+
+  Die Aufstellung liegt meist 5–7 % unter dem Pauschalwert. Die Pauschalwerte sind gerundete Richtwerte und decken pauschal auch Leistungen ab, die die Aufstellung nicht oder getrennt führt: Netzanschluss Mittelspannung (eigene Position je Liegenschaft), bei der Freifläche Zaun, Wege und Grundstücksvorbereitung. Diese lassen sich über eigene Mengen und Preise (z. B. Unvorhergesehenes) ergänzen.
+- Planung und Unvorhergesehenes sind Prozentpositionen: Planung auf die Baukosten, Unvorhergesehenes auf alles Übrige.
+- Wechselrichter: Menge in kW AC (kWp ÷ DC/AC-Verhältnis); der Übergang von String- zu Zentralwechselrichtern bei großen Anlagen steckt in der Größendegression.
+- Menge und Preis jeder Position sind überschreibbar (leer = abgeleitet bzw. Vorgabe). Im einfachen Modus zeigt das Tool nur Summe und €/kWp; die Tabelle gehört zum Expertenmodus. Ein Wechsel des Investitionsmodus verliert keine Eingaben.
+- Wirtschaftlichkeit: Die Summe ersetzt die Investition. Der Wechselrichter wird mit dem Gerätepreis der Position alle `wi_wr_jahr` Jahre ersetzt, ein am Ende nicht abgeschriebener Ersatz zählt als Restwert. Teilanlagen ohne Aufstellung behalten den einmaligen Ersatz in Prozent.
+- Netzanschluss: „automatisch“ setzt ihn nur an, wenn eine Kostenaufstellung genutzt wird und die AC-Leistung die vereinbarte Anschlussleistung (Tab 1) übersteigt; „immer“ bzw. „nie“ über das Expertenfeld. Er zählt in den Varianten aller Teilanlagen (mit und ohne Speicher), nicht in den Einzelvarianten; die Investgrenze PV versteht sich ohne ihn.
+- Szenarien: Mit „Spannen der Kostenaufstellung“ (Vorgabe an) rechnen Worst und Best die Aufstellungen mit der Spanne ihrer Positionen statt der pauschalen Abweichung der Investition. Die Positionen weichen unabhängig voneinander ab (Wurzel aus der Summe der Quadrate); alle gleichzeitig auf max wäre unrealistisch.
+- Sensitivität: Positionen mit mindestens 10 % der Baukosten (höchstens drei) erscheinen als eigene Balken im Tornado.
+- Diagramm „Kosten je kWp nach Positionen“ je Teilanlage mit der Investgrenze als Strich, Tabelle mit Abstand zur Investgrenze; CSV-Export „Kostenaufstellung“ (Tab 6); Quellen im Anhang A des Reports.
+- `schemaVersion` 3 ergänzt `anlagen[].kosten` und `kostenSpeicher` (Überschreibungen); ältere Eingaben werden migriert. Tests in `tests/pvc_kosten.test.js`.
+
 ## Tests
 
 Rechentests laufen ohne Abhängigkeiten mit Node.js:

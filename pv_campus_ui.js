@@ -1106,6 +1106,85 @@
         return t;
     }
 
+    /* ---------- Kostenaufstellung (#33) ---------- */
+
+    /**
+     * Tabelle einer Kostenaufstellung mit Eingaben für Menge und Preis.
+     * @param {object} r      Ergebnis von PVCKosten.pv / .speicher / .netzanschluss().aufstellung
+     * @param {string} attrs  Datenattribute der Eingaben (Ziel der Überschreibung); leer = nur lesen
+     */
+    /** Quelle gekürzt für die Tabelle (vollständig im Tooltip und im Anhang des Reports). */
+    function kurzQuelle(q) {
+        q = String(q || '');
+        var k = q.split(';')[0].trim();
+        if (k.length > 70) k = k.slice(0, 67).replace(/\s+\S*$/, '') + ' …';
+        return k.length < q.length && !/…$/.test(k) ? k + ' …' : k;
+    }
+
+    function kostenTabelle(r, attrs) {
+        var K = root.PVCKosten;
+        // gleich im Scroll-Rahmen (#41): sonst verschiebt tabellenEinfassen die Tabelle nach der Berechnung und der Fokus geht verloren
+        var html = '<div class="pvc-table-scroll"><table class="comparison-table pvc-kosten-tabelle"><thead><tr><th>Position</th><th>Menge</th><th>Einheit</th><th>Preis</th><th>Summe [€]</th><th>Anteil</th>' +
+            '<th>Spanne Preis (min–max)</th><th>Quelle, Stand</th></tr></thead><tbody>';
+        // nach Gruppen geordnet (Reihenfolge des ersten Auftretens), innerhalb der Gruppe wie in den Daten
+        var ordnung = [];
+        r.positionen.forEach(function (e) { if (ordnung.indexOf(e.gruppe) < 0) ordnung.push(e.gruppe); });
+        var liste = r.positionen.slice().sort(function (x, y) { return ordnung.indexOf(x.gruppe) - ordnung.indexOf(y.gruppe) || r.positionen.indexOf(x) - r.positionen.indexOf(y); });
+        var gruppe = null;
+        liste.forEach(function (e) {
+            if (e.gruppe !== gruppe) { gruppe = e.gruppe; html += '<tr class="pvc-kosten-gruppe"><td colspan="8">' + esc(gruppe) + '</td></tr>'; }
+            var dP = e.prozent ? 1 : e.preis < 10 ? 2 : 0;
+            var inp = function (feld, wert, vorgabe, eigen, d) {
+                if (!attrs) return fmt(wert, d);
+                return '<input type="number" inputmode="decimal" min="0" step="any" class="pvc-kosten-input' + (eigen ? ' pvc-eigen' : '') + '"' + attrs +
+                    ' data-kpos="' + esc(e.id) + '" data-kfeld="' + feld + '" value="' + (eigen ? esc(wert) : '') + '" placeholder="' + esc(fmt(vorgabe, d)) + '"' +
+                    ' title="leer = ' + (feld === 'menge' ? 'abgeleitet' : 'Vorgabe') + ' (' + esc(fmt(vorgabe, d)) + ')">';
+            };
+            var menge = e.prozent ? '<span class="pvc-muted">' + fmt(e.menge) + ' €</span>'
+                : e.basis === 'pauschal' && !e.eigenMenge ? (attrs ? inp('menge', e.menge, 1, false, 0) : '1')
+                : inp('menge', e.menge, e.menge, e.eigenMenge, e.menge < 10 ? 1 : 0) + (e.geschaetzt ? ' <span class="pvc-badge" title="Fläche aus der Leistung geschätzt – Fläche der Teilanlage eingeben">≈</span>' : '');
+            var spanne = e.eigenPreis ? '<span class="pvc-muted">eigener Preis</span>' : fmt(e.spanne.min, dP) + '–' + fmt(e.spanne.max, dP) +
+                (e.degression && Math.abs(e.degression - 1) > 0.005 ? ' <span class="pvc-muted" title="Größendegression">(×' + fmt(e.degression, 2) + ')</span>' : '');
+            html += '<tr' + (e.eigenMenge || e.eigenPreis ? ' class="pvc-kosten-eigen"' : '') + ' title="' + esc(e.text) + '"><td>' + esc(e.label) + (e.mindest ? ' <span class="pvc-muted">(Mindestbetrag)</span>' : '') + '</td>' +
+                '<td class="num">' + menge + '</td><td>' + esc(e.prozent ? 'Bezug' : e.mengeEinheit) + '</td>' +
+                '<td class="num">' + inp('preis', e.preis, e.preisVorgabe, e.eigenPreis, dP) + ' <span class="pvc-unit">' + esc(e.einheit) + '</span></td>' +
+                '<td class="num">' + fmt(e.summe) + '</td><td class="num">' + fmt(e.anteil * 100, 1) + ' %</td><td class="num">' + spanne + '</td>' +
+                '<td class="pvc-kosten-quelle" title="' + esc(e.quelle + (e.stand ? ' (Stand ' + e.stand + ')' : '')) + '">' + esc(kurzQuelle(e.quelle)) + (e.stand ? ' <span class="pvc-muted">(' + esc(e.stand) + ')</span>' : '') + '</td></tr>';
+        });
+        html += '<tr class="pvc-sum-row"><td colspan="4">Summe (netto)</td><td class="num">' + fmt(r.summe) + '</td><td class="num">100 %</td><td class="num" title="Positionen unabhängig (Wurzel aus der Summe der Quadrate)">' +
+            fmt(r.spanneSumme.min) + '–' + fmt(r.spanneSumme.max) + '</td><td></td></tr></tbody></table></div>';
+        return html;
+    }
+    U.kostenTabelle = kostenTabelle;
+
+    /** Zusammenfassung (auch im einfachen Modus) und aufklappbare Tabelle (Expertenmodus). */
+    function kostenHTML(a, offen) {
+        var K = root.PVCKosten;
+        if (a.investModus !== 'aufstellung') return '';
+        var r = K && K.pv(a);
+        if (!r) return '<div class="pvc-note warn">Kostendaten nicht geladen – das Tool rechnet mit dem Pauschalwert ' + fmt(a.investEURkWp) + ' €/kWp.</div>';
+        var ref = A.TYPEN[a.typ].investEURkWp;
+        var gross = r.positionen.filter(function (e) { return !e.prozent; }).sort(function (x, y) { return y.summe - x.summe; }).slice(0, 3);
+        var eigen = r.positionen.filter(function (e) { return e.eigenMenge || e.eigenPreis; }).length;
+        var zus = '<p class="pvc-kosten-summe"><b>Kostenaufstellung: ' + fmt(r.summe) + ' € = ' + fmt(r.jeKWp) + ' €/kWp</b> ' +
+            '<span class="pvc-muted">(Spanne ' + fmt(r.spanneSumme.min / a.kWp) + '–' + fmt(r.spanneSumme.max / a.kWp) + ' €/kWp; Pauschalwert der Bauform ' + fmt(ref) + ' €/kWp)</span>' +
+            ' · größte Positionen: ' + gross.map(function (e) { return esc(e.label) + ' ' + fmt(e.anteil * 100) + ' %'; }).join(', ') +
+            (eigen ? ' · <span class="pvc-badge">' + eigen + ' eigene Werte</span>' : '') + '</p>';
+        return zus + (r.flaecheGeschaetzt ? '<p class="pvc-muted pvc-kosten-hinweis">Flächenbezogene Positionen (Gerüst) mit einer aus der Leistung geschätzten Fläche von ' + fmt(r.flaecheM2) + ' m² – für eine genauere Aufstellung die Fläche eingeben.</p>' : '') +
+            '<details class="pvc-rechenweg pvc-kosten pvc-report-open pvc-experte"' + (offen ? ' open' : '') + '><summary>Kosten nach Positionen (' + r.positionen.length + ' Positionen, Größendegression ×' + fmt(r.degression, 2) + ')</summary>' +
+            kostenTabelle(r, ' data-kosten-anlage="' + esc(a.id) + '"') +
+            '<p class="pvc-muted">Menge und Preis je Position überschreibbar (leer = abgeleitet bzw. Vorgabe). Preise netto, Stand der Daten siehe Quelle. Spannen wirken in Worst/Best (Tab 6), große Positionen in der Sensitivität (Tab 7).</p></details>';
+    }
+
+    /** Fokus in einer neu gezeichneten Tabelle wiederherstellen (Tab-Taste zwischen den Eingaben). */
+    function mitFokus(box, fn) {
+        var f = document.activeElement, sel = null;
+        if (f && box.contains(f) && f.getAttribute('data-kpos')) sel = '[data-kpos="' + f.getAttribute('data-kpos') + '"][data-kfeld="' + f.getAttribute('data-kfeld') + '"]';
+        fn();
+        if (sel) { var n = box.querySelector(sel); if (n) n.focus(); }
+    }
+    U.kostenMitFokus = mitFokus;
+
     function karteHTML(a, i, n) {
         var felder = A.FELDER.filter(function (f) { return feldSichtbar(a, f); });
         return '<div class="pvc-anlage glass-card' + (a.aktiv ? '' : ' inaktiv') + '" data-anlage="' + esc(a.id) + '">' +
@@ -1122,6 +1201,7 @@
             '</span></div>' +
             '<div class="pvc-fields">' + felder.map(function (f) { return feldHTML(a, f); }).join('') + '</div>' +
             '<div class="pvc-anlage-flaeche">' + flaecheHTML(a, false) + '</div>' +
+            '<div class="pvc-anlage-kosten">' + kostenHTML(a, false) + '</div>' +
             '<p class="pvc-muted pvc-anlage-abgeleitet">' + esc(abgeleitetHTML(a)) + '</p></div>';
     }
 
@@ -1172,6 +1252,8 @@
         k.querySelector('.pvc-anlage-abgeleitet').textContent = abgeleitetHTML(a);
         var fb = k.querySelector('.pvc-anlage-flaeche');
         if (fb) { var d = fb.querySelector('details'); fb.innerHTML = flaecheHTML(a, !!(d && d.open)); }
+        var kb = k.querySelector('.pvc-anlage-kosten');
+        if (kb) { var dk = kb.querySelector('details'); mitFokus(kb, function () { kb.innerHTML = kostenHTML(a, !!(dk && dk.open)); }); }
         // abgeleitete Investitionsfelder nachführen
         ['investEURkWp', 'investGesamt'].forEach(function (key) {
             var inp = k.querySelector('[data-akey="' + key + '"]');
@@ -1182,8 +1264,26 @@
         });
     }
 
+    function onKosten(e) {
+        var t = e.target, id = t.getAttribute('data-kosten-anlage'), sp = t.hasAttribute('data-kosten-speicher');
+        if (e.type !== 'change') return true;
+        var res = sp ? root.PVC.updateKostenSpeicher(t.getAttribute('data-kpos'), t.getAttribute('data-kfeld'), t.value)
+            : root.PVC.updateAnlageKosten(id, t.getAttribute('data-kpos'), t.getAttribute('data-kfeld'), t.value);
+        t.classList.toggle('is-invalid', !res.ok);
+        t.title = res.ok ? '' : res.error;
+        if (res.ok && !sp) {
+            // erst nach dem Fokuswechsel (Tab-Taste) neu zeichnen, damit der Fokus auf der nächsten Eingabe bleibt
+            setTimeout(function () {
+                refreshKarte(root.PVC.getState(), id);
+                renderSumme(root.PVC.getState(), root.PVC.getResults());
+            }, 0);
+        }
+        return true;
+    }
+
     function onInput(e) {
         var t = e.target;
+        if (t.getAttribute && t.getAttribute('data-kpos')) { onKosten(e); return; }
         var id = t.getAttribute && t.getAttribute('data-anlage-id');
         if (!id) return;
         var key = t.getAttribute('data-akey');
@@ -1244,6 +1344,147 @@
     U.renderers.push(function (state, results) { renderSumme(state, results); });
     U.renderSummeAnlagen = renderSumme;
     U.anlagenSpalten = U.anlagenSpalten || [];
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3/4 – Kostenaufstellung: Vergleich, Netzanschluss, Speicher (#33)    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, A = root.PVCPV, P = root.PVCParams;
+    if (!U || !A) return;
+    var fmt = U.fmt, esc = U.esc;
+    var chartObj = null;
+    // Kategoriale Farben in fester Reihenfolge je Kostengruppe (validierte Palette, dunkle Stufen)
+    var GRUPPEN_FARBEN = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'];
+    var PAUSCHAL_FARBE = '#9c9c9c';
+
+    function rep() { return document.body.classList.contains('report-mode'); }
+
+    function investgrenzeJeKWp(results, a, n) {
+        var w = results && results.wirtschaft;
+        if (!w) return null;
+        var id = n > 1 ? 'teil-' + a.id : 'pv';
+        var x = w.varianten.filter(function (v) { return v.id === id; })[0];
+        return x ? x.investgrenzeJeKWp : null;
+    }
+
+    function renderVergleich(state, results) {
+        var K = root.PVCKosten, box = U.el('pvc-kosten-bereich');
+        if (!box || !K) return;
+        var akt = state.anlagen.filter(function (a) { return a.aktiv && a.kWp > 0; });
+        var mitAuf = akt.filter(function (a) { return a.investModus === 'aufstellung'; });
+        box.hidden = !mitAuf.length;
+        if (!mitAuf.length) { if (chartObj) { chartObj.destroy(); chartObj = null; } return; }
+        var D = K.daten('pv');
+        var gruppen = [];
+        D.positionen.forEach(function (p) { if (gruppen.indexOf(p.gruppe) < 0) gruppen.push(p.gruppe); });
+        var auf = {};
+        mitAuf.forEach(function (a) { auf[a.id] = K.pv(a); });
+        var labels = akt.map(function (a) { return a.name; });
+        var ds = gruppen.map(function (g, i) {
+            return {
+                type: 'bar', label: g, einheit: '€/kWp', stack: 'k', backgroundColor: GRUPPEN_FARBEN[i % GRUPPEN_FARBEN.length], borderRadius: 0, maxBarThickness: 56,
+                data: akt.map(function (a) {
+                    var r = auf[a.id];
+                    if (!r) return null;
+                    var x = r.gruppen.filter(function (y) { return y.gruppe === g; })[0];
+                    return x ? x.summe / a.kWp : 0;
+                })
+            };
+        });
+        if (akt.length > mitAuf.length) {
+            ds.push({ type: 'bar', label: 'Pauschalwert (ohne Aufstellung)', einheit: '€/kWp', stack: 'k', backgroundColor: PAUSCHAL_FARBE, maxBarThickness: 56,
+                data: akt.map(function (a) { return auf[a.id] ? null : A.investition(a) / a.kWp; }) });
+        }
+        var grenzen = akt.map(function (a) { return investgrenzeJeKWp(results, a, akt.length); });
+        if (grenzen.some(function (x) { return x !== null; })) {
+            ds.push({ type: 'line', label: 'Investgrenze (Kapitalwert = 0)', einheit: '€/kWp', data: grenzen, showLine: false,
+                pointStyle: 'line', pointRadius: 22, pointHoverRadius: 24, pointBorderWidth: 3, borderWidth: 3,
+                borderColor: function () { return rep() ? '#111' : '#f8fafc'; }, backgroundColor: function () { return rep() ? '#111' : '#f8fafc'; } });
+        }
+        var o = U.chartOptions({ yTitle: 'Investition [€/kWp] netto', unit: '€/kWp' });
+        o.scales.x.stacked = true; o.scales.y.stacked = true;
+        o.interaction = { mode: 'index', intersect: false };
+        o.plugins.tooltip.filter = function (c) { return c.parsed.y !== null && c.parsed.y !== undefined && c.parsed.y !== 0; };
+        o.plugins.tooltip.callbacks.footer = function (items) {
+            var i = items.length ? items[0].dataIndex : -1, a = akt[i];
+            if (!a) return '';
+            var g = grenzen[i], kosten = A.investition(a) / a.kWp;
+            return 'Summe ' + fmt(kosten) + ' €/kWp' + (g !== null ? ' · Investgrenze ' + fmt(g) + ' €/kWp' : '');
+        };
+        var c = U.el('pvc-kosten-vergleich');
+        if (c && root.Chart) {
+            var cfg = { type: 'bar', data: { labels: labels, datasets: ds }, options: o };
+            if (chartObj) { chartObj.data = cfg.data; chartObj.options = o; chartObj.update('none'); }
+            else chartObj = new root.Chart(c.getContext('2d'), cfg);
+        }
+        var cap = U.el('pvc-kosten-vergleich-caption');
+        if (cap) cap.textContent = 'Investition je kWp nach Kostengruppen (netto, typische Preise). Strich: Investgrenze, bei der der Kapitalwert der Teilanlage im Szenario Likely null wird' +
+            (akt.length > 1 ? ' (je Teilanlage einzeln gerechnet, ohne Netzanschluss).' : ' (ohne Netzanschluss und Speicher).');
+        var tb = U.el('pvc-kosten-vergleich-tabelle');
+        if (tb) {
+            tb.innerHTML = '<table class="comparison-table pvc-netz-table"><thead><tr><th>Teilanlage</th><th>Kostenansatz</th><th>Investition [€/kWp]</th><th>Spanne [€/kWp]</th><th>Investgrenze [€/kWp]</th><th>Abstand</th></tr></thead><tbody>' +
+                akt.map(function (a, i) {
+                    var r = auf[a.id], k = A.investition(a) / a.kWp, g = grenzen[i];
+                    return '<tr><td>' + esc(a.name) + '</td><td>' + (r ? 'Kostenaufstellung' : a.investModus === 'gesamt' ? 'Gesamtbetrag' : 'Pauschal je kWp') + '</td><td class="num">' + fmt(k) + '</td>' +
+                        '<td class="num">' + (r ? fmt(r.spanneSumme.min / a.kWp) + '–' + fmt(r.spanneSumme.max / a.kWp) : '–') + '</td>' +
+                        '<td class="num">' + (g !== null ? fmt(g) : '–') + '</td><td class="num">' + (g !== null ? (g >= k ? '<span class="pvc-pos">+' : '<span class="pvc-neg">') + fmt(g - k) + ' €/kWp</span>' : '–') + '</td></tr>';
+                }).join('') + '</tbody></table>';
+        }
+    }
+
+    function renderNetz(state, results) {
+        var K = root.PVCKosten, box = U.el('pvc-kosten-netz');
+        if (!box || !K) return;
+        var v = P.getValues(state);
+        var n = K.netzanschluss(state.anlagen, v);
+        if (!n.noetig) {
+            box.innerHTML = K.nutztAufstellung(state.anlagen, v) || n.modus !== 'auto' ? '<p class="pvc-muted pvc-netz-kosten">Netzanschluss Mittelspannung: nicht angesetzt – ' + esc(n.grund) + '.</p>' : '';
+            return;
+        }
+        var d = box.querySelector('details');
+        box.innerHTML = '<div class="pvc-note' + (n.modus === 'auto' ? ' warn' : '') + ' pvc-netz-kosten"><b>Netzanschluss Mittelspannung: ' + fmt(n.summe) + ' € angesetzt</b> – ' + esc(n.grund) +
+            '. Einmal je Liegenschaft, in den Varianten aller Teilanlagen (mit und ohne Speicher), nicht in den Einzelvarianten der Teilanlagen.</div>' +
+            '<details class="pvc-rechenweg pvc-kosten pvc-report-open pvc-experte"' + (d && d.open ? ' open' : '') + '><summary>Positionen Netzanschluss (' + fmt(n.kVA) + ' kVA)</summary>' + U.kostenTabelle(n.aufstellung, '') + '</details>';
+    }
+
+    function renderSpeicher(state, results) {
+        var K = root.PVCKosten, box = U.el('pvc-sp-kosten');
+        if (!box || !K) return;
+        var v = P.getValues(state);
+        if (!v.sp_aktiv || v.sp_invest_modus !== 'aufstellung') { box.innerHTML = ''; return; }
+        var Kap = Number(v.sp_kapazitaet), L = Math.max(Number(v.sp_ladeleistung), Number(v.sp_entladeleistung));
+        var r = K.speicher(Kap, L, state.kostenSpeicher || {});
+        if (!r) { box.innerHTML = '<div class="pvc-note warn">Kostendaten für den Speicher nicht geladen – das Tool rechnet mit den Pauschalwerten.</div>'; return; }
+        var pausch = Kap * Number(v.sp_invest_kwh) + L * Number(v.sp_invest_kw);
+        var d = box.querySelector('details');
+        U.kostenMitFokus(box, function () {
+            box.innerHTML = '<p class="pvc-kosten-summe"><b>Kostenaufstellung Speicher: ' + fmt(r.summe) + ' € = ' + fmt(r.jeKWh) + ' €/kWh</b> <span class="pvc-muted">(Spanne ' +
+                fmt(r.spanneSumme.min) + '–' + fmt(r.spanneSumme.max) + ' €; Pauschalwerte ergäben ' + fmt(pausch) + ' €)</span></p>' +
+                '<details class="pvc-rechenweg pvc-kosten pvc-report-open pvc-experte"' + (d && d.open ? ' open' : '') + '><summary>Speicherkosten nach Positionen (' + fmt(Kap) + ' kWh, ' + fmt(L) + ' kW)</summary>' +
+                U.kostenTabelle(r, ' data-kosten-speicher="1"') + '<p class="pvc-muted">Betrieb und Ersatz weiter als Prozent der Investition (Technik, Alterung und Kosten); der Verschleiß je kWh nutzt den Batteriepreis der Aufstellung.</p></details>';
+        });
+    }
+
+    function renderReport(state) {
+        var K = root.PVCKosten, box = U.el('pvc-report-kosten');
+        if (!box || !K) return;
+        var v = P.getValues(state);
+        if (!K.nutztAufstellung(state.anlagen, v)) { box.innerHTML = ''; return; }
+        var gesehen = {};
+        var zeilen = K.quellen().filter(function (q) { var k = q.bereich + '|' + q.quelle; if (gesehen[k]) return false; gesehen[k] = 1; return true; });
+        box.innerHTML = '<h4>Quellen der Kostenaufstellung</h4><table class="comparison-table pvc-netz-table"><thead><tr><th>Bereich</th><th>Position</th><th>Quelle</th><th>Stand</th></tr></thead><tbody>' +
+            zeilen.map(function (q) { return '<tr><td>' + esc(q.bereich) + '</td><td>' + esc(q.label) + '</td><td>' + esc(q.quelle) + '</td><td>' + esc(q.stand) + '</td></tr>'; }).join('') +
+            '</tbody></table><p class="pvc-muted">Öffentliche Richtwerte (netto). Sie ersetzen keine Angebote; vor der Ausschreibung durch Preise aus Markterkundung oder Kostenschätzung des Planers ersetzen.</p>';
+    }
+
+    U.renderers.push(function (state, results) {
+        renderVergleich(state, results);
+        renderNetz(state, results);
+        renderSpeicher(state, results);
+        renderReport(state);
+    });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /* ====================================================================== */

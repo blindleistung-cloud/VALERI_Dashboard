@@ -428,3 +428,24 @@ body.report-mode .pvc-formel { color: #075985; }
 .pvc-rechenweg li { margin: 0.2rem 0; }
 .pvc-flaeche-hinweis, .pvc-plausi { margin: 0.4rem 0; font-size: 0.85rem; }
 input.pvc-berechnet { opacity: 0.75; cursor: not-allowed; border-style: dashed; }
+
+/* Kostenaufstellung (#33) */
+.pvc-kosten-summe { margin: 0.4rem 0; font-size: 0.88rem; }
+.pvc-kosten-hinweis { margin: 0.2rem 0 0.4rem; font-size: 0.82rem; }
+
+.pvc-kosten-tabelle { font-size: 0.8rem; min-width: 52rem; }
+.pvc-kosten-tabelle td, .pvc-kosten-tabelle th { padding: 0.25rem 0.4rem; vertical-align: middle; }
+.pvc-kosten-tabelle .pvc-kosten-gruppe td { font-weight: 600; opacity: 0.85; padding-top: 0.5rem; }
+.pvc-kosten-tabelle .pvc-kosten-input { width: 6.5rem; text-align: right; }
+.pvc-kosten-tabelle .pvc-kosten-input.pvc-eigen { border-color: #d28e05; }
+.pvc-kosten-tabelle .pvc-kosten-input.is-invalid { border-color: #eb6263; }
+.pvc-kosten-tabelle .pvc-kosten-quelle { font-size: 0.72rem; max-width: 18rem; }
+.pvc-kosten-tabelle .pvc-unit { font-size: 0.7rem; opacity: 0.75; }
+.pvc-kosten-eigen td:first-child::after { content: ' ✎'; opacity: 0.7; }
+.pvc-netz-kosten { margin: 0.5rem 0; font-size: 0.85rem; }
+.pvc-pos { color: #34d399; }
+.pvc-neg { color: #f87171; }
+body.report-mode .pvc-pos { color: #0a7a2f; }
+body.report-mode .pvc-neg { color: #b91c1c; }
+.pvc-kosten-tabelle .pvc-kosten-input { padding: 0.2rem 0.35rem; }
+body.report-mode .pvc-kosten-tabelle .pvc-kosten-quelle { max-width: none; }

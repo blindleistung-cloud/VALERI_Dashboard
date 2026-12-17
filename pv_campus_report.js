@@ -169,6 +169,20 @@
                 out.varianten += ' Davon ' + nf(kwpF) + ' kWp (' + nf(ausFlaeche.length) + ' Teilanlage' + (ausFlaeche.length > 1 ? 'n' : '') + ') sind aus der Fläche geschätzt.';
                 out.risiken.push('Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen (' + ausFlaeche.map(function (a) { return a.name; }).join(', ') + ').');
             }
+            // Kostenaufstellung (#33)
+            var Ko = root.PVCKosten, mitAuf = akt.filter(function (a) { return a.investModus === 'aufstellung'; });
+            var spAuf = res.speicher && res.speicher.kosten && res.speicher.kosten.aufstellung;
+            if (Ko && (mitAuf.length || spAuf)) {
+                var teile = mitAuf.map(function (a) { var r = Ko.pv(a); return r ? a.name + ' ' + eur(r.jeKWp) + ' je kWp' : a.name; });
+                if (spAuf) teile.push('Speicher ' + eur(spAuf.jeKWh) + ' je kWh');
+                out.varianten += ' Die Investition ist nach Positionen aufgestellt (' + teile.join(', ') + '; öffentliche Richtwerte, netto).';
+                out.risiken.push('Kostenaufstellung aus öffentlichen Richtwerten: Einzelpreise schwanken stark (Module, Unterkonstruktion, Montage); vor der Ausschreibung durch Angebote oder die Kostenschätzung des Planers ersetzen.');
+            }
+            var na = w && w.netzanschluss;
+            if (na && na.noetig) {
+                out.varianten += ' Für die Erweiterung des Mittelspannungsanschlusses sind ' + eur(na.summe) + ' angesetzt (' + na.grund + ').';
+                if (na.modus === 'auto') out.risiken.push('Die AC-Leistung der PV übersteigt die vereinbarte Anschlussleistung: Netzverträglichkeitsprüfung und Anschlusszusage des Netzbetreibers frühzeitig anfragen; Kosten und Fristen des Netzanschlusses sind unsicher.');
+            }
         } else {
             out.varianten = 'Noch keine aktive PV-Teilanlage angelegt.';
         }
@@ -236,8 +250,60 @@
         return out;
     }
 
+    /* ------------------------------------------------------------------ */
+    /* CSV: Kostenaufstellung (#33)                                         */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Kostenaufstellungen aller aktiven Teilanlagen im Modus „Kostenaufstellung“,
+     * des Speichers und des Netzanschlusses.
+     * @param {Array} anlagen  Teilanlagen
+     * @param {object} v       Parameterwerte
+     * @param {object} ovSp    Überschreibungen des Speichers
+     * @param {object} meta    { titel, datum }
+     * @returns {string|null}  null, wenn keine Aufstellung genutzt wird
+     */
+    function csvKosten(anlagen, v, ovSp, meta) {
+        var K = root.PVCKosten;
+        if (!K) return null;
+        meta = meta || {};
+        var bloecke = [];
+        (anlagen || []).forEach(function (a) {
+            if (!a.aktiv || a.investModus !== 'aufstellung') return;
+            var r = K.pv(a);
+            if (r) bloecke.push({ bereich: 'PV ' + a.name + ' (' + csvZahl(a.kWp, 1) + ' kWp)', r: r, je: a.kWp, jeEinheit: '€/kWp' });
+        });
+        if (v.sp_aktiv && v.sp_invest_modus === 'aufstellung') {
+            var Kap = Number(v.sp_kapazitaet), L = Math.max(Number(v.sp_ladeleistung), Number(v.sp_entladeleistung));
+            var rs = K.speicher(Kap, L, ovSp || {});
+            if (rs) bloecke.push({ bereich: 'Speicher (' + csvZahl(Kap, 0) + ' kWh)', r: rs, je: Kap, jeEinheit: '€/kWh' });
+        }
+        var n = K.netzanschluss(anlagen, v);
+        if (n.noetig) bloecke.push({ bereich: 'Netzanschluss MS (' + csvZahl(n.kVA, 0) + ' kVA)', r: n.aufstellung });
+        if (!bloecke.length) return null;
+        var z = [];
+        z.push(csvZeile(['VALERI PV-Campus Analysator – Kostenaufstellung']));
+        z.push(csvZeile(['Liegenschaft', meta.titel || '']));
+        z.push(csvZeile(['Erstellt', meta.datum || '']));
+        z.push(csvZeile(['Preise netto, typische Werte; Spanne der Summe: Positionen unabhängig (Wurzel aus der Summe der Quadrate)']));
+        z.push('');
+        z.push(csvZeile(['Bereich', 'Gruppe', 'Position', 'Menge', 'Mengeneinheit', 'Preis', 'Preiseinheit', 'Eigener Wert', 'Summe [€]', 'Anteil [%]', 'Preis min', 'Preis max', 'Degression', 'Quelle', 'Stand']));
+        bloecke.forEach(function (b) {
+            b.r.positionen.forEach(function (e) {
+                var eigen = [e.eigenMenge ? 'Menge' : '', e.eigenPreis ? 'Preis' : ''].filter(Boolean).join(' und ');
+                z.push([csvText(b.bereich), csvText(e.gruppe), csvText(e.label), csvZahl(e.menge), csvText(e.prozent ? '€ (Bezug)' : e.mengeEinheit), csvZahl(e.preis),
+                    csvText(e.einheit), csvText(eigen), csvZahl(e.summe, 0), csvZahl(e.anteil * 100, 1), csvZahl(e.spanne.min), csvZahl(e.spanne.max), csvZahl(e.degression, 3),
+                    csvText(e.quelle), csvText(e.stand)].join(';'));
+            });
+            z.push(csvZeile([b.bereich, '', 'Summe', '', '', b.je ? csvZahl(b.r.summe / b.je, 0) : '', b.je ? b.jeEinheit : '', '', csvZahl(b.r.summe, 0), '100', '', '', '', '', '']));
+            z.push(csvZeile([b.bereich, '', 'Spanne der Summe min/max [€]', '', '', '', '', '', '', '', csvZahl(b.r.spanneSumme.min, 0), csvZahl(b.r.spanneSumme.max, 0), '', '', '']));
+        });
+        return '\ufeff' + z.join('\r\n') + '\r\n';
+    }
+
     var api = {
         csvZahl: csvZahl,
+        csvKosten: csvKosten,
         csvZahlungsreihe: csvZahlungsreihe,
         csvZeitreihen: csvZeitreihen,
         zeitstempel: zeitstempel,
