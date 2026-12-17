@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "art": "pv-flaechen-vorgaben",
+  "stand": "2026-12-17",
+  "bearbeitung": "Vorgaben für „Leistung aus Fläche ermitteln“ (Issue #35). Spanne min/typ/max je Wert; min/max fließen optional in die Szenarien Worst/Best ein. Nach Änderung „node tools/build_data_js.js“ ausführen.",
+  "hinweis": "Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen.",
+  "leistungsdichte": {
+    "einheit": "kWp/m² Modulfläche",
+    "min": 0.20,
+    "typ": 0.22,
+    "max": 0.23,
+    "quelle": "Annahme aus Datenblattwerten gängiger kristalliner Module 2026 (rund 430–500 Wp je 1,9–2,2 m² Modulfläche); Leistungsdichte = Modulwirkungsgrad × 1 kW/m² (STC). Größenordnung der Wirkungsgrade kommerzieller Si-Module: Fraunhofer ISE, Photovoltaics Report",
+    "stand": "2026-12-17"
+  },
+  "bauformen": {
+    "schraegdach": {
+      "aufstellung": "parallel",
+      "flaeche": "Dachfläche",
+      "nutzbar": { "min": 60, "typ": 75, "max": 85 },
+      "nutzbarText": "Randabstände (Windsog-Randbereiche), Abstand zu Brandwänden und First, Dachaufbauten, Gauben, Dachfenster",
+      "quelle": "Annahme: übliche Planungswerte für Schrägdächer; projektbezogen durch Belegungsplan ersetzen",
+      "stand": "2026-12-17"
+    },
+    "flachdach_sued": {
+      "aufstellung": "reihen",
+      "flaeche": "Dachfläche (Draufsicht)",
+      "nutzbar": { "min": 65, "typ": 80, "max": 90 },
+      "nutzbarText": "Randabstände (Windsog-Randbereiche, Attika), Wartungswege, Brandschutzabstände, Lichtkuppeln und Technikaufbauten",
+      "verschattungswinkel": { "min": 14, "typ": 18, "max": 25 },
+      "verschattungswinkelText": "Sonnenhöhe, bis zu der sich die Reihen nicht verschatten. 14° ≈ Sonnenhöhe am 21. Dezember mittags in Hannover (90° − 52,4° − 23,4°) – keine Verschattung im ganzen Jahr; größere Winkel erlauben dichtere Reihen mit Winterverschattung.",
+      "modultiefe": 1.13,
+      "modultiefeText": "Tiefe einer Modulreihe in Neigungsrichtung: ein Modul quer (≈ 1,13 m)",
+      "quelle": "Annahme: übliche Planungswerte für aufgeständerte Süd-Anlagen auf Flachdächern; Reihenabstand nach Geometrie L·(cos β + sin β / tan α)",
+      "stand": "2026-12-17"
+    },
+    "flachdach_ow": {
+      "aufstellung": "ost-west",
+      "flaeche": "Dachfläche (Draufsicht)",
+      "nutzbar": { "min": 65, "typ": 80, "max": 90 },
+      "nutzbarText": "Randabstände (Windsog-Randbereiche, Attika), Wartungswege, Brandschutzabstände, Lichtkuppeln und Technikaufbauten",
+      "belegungsgrad": { "min": 0.85, "typ": 0.88, "max": 0.90 },
+      "belegungsgradText": "Modulfläche je Dachfläche bei dicht gestellten Ost-West-Doppelreihen (Satteldach-Aufstellung mit schmalem Wartungsspalt)",
+      "quelle": "Annahme: übliche Planungswerte für Ost-West-Aufständerungen auf Flachdächern",
+      "stand": "2026-12-17"
+    },
+    "fassade": {
+      "aufstellung": "fassade",
+      "flaeche": "Fassadenfläche",
+      "nutzbar": { "min": 30, "typ": 50, "max": 70 },
+      "nutzbarText": "Opaker Anteil der Fassade: ohne Fenster, Türen, Öffnungen und Randanschlüsse",
+      "quelle": "Annahme: übliche Planungswerte für Fassaden mit Lochfenstern; projektbezogen aus der Ansicht ermitteln",
+      "stand": "2026-12-17"
+    },
+    "carport": {
+      "aufstellung": "parallel",
+      "flaeche": "Dachfläche des Carports",
+      "nutzbar": { "min": 80, "typ": 90, "max": 95 },
+      "nutzbarText": "Ränder und Tragwerk; Carportdächer werden meist nahezu vollflächig belegt",
+      "quelle": "Annahme: übliche Planungswerte für Solarcarports",
+      "stand": "2026-12-17"
+    },
+    "freiflaeche": {
+      "aufstellung": "reihen",
+      "flaeche": "Grundfläche",
+      "nutzbar": { "min": 80, "typ": 90, "max": 95 },
+      "nutzbarText": "Zaun- und Grenzabstände, Wege, Trafostation und Ausgleichsflächen",
+      "verschattungswinkel": { "min": 12, "typ": 15, "max": 20 },
+      "verschattungswinkelText": "Sonnenhöhe, bis zu der sich die Reihen nicht verschatten (14° ≈ 21. Dezember mittags in Hannover); Freiflächen werden meist etwas dichter gestellt.",
+      "modultiefe": 4.6,
+      "modultiefeText": "Tiefe eines Modultischs in Neigungsrichtung: zwei Module hochkant (≈ 2 × 2,3 m)",
+      "quelle": "Annahme: übliche Planungswerte für Freiflächenanlagen mit fest aufgeständerten Modultischen",
+      "stand": "2026-12-17"
+    }
+  }
+}

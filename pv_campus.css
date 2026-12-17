@@ -434,3 +434,12 @@ body.report-mode .pvc-uebernahme, body.report-mode details.pvc-info { display: n
 body.report-mode .pvc-glossar dd, body.report-mode .pvc-skizze { color: #000; }
 body.report-mode .pvc-formel { color: #075985; }
 @media print { details.pvc-info, .pvc-uebernahme, .pvc-tag-wahl { display: none !important; } .pvc-glossar { grid-template-columns: 12rem 1fr; } }
+
+/* Leistung aus Fläche (#35) */
+.pvc-anlage-flaeche:empty { display: none; }
+.pvc-rechenweg { margin: 0.5rem 0; font-size: 0.88rem; }
+.pvc-rechenweg summary { cursor: pointer; font-weight: 600; }
+.pvc-rechenweg ol { margin: 0.4rem 0 0.4rem 1.2rem; padding: 0; }
+.pvc-rechenweg li { margin: 0.2rem 0; }
+.pvc-flaeche-hinweis, .pvc-plausi { margin: 0.4rem 0; font-size: 0.85rem; }
+input.pvc-berechnet { opacity: 0.75; cursor: not-allowed; border-style: dashed; }

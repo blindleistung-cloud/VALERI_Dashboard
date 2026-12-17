@@ -43,7 +43,23 @@
         { key: 'name', label: 'Bezeichnung', type: 'text', cat: 'standort', stufe: 'einfach' },
         { key: 'gebaeude', label: 'Gebäude / Fläche', type: 'text', cat: 'standort', stufe: 'experte' },
         { key: 'typ', label: 'Typ', type: 'select', cat: 'standort', stufe: 'einfach' },
+        { key: 'leistungModus', label: 'Leistungsangabe', type: 'select', cat: 'stellschraube', stufe: 'einfach',
+            options: [{ value: 'kwp', label: 'eingeben (kWp)' }, { value: 'flaeche', label: 'aus Fläche ermitteln' }],
+            help: 'Früh in der Planung ist meist nur die Fläche bekannt: Dann schätzt das Tool die installierbare Leistung aus Fläche, Neigung und Bauform (#35).' },
         { key: 'kWp', label: 'Leistung', unit: 'kWp', type: 'number', min: 0.1, max: 100000, step: 1, cat: 'stellschraube', stufe: 'einfach' },
+        { key: 'flaeche', label: 'Fläche', unit: 'm²', type: 'number', min: 0, max: 10000000, step: 1, cat: 'standort', stufe: 'einfach',
+            help: 'Dach-, Fassaden- oder Grundfläche der Teilanlage, z. B. aus Lageplan, Bauakte oder Luftbild. Im Modus „Leistung eingeben“ dient sie zur Plausibilitätsprüfung.' },
+        { key: 'flaecheBezug', label: 'Bezug der Fläche', type: 'select', cat: 'standort', stufe: 'einfach',
+            options: [{ value: 'geneigt', label: 'geneigte Dachfläche' }, { value: 'grund', label: 'Grundfläche / Draufsicht' }],
+            help: 'Grundfläche (z. B. aus dem Lageplan) wird mit der Neigung auf die geneigte Dachfläche umgerechnet: Fläche ÷ cos(Neigung).' },
+        { key: 'nutzbarAnteil', label: 'Nutzbarer Anteil', unit: '%', type: 'number', min: 1, max: 100, step: 1, cat: 'annahme', stufe: 'experte', optional: true,
+            help: 'Anteil der Fläche, der nach Rand- und Brandschutzabständen, Dachaufbauten und Öffnungen belegt werden kann (Fassade: opaker Anteil). Leer = Vorgabe der Bauform.' },
+        { key: 'leistungsdichte', label: 'Modul-Leistungsdichte', unit: 'kWp/m²', type: 'number', min: 0.05, max: 0.35, step: 0.005, cat: 'annahme', stufe: 'experte', optional: true,
+            help: 'Nennleistung je m² Modulfläche (≈ Modulwirkungsgrad × 1 kW/m²). Leer = Vorgabe.' },
+        { key: 'verschattungswinkel', label: 'Reihen-Verschattungswinkel', unit: '°', type: 'number', min: 5, max: 45, step: 1, cat: 'stellschraube', stufe: 'experte', optional: true,
+            help: 'Nur aufgeständerte Reihen: Sonnenhöhe, bis zu der sich die Reihen nicht gegenseitig verschatten. Kleiner = größerer Reihenabstand. Leer = Vorgabe der Bauform.' },
+        { key: 'modultiefe', label: 'Modultiefe je Reihe', unit: 'm', type: 'number', min: 0.5, max: 10, step: 0.01, cat: 'stellschraube', stufe: 'experte', optional: true,
+            help: 'Nur aufgeständerte Reihen: Tiefe einer Modulreihe in Neigungsrichtung; bestimmt den Reihenabstand (nicht den Belegungsgrad). Leer = Vorgabe der Bauform.' },
         { key: 'neigung', label: 'Neigung', unit: '°', type: 'number', min: 0, max: 90, step: 1, cat: 'standort', stufe: 'einfach' },
         { key: 'azimut', label: 'Azimut (0° = Süd, −90° = Ost)', unit: '°', type: 'number', min: -180, max: 180, step: 1, cat: 'standort', stufe: 'einfach' },
         { key: 'dcac', label: 'DC/AC-Verhältnis', unit: '', type: 'number', min: 0.5, max: 2, step: 0.01, cat: 'stellschraube', stufe: 'experte',
@@ -61,6 +77,8 @@
     ];
     var FELD = {};
     FELDER.forEach(function (f) { FELD[f.key] = f; });
+    /** Felder, deren Änderung im Flächenmodus die Leistung neu bestimmt. */
+    var FLAECHEN_FELDER = { flaeche: 1, neigung: 1, nutzbarAnteil: 1, leistungsdichte: 1, verschattungswinkel: 1, modultiefe: 1 };
 
     var zaehler = 0;
     function neueId() {
@@ -120,6 +138,17 @@
         Object.keys(vorgaben).forEach(function (k) { a[k] = clamp(zahl(a[k], vorgaben[k]), FELD[k]); });
         if (a.investModus !== 'gesamt') a.investModus = 'kwp';
         a.investGesamt = clamp(zahl(a.investGesamt, Math.round(a.investEURkWp * a.kWp)), FELD.investGesamt);
+        // Leistung aus Fläche (#35); ältere Teilanlagen bleiben im Modus „kwp“
+        a.leistungModus = a.leistungModus === 'flaeche' ? 'flaeche' : 'kwp';
+        a.flaeche = clamp(zahl(a.flaeche, 0), FELD.flaeche);
+        a.flaecheBezug = a.flaecheBezug === 'grund' ? 'grund' : 'geneigt';
+        ['nutzbarAnteil', 'leistungsdichte', 'verschattungswinkel', 'modultiefe'].forEach(function (k) {
+            var n = a[k] === null || a[k] === undefined || a[k] === '' ? NaN : zahl(a[k], NaN);
+            a[k] = isFinite(n) ? clamp(n, FELD[k]) : null;
+        });
+        var ke = a.kWpEingabe === null || a.kWpEingabe === undefined ? NaN : zahl(a.kWpEingabe, NaN);
+        a.kWpEingabe = isFinite(ke) ? clamp(ke, FELD.kWp) : null;
+        flaecheAnwenden(a);
         return a;
     }
 
@@ -130,6 +159,100 @@
             investEURkWp: t.investEURkWp, betriebEURkWpa: t.betriebEURkWpa };
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Leistung aus Fläche (#35)                                            */
+    /* ------------------------------------------------------------------ */
+
+    /** Vorgaben aus data/pv/flaechen.json (null, solange nicht geladen). */
+    function flaechenVorgaben() {
+        return (root.PVCData && root.PVCData.get && root.PVCData.get('pv/flaechen')) || (root.PVC_DATA && root.PVC_DATA['pv/flaechen']) || null;
+    }
+
+    function wert(eigen, spanne, variante) {
+        if (eigen !== null && eigen !== undefined && eigen !== '') return { wert: Number(eigen), eigen: true };
+        return { wert: spanne ? Number(spanne[variante || 'typ']) : NaN, eigen: false };
+    }
+
+    function rad(g) { return g * Math.PI / 180; }
+
+    /**
+     * Installierbare Leistung aus Fläche, Neigung und Bauform – reine Rechenfunktion.
+     * Kette: Fläche → (geneigte Fläche) → nutzbare Fläche → Modulfläche → kWp.
+     * @param {object} a  Teilanlage (typ, flaeche, flaecheBezug, neigung, nutzbarAnteil, leistungsdichte, verschattungswinkel, modultiefe)
+     * @param {object} vorgaben  Inhalt von data/pv/flaechen.json
+     * @param {string} [variante] 'typ' (Vorgabe) | 'min' | 'max' – Spanne für die nicht selbst gesetzten Werte
+     *                 von nutzbarem Anteil und Leistungsdichte
+     * @returns {{ok, grund?, kWp, flaecheM2, aufstellung, geneigtM2, nutzbarAnteil, nutzbarM2, gcr, reihenabstandM,
+     *            modulflaecheM2, leistungsdichte, kWpJeM2, annahmen}}
+     */
+    function kwpAusFlaeche(a, vorgaben, variante) {
+        var V = vorgaben || flaechenVorgaben();
+        if (!V || !V.bauformen) return { ok: false, grund: 'Vorgaben für die Flächenschätzung nicht geladen' };
+        var b = V.bauformen[a.typ];
+        if (!b) return { ok: false, grund: 'Keine Flächenvorgaben für den Typ ' + a.typ };
+        var F = Number(a.flaeche);
+        if (!(F > 0)) return { ok: false, grund: 'Fläche eingeben' };
+        var vari = variante || 'typ';
+        var nA = wert(a.nutzbarAnteil, b.nutzbar, vari), dI = wert(a.leistungsdichte, V.leistungsdichte, vari);
+        var out = { ok: true, flaecheM2: F, aufstellung: b.aufstellung, flaecheText: b.flaeche, bezug: 'geneigt', geneigtM2: F, gcr: 1, reihenabstandM: null,
+            nutzbarAnteil: nA.wert / 100, leistungsdichte: dI.wert, annahmen: [] };
+        out.annahmen.push({ key: 'nutzbarAnteil', label: b.aufstellung === 'fassade' ? 'Opaker Anteil' : 'Nutzbarer Anteil', wert: nA.wert, einheit: '%', eigen: nA.eigen, spanne: b.nutzbar, text: b.nutzbarText, quelle: b.quelle });
+        out.annahmen.push({ key: 'leistungsdichte', label: 'Modul-Leistungsdichte', wert: dI.wert, einheit: 'kWp/m²', eigen: dI.eigen, spanne: V.leistungsdichte, quelle: V.leistungsdichte.quelle });
+        var n = Number(a.neigung) || 0;
+        if (b.aufstellung === 'parallel' && a.flaecheBezug === 'grund' && n < 89) {
+            out.bezug = 'grund';
+            out.geneigtM2 = F / Math.cos(rad(n));
+        }
+        out.nutzbarM2 = out.geneigtM2 * out.nutzbarAnteil;
+        if (b.aufstellung === 'reihen') {
+            var al = wert(a.verschattungswinkel, b.verschattungswinkel, 'typ'), L = wert(a.modultiefe, b.modultiefe ? { typ: b.modultiefe } : null, 'typ');
+            var beta = rad(n), alpha = rad(al.wert);
+            var k = Math.cos(beta) + Math.sin(beta) / Math.tan(alpha);                  // Reihenabstand je Meter Modultiefe
+            out.gcr = 1 / k;
+            out.reihenabstandM = L.wert * k;
+            out.modultiefeM = L.wert; out.verschattungswinkel = al.wert; out.modulneigung = n;
+            out.annahmen.push({ key: 'verschattungswinkel', label: 'Reihen-Verschattungswinkel', wert: al.wert, einheit: '°', eigen: al.eigen, spanne: b.verschattungswinkel, text: b.verschattungswinkelText, quelle: b.quelle });
+            out.annahmen.push({ key: 'modultiefe', label: 'Modultiefe je Reihe', wert: L.wert, einheit: 'm', eigen: L.eigen, text: b.modultiefeText, quelle: b.quelle });
+        } else if (b.aufstellung === 'ost-west') {
+            out.gcr = Number(b.belegungsgrad.typ);
+            out.annahmen.push({ key: 'belegungsgrad', label: 'Belegungsgrad Ost-West', wert: out.gcr, einheit: '', eigen: false, spanne: b.belegungsgrad, text: b.belegungsgradText, quelle: b.quelle });
+        }
+        out.modulflaecheM2 = out.nutzbarM2 * out.gcr;
+        out.kWp = out.modulflaecheM2 * out.leistungsdichte;
+        out.kWpJeM2 = out.kWp / F;
+        if (!(out.kWp > 0)) return { ok: false, grund: 'Ergebnis 0 kWp – Annahmen prüfen' };
+        return out;
+    }
+
+    /** Typische, kleinste und größte Leistung aus der Fläche (Spanne der nicht selbst gesetzten Annahmen). */
+    function flaechenSpanne(a, vorgaben) {
+        var t = kwpAusFlaeche(a, vorgaben, 'typ');
+        if (!t.ok) return null;
+        return { typ: t.kWp, min: kwpAusFlaeche(a, vorgaben, 'min').kWp, max: kwpAusFlaeche(a, vorgaben, 'max').kWp };
+    }
+
+    /** Im Flächenmodus: kWp aus der Fläche übernehmen (gerundet auf 0,1 kWp) und Investition nachführen. */
+    function flaecheAnwenden(a, vorgaben) {
+        if (a.leistungModus !== 'flaeche') return null;
+        var r = kwpAusFlaeche(a, vorgaben);
+        if (!r.ok) return r;
+        a.kWp = clamp(Math.round(r.kWp * 10) / 10, FELD.kWp);
+        if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
+        else if (a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
+        return r;
+    }
+
+    /**
+     * Plausibilität im kWp-Modus: Ist eine Fläche hinterlegt, Vergleich der
+     * eingegebenen Leistung mit dem Flächenpotenzial.
+     * @returns {null|{kWpJeM2, potenzial:{typ,min,max}, ueberTyp:boolean, ueberMax:boolean}}
+     */
+    function plausibilitaet(a, vorgaben) {
+        if (a.leistungModus === 'flaeche' || !(Number(a.flaeche) > 0)) return null;
+        var sp = flaechenSpanne(a, vorgaben);
+        return { kWpJeM2: a.kWp / a.flaeche, potenzial: sp, ueberTyp: !!sp && a.kWp > sp.typ * 1.0005, ueberMax: !!sp && a.kWp > sp.max * 1.0005 };
+    }
+
     /**
      * Expertenfelder einer Teilanlage, die von der Vorgabe ihres Typs abweichen
      * (#32) – im einfachen Modus ausgeblendet, daher als Hinweis gezeigt.
@@ -138,6 +261,7 @@
     function expertenAbweichungen(a) {
         var v = feldVorgaben(a && a.typ);
         return FELDER.filter(function (f) {
+            if (f.stufe === 'experte' && f.optional) return a.leistungModus === 'flaeche' && a[f.key] !== null && a[f.key] !== undefined;
             if (f.stufe !== 'experte' || !(f.key in v)) return false;
             return f.type === 'number' ? Math.abs(Number(a[f.key]) - v[f.key]) > 1e-9 : String(a[f.key] || '') !== String(v[f.key]);
         }).map(function (f) { return { key: f.key, label: f.label }; });
@@ -147,6 +271,7 @@
     function validateFeld(key, raw) {
         var f = FELD[key];
         if (!f || f.type !== 'number') return null;
+        if (f.optional && (raw === '' || raw === null || raw === undefined)) return null;  // leer = Vorgabe
         var n = zahl(raw, NaN);
         if (!isFinite(n)) return 'Bitte eine Zahl eingeben.';
         if (f.min !== undefined && n < f.min) return 'Mindestens ' + f.min + (f.unit ? ' ' + f.unit : '');
@@ -163,10 +288,13 @@
         var f = FELD[key];
         if (key === 'aktiv') { a.aktiv = !!raw; return { ok: true, error: null }; }
         if (!f) return { ok: false, error: 'Unbekanntes Feld ' + key };
+        if (key === 'kWp' && a.leistungModus === 'flaeche') return { ok: false, error: 'Im Modus „aus Fläche ermitteln“ wird die Leistung berechnet.' };
         if (f.type === 'number') {
             var err = validateFeld(key, raw);
             if (err) return { ok: false, error: err };
-            a[key] = zahl(raw, a[key]);
+            if (f.optional && (raw === '' || raw === null || raw === undefined)) a[key] = null;
+            else a[key] = zahl(raw, a[key]);
+            if (FLAECHEN_FELDER[key]) { flaecheAnwenden(a); return { ok: true, error: null }; }
             if (key === 'investEURkWp' || (key === 'kWp' && a.investModus === 'kwp')) a.investGesamt = Math.round(a.investEURkWp * a.kWp);
             if (key === 'investGesamt' && a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
             if (key === 'kWp' && a.investModus === 'gesamt' && a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
@@ -178,10 +306,29 @@
             a.typ = raw;
             a.neigung = t.neigung; a.azimut = t.azimut;
             a.investEURkWp = t.investEURkWp; a.betriebEURkWpa = t.betriebEURkWpa;
+            a.nutzbarAnteil = null; a.verschattungswinkel = null; a.modultiefe = null;   // Vorgaben je Bauform
             if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
+            flaecheAnwenden(a);
             return { ok: true, error: null };
         }
         if (key === 'investModus') { a.investModus = raw === 'gesamt' ? 'gesamt' : 'kwp'; return { ok: true, error: null }; }
+        if (key === 'flaecheBezug') { a.flaecheBezug = raw === 'grund' ? 'grund' : 'geneigt'; flaecheAnwenden(a); return { ok: true, error: null }; }
+        if (key === 'leistungModus') {
+            var neu = raw === 'flaeche' ? 'flaeche' : 'kwp';
+            if (neu === a.leistungModus) return { ok: true, error: null };
+            if (neu === 'flaeche') {
+                a.kWpEingabe = a.kWp;                                                    // eingegebene Leistung merken
+                a.leistungModus = 'flaeche';
+                flaecheAnwenden(a);
+            } else {
+                a.leistungModus = 'kwp';
+                if (a.kWpEingabe !== null && a.kWpEingabe !== undefined) a.kWp = a.kWpEingabe;
+                a.kWpEingabe = null;
+                if (a.investModus === 'kwp') a.investGesamt = Math.round(a.investEURkWp * a.kWp);
+                else if (a.kWp > 0) a.investEURkWp = Math.round(a.investGesamt / a.kWp * 100) / 100;
+            }
+            return { ok: true, error: null };
+        }
         a[key] = raw === null || raw === undefined ? '' : String(raw);
         return { ok: true, error: null };
     }
@@ -238,6 +385,11 @@
         normalizeAnlage: normalizeAnlage,
         validateFeld: validateFeld,
         feldVorgaben: feldVorgaben,
+        flaechenVorgaben: flaechenVorgaben,
+        kwpAusFlaeche: kwpAusFlaeche,
+        flaechenSpanne: flaechenSpanne,
+        flaecheAnwenden: flaecheAnwenden,
+        plausibilitaet: plausibilitaet,
         expertenAbweichungen: expertenAbweichungen,
         setFeld: setFeld,
         investition: investition,

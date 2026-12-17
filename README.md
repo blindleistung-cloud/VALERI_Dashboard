@@ -54,13 +54,32 @@ Alle Seiten binden den gemeinsamen Barwert-Kern `valeri_core.js` als klassisches
 
 Der Umschalter **„Eingaben: Einfach / Experte“** im Kopf von `pv-campus.html` gilt für alle Tabs gemeinsam.
 
-- **Einfach** (Vorgabe beim ersten Öffnen): nur die Eingaben für ein belastbares erstes Ergebnis – Verbrauch, Höchstleistung, Grundlast und Lastgang (Tab 1), Regelzone bzw. eigene VNB-Werte (Tab 2), je Teilanlage Bezeichnung, Typ, Leistung, Neigung, Azimut und Investition (Tab 3), Speicher ja/nein, Kapazität, Leistung, Strategien und Investition (Tab 4), Energiepreis und Betriebsweise (Tab 5), Zinssatz und Betrachtungszeitraum (Tab 6). Das Panel „Ihre Stellschrauben“ zeigt nur diese Stellschrauben.
+- **Einfach** (Vorgabe beim ersten Öffnen): nur die Eingaben für ein belastbares erstes Ergebnis – Verbrauch, Höchstleistung, Grundlast und Lastgang (Tab 1), Regelzone bzw. eigene VNB-Werte (Tab 2), je Teilanlage Bezeichnung, Typ, Leistung bzw. Fläche, Neigung, Azimut und Investition (Tab 3), Speicher ja/nein, Kapazität, Leistung, Strategien und Investition (Tab 4), Energiepreis und Betriebsweise (Tab 5), Zinssatz und Betrachtungszeitraum (Tab 6). Das Panel „Ihre Stellschrauben“ zeigt nur diese Stellschrauben.
 - **Experte:** alle Eingaben.
 - **Gerechnet wird in beiden Modi mit allen Werten.** Der Modus ändert nur die Anzeige, nie das Ergebnis, und löst keine Neuberechnung aus.
 - Weicht ein ausgeblendeter Expertenwert von seiner Vorgabe ab, zeigt der Tab „N Expertenwerte geändert“ mit den Namen und einem Knopf „anzeigen“, der in den Expertenmodus wechselt. Fehlerhafte Felder bleiben immer sichtbar.
 - Report-Ansicht und Druck zeigen immer alle Parameter.
 - Der Modus steht nur in `state.ui.modus` (`einfach` | `experte`), nicht in den fachlichen Eingaben. Import, Beispielprojekte und „Zurücksetzen“ behalten den gewählten Modus.
 - Die Einstufung steht im Parameter-Modell: Attribut `stufe` je Parameter (`pv_campus_params.js`, Liste `EINFACH`) und je Feld der Teilanlagen (`PVCPV.FELDER`). Abschnitte mit ausschließlich Expertenparametern werden ganz ausgeblendet. Tests in `tests/pvc_modus.test.js`.
+
+## Leistung aus Fläche im PV-Campus Analysator
+
+Früh in der Planung ist meist nur die Fläche bekannt. Je Teilanlage (Tab 3) gibt es deshalb neben **„Leistung: eingeben (kWp)“** den Modus **„aus Fläche ermitteln“**. Das Tool schätzt die installierbare Leistung dann aus Fläche, Neigung und Bauform. Der Rechenweg steht ausklappbar unter der Teilanlage: **Fläche → nutzbare Fläche → Modulfläche → kWp**.
+
+| Bauform | Rechenweg |
+|---|---|
+| Schrägdach, Carport | Module parallel zur Fläche. Bei „Grundfläche / Draufsicht“ gilt: geneigte Fläche = Grundfläche ÷ cos(Neigung). kWp = Fläche × nutzbarer Anteil × Leistungsdichte |
+| Flachdach Süd, Freifläche | aufgeständerte Reihen: Reihenabstand = L·(cos β + sin β / tan α), Belegungsgrad = L ÷ Reihenabstand. kWp = Fläche × nutzbarer Anteil × Belegungsgrad × Leistungsdichte |
+| Flachdach Ost-West | dicht gestellte Doppelreihen mit festem Belegungsgrad (≈ 0,88) |
+| Fassade | Fläche × opaker Anteil × Leistungsdichte |
+
+- Die Vorgaben stehen in `data/pv/flaechen.json`, je Bauform mit Spanne min/typisch/max, Quelle und Stand. Dazu gehören nutzbarer Anteil, Belegungsgrad, Verschattungswinkel, Modultiefe und eine Leistungsdichte von 0,22 kWp/m² Modulfläche.
+- Im einfachen Modus reichen Fläche und Neigung. Nutzbarer Anteil, Leistungsdichte, Verschattungswinkel und Modultiefe sind Expertenfelder: leer bedeutet Vorgabe der Bauform.
+- Im Flächenmodus wird kWp berechnet und nur angezeigt. Investition und Betrieb je kWp folgen der ermittelten Leistung. Ein Wechsel des Modus verliert keine Eingaben: Die zuletzt eingegebene Leistung bleibt erhalten.
+- Im kWp-Modus mit hinterlegter Fläche zeigt das Tool die Belegung in kWp/m². Liegt die Leistung über dem, was nach den Vorgaben auf die Fläche passt, warnt es.
+- Szenarien: Ist „Spanne der Flächenschätzung“ aktiv (Vorgabe), rechnet Worst mit der kleinsten und Best mit der größten Leistung aus den Spannen von nutzbarem Anteil und Leistungsdichte. Ertrag und Rückbau ändern sich mit, Investition und Betrieb ebenfalls, soweit sie je kWp angegeben sind.
+- Übersichtstabelle mit den Spalten Fläche und kWp/m². Der Report zeigt den Rechenweg je Teilanlage und den Hinweis „Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen.“
+- Das Feld `leistungModus` (`kwp` | `flaeche`) kam mit `schemaVersion` 2. Ältere Eingaben werden beim Laden migriert und bleiben im Modus `kwp`. Tests in `tests/pvc_flaeche.test.js`.
 
 ## Tests
 

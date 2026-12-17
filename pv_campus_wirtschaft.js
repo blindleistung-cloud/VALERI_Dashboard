@@ -90,7 +90,13 @@
             sz('netz', 'Netzentgelte', '%', -10, 10, 'Abweichung der Netzentgelte (Arbeits- und Leistungspreis). Bei regionalen Durchschnittswerten eher größer ansetzen.'),
             sz('invest', 'Investition', '%', 15, -10, 'Abweichung der Investitionen (PV und Speicher).'),
             sz('betrieb', 'Betriebskosten', '%', 20, -10, 'Abweichung der Betriebskosten.'),
-            sz('zins', 'Zinssatz', 'Prozentpunkte', 1, -1, 'Abweichung des Zinssatzes.')
+            sz('zins', 'Zinssatz', 'Prozentpunkte', 1, -1, 'Abweichung des Zinssatzes.'),
+            [{
+                id: 'wi_sz_flaeche', group: 'wi.szenarien', label: 'Spanne der Flächenschätzung', type: 'bool', category: 'annahme', default: true, wide: true,
+                relevant: function (s) { return (s.anlagen || []).some(function (a) { return a.aktiv && a.leistungModus === 'flaeche'; }); },
+                source: 'Spannen min/max aus data/pv/flaechen.json (#35)', asOf: STAND,
+                help: 'Nur für Teilanlagen im Modus „aus Fläche ermitteln“: Worst rechnet mit der kleinsten, Best mit der größten Leistung aus der Spanne von nutzbarem Anteil und Leistungsdichte. Ertrag, Rückbau sowie Investition und Betrieb je kWp ändern sich mit; eine als Gesamtbetrag eingegebene Investition bleibt fest.'
+            }]
         ));
     }
 
@@ -277,16 +283,19 @@
         if (name === 'likely') return m;
         var k = name === 'worst' ? '_w' : '_b', g = function (id) { return Number(v['wi_sz_' + id + k]) || 0; };
         var dSt = g('steig') / 100, fE = 1 + g('energie') / 100, fS = 1 + g('spread') / 100;
-        var sk = (skalen && skalen[name]) || {};
+        var sk = (m.skalen && m.skalen[name]) || (skalen && skalen[name]) || {};
+        var fl = (m.flaeche && m.flaeche[name]) || {};                              // Spanne der Flächenschätzung (#35)
         var basisJahr = m.jahr;
+        var inv = m.investEUR + (fl.dInvest || 0), bet = m.betriebEURa + (fl.dBetrieb || 0);
         return Object.assign({}, m, {
             r: m.r + g('zins') / 100,
             energieCt: m.energieCt * fE, erloesNachCt: m.erloesNachCt * fE,
             zeitFaktor: (m.zeitFaktor === undefined ? 1 : m.zeitFaktor) * fS,
             st: { energie: m.st.energie + dSt, netz: m.st.netz + dSt, umlagen: m.st.umlagen + dSt, betrieb: m.st.betrieb - dSt },
-            investEUR: m.investEUR * (1 + g('invest') / 100),
-            betriebEURa: m.betriebEURa * (1 + g('betrieb') / 100),
-            ersatz: m.ersatz.map(function (e) { return { jahr: e.jahr, eur: e.eur * (1 + g('invest') / 100), art: e.art }; }),
+            investEUR: inv * (1 + g('invest') / 100),
+            betriebEURa: bet * (1 + g('betrieb') / 100),
+            ersatz: m.ersatz.map(function (e) { return { jahr: e.jahr, eur: e.eur * (1 + g('invest') / 100) * (e.art === 'wr' && fl.investPV ? fl.investPV / m.investPVEUR : 1), art: e.art }; }),
+            investPVEUR: fl.investPV !== undefined ? fl.investPV : m.investPVEUR, kWp: fl.kWp !== undefined ? fl.kWp : m.kWp, endeEUR: m.endeEUR + (fl.ende || 0),
             netzFaktor: 1 + g('netz') / 100,
             jahr: function (t) { return basisJahr(t, sk); }
         });
@@ -313,6 +322,35 @@
     }
 
     /**
+     * Spanne der Flächenschätzung (#35) für Worst/Best: Leistung der Teilanlagen im
+     * Flächenmodus auf min bzw. max, Investition und Betrieb je kWp mitgeführt.
+     * @returns {null|{worst:{kWp,faktor,dInvest,dBetrieb,ende,investPV}, best:{…}}}
+     */
+    function flaechenSpanne(anlagen, v) {
+        var PV = root.PVCPV;
+        if (!PV || !PV.flaechenSpanne || v.wi_sz_flaeche === false) return null;
+        var fl = anlagen.filter(function (a) { return a.leistungModus === 'flaeche'; });
+        if (!fl.length) return null;
+        var kWp0 = anlagen.reduce(function (t, a) { return t + a.kWp; }, 0), inv0 = investitionPV(anlagen);
+        var out = {};
+        [['worst', 'min'], ['best', 'max']].forEach(function (p) {
+            var d = { kWp: 0, dInvest: 0, dBetrieb: 0 };
+            anlagen.forEach(function (a) {
+                var sp = a.leistungModus === 'flaeche' && PV.flaechenSpanne(a);
+                var k = sp ? sp[p[1]] : a.kWp, dk = k - a.kWp;
+                d.kWp += k;
+                if (a.investModus !== 'gesamt') d.dInvest += dk * a.investEURkWp;
+                d.dBetrieb += dk * a.betriebEURkWpa;
+            });
+            d.faktor = kWp0 > 0 ? d.kWp / kWp0 : 1;
+            d.ende = Number(v.wi_rueckbau) * (d.kWp - kWp0);
+            d.investPV = inv0 + d.dInvest;
+            out[p[0]] = d;
+        });
+        return out;
+    }
+
+    /**
      * Wirtschaftlichkeit aller Varianten mit Szenarien.
      * @param {object} res Ergebnis von PVCMath.computeAll (bilanz, preise, netz, speicher, erzeugung, lastprofil)
      * @param {object} v   Parameterwerte
@@ -330,13 +368,20 @@
         var grenze = M.einspeisegrenzeKW(v, kWp);
 
         // Ertrags-Szenarien: Bilanz Jahr 1 mit skalierter Erzeugung neu rechnen → Verhältnisse
-        var skalen = {};
-        ['worst', 'best'].forEach(function (n) {
-            skalen[n] = ertragSkala(res, v, 1 + (Number(v['wi_sz_ertrag' + (n === 'worst' ? '_w' : '_b')]) || 0) / 100);
-        });
-        if (res.speicher && res.speicher.peakRisiko) skalen.worst = Object.assign({}, skalen.worst, { peakAusfall: true });
+        var flGesamt = flaechenSpanne(akt, v);
+        function skalenFuer(fl) {
+            var sk = {};
+            ['worst', 'best'].forEach(function (n) {
+                sk[n] = ertragSkala(res, v, (1 + (Number(v['wi_sz_ertrag' + (n === 'worst' ? '_w' : '_b')]) || 0) / 100) * (fl ? fl[n].faktor : 1));
+            });
+            if (res.speicher && res.speicher.peakRisiko) sk.worst = Object.assign({}, sk.worst, { peakAusfall: true });
+            return sk;
+        }
+        var skalen = skalenFuer(flGesamt);
 
         function rechne(id, titel, m, extra) {
+            if (m.flaeche === undefined) m.flaeche = flGesamt;
+            if (m.flaeche === flGesamt) m.skalen = skalen; else m.skalen = skalenFuer(m.flaeche);
             var sc = {};
             ['likely', 'worst', 'best'].forEach(function (n) { sc[n] = zahlungsreihe(szenario(m, v, n, skalen)); });
             var L = sc.likely;
@@ -370,9 +415,11 @@
                     phys = physikPV({ verlauf: verlauf, spitzeVorherKW: verlauf[0].spitzeVorher }, lg);
                     if (opt.cache) { opt.cache.wiTeil = opt.cache.wiTeil || {}; opt.cache.wiTeil[cacheK] = { phys: phys, bew: bew }; }
                 }
-                varianten.push(rechne('teil-' + a.id, a.name + ' (' + Math.round(a.kWp) + ' kWp)', modell(Object.assign({}, basis, {
+                var mT = modell(Object.assign({}, basis, {
                     phys: phys, bew: bew, investPV: investitionPV([a]), betriebPV: betriebPV([a]), kWp: a.kWp, speicher: null
-                })), { art: 'teil' }));
+                }));
+                mT.flaeche = flaechenSpanne([a], v) || false;
+                varianten.push(rechne('teil-' + a.id, a.name + ' (' + Math.round(a.kWp) + ' kWp)', mT, { art: 'teil' }));
             });
         }
         var physA = physikPV(res.bilanz, lg);
@@ -397,7 +444,7 @@
         }
         var haupt = v.pr_einspeise_art === 'voll' ? 'voll' : res.speicher ? 'speicher' : 'pv';
         var h = varianten.filter(function (x) { return x.id === haupt; })[0];
-        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto, skalen: skalen };
+        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto, skalen: skalen, flaechenSpanne: flGesamt };
         // Mehrwert des Speichers gegenüber nur PV
         var vp = varianten.filter(function (x) { return x.id === 'pv'; })[0], vs = varianten.filter(function (x) { return x.id === 'speicher'; })[0];
         if (vp && vs) {
@@ -431,6 +478,7 @@
         modell: modell,
         szenario: szenario,
         ertragSkala: ertragSkala,
+        flaechenSpanne: flaechenSpanne,
         speicherErsatz: speicherErsatz,
         physikPV: physikPV,
         auswertung: auswertung

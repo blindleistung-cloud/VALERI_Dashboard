@@ -163,6 +163,12 @@
             out.varianten = 'Untersucht werden ' + nf(akt.length) + ' PV-Teilanlage' + (akt.length > 1 ? 'n' : '') + ' mit zusammen ' + nf(res.erzeugung.kWp) + ' kWp (' +
                 nf(res.erzeugung.spezKWhkWp) + ' kWh/kWp im ersten Jahr)' + (res.speicher ? ' sowie ein Batteriespeicher mit ' + nf(res.speicher.sim.kapazitaetKWh) + ' kWh' : '') +
                 '. Verglichen werden die Varianten ' + (w ? w.varianten.map(function (x) { return '„' + x.titel + '“'; }).join(', ') : '–') + '; Referenz ist der heutige Zustand ohne Anlage.';
+            var ausFlaeche = akt.filter(function (a) { return a.leistungModus === 'flaeche'; });
+            if (ausFlaeche.length) {
+                var kwpF = ausFlaeche.reduce(function (t, a) { return t + a.kWp; }, 0);
+                out.varianten += ' Davon ' + nf(kwpF) + ' kWp (' + nf(ausFlaeche.length) + ' Teilanlage' + (ausFlaeche.length > 1 ? 'n' : '') + ') sind aus der Fläche geschätzt.';
+                out.risiken.push('Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen (' + ausFlaeche.map(function (a) { return a.name; }).join(', ') + ').');
+            }
         } else {
             out.varianten = 'Noch keine aktive PV-Teilanlage angelegt.';
         }
