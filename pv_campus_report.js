@@ -183,6 +183,16 @@
                 out.varianten += ' Für die Erweiterung des Mittelspannungsanschlusses sind ' + eur(na.summe) + ' angesetzt (' + na.grund + ').';
                 if (na.modus === 'auto') out.risiken.push('Die AC-Leistung der PV übersteigt die vereinbarte Anschlussleistung: Netzverträglichkeitsprüfung und Anschlusszusage des Netzbetreibers frühzeitig anfragen; Kosten und Fristen des Netzanschlusses sind unsicher.');
             }
+            // Einordnung Netzanschluss (#34)
+            var ein = res.einordnung;
+            if (ein && ein.groessen.summePEmax > 0) {
+                out.varianten += ' Einordnung Netzanschluss (' + ein.ausgabe.ausgabe + ', NELEV): ' + ein.satz;
+                var nwK = w && w.nachweise && w.nachweise.pv;
+                if (nwK && nwK.noetig) out.varianten += ' Für Nachweise und Einrichtungen sind ' + eur(nwK.summe) + ' angesetzt.';
+                if (ein.klasse.zertifikat) out.risiken.push('Anlagenzertifikat ' + ein.klasse.typ + ' nötig: Zertifizierungsstelle früh einbinden – Bewertung der Planung, EZA-Regler und Konformitätserklärung verlängern die Vorlaufzeit bis zur Inbetriebnahme.');
+                if (!ein.ausgabe.geprueft) out.risiken.push(ein.ausgabe.ausgabe + ' lag nicht als Normtext vor: Schwellen aus der Vorausgabe übernommen – vor der Planung prüfen.');
+                out.risiken.push('Einordnung Netzanschluss: ' + ein.hinweis);
+            }
         } else {
             out.varianten = 'Noch keine aktive PV-Teilanlage angelegt.';
         }
@@ -280,6 +290,8 @@
         }
         var n = K.netzanschluss(anlagen, v);
         if (n.noetig) bloecke.push({ bereich: 'Netzanschluss MS (' + csvZahl(n.kVA, 0) + ' kVA)', r: n.aufstellung });
+        var nw = K.nachweise ? K.nachweise(anlagen, v) : null;
+        if (nw && nw.noetig) bloecke.push({ bereich: 'Nachweise und Einrichtungen (' + nw.einordnung.kurz + ')', r: nw.aufstellung });
         if (!bloecke.length) return null;
         var z = [];
         z.push(csvZeile(['VALERI PV-Campus Analysator – Kostenaufstellung']));

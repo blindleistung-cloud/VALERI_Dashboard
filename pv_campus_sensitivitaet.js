@@ -134,7 +134,7 @@
 
     /** Zielgröße einer Zahlungsreihe. */
     function zielwert(sc, m, ziel) {
-        if (ziel === 'investgrenze') return m.kWp > 0 ? ((sc.investgrenzeEUR / m.brutto) - m.investSpEUR - (m.investNetzEUR || 0)) / m.kWp * 100 : null;
+        if (ziel === 'investgrenze') return m.kWp > 0 ? ((sc.investgrenzeEUR / m.brutto) - m.investSpEUR - (m.investNetzEUR || 0) - (m.investNachweiseEUR || 0)) / m.kWp * 100 : null;
         return sc.kapitalwert;
     }
 

@@ -114,6 +114,27 @@ Statt eines Pauschalwerts je kWp lässt sich die Investition je Teilanlage (Tab 
 - Diagramm „Kosten je kWp nach Positionen“ je Teilanlage mit der Investgrenze als Strich, Tabelle mit Abstand zur Investgrenze; CSV-Export „Kostenaufstellung“ (Tab 6); Quellen im Anhang A des Reports.
 - `schemaVersion` 3 ergänzt `anlagen[].kosten` und `kostenSpeicher` (Überschreibungen); ältere Eingaben werden migriert. Tests in `tests/pvc_kosten.test.js`.
 
+## Einordnung Netzanschluss im PV-Campus Analysator
+
+Tab 3 zeigt unter „Einordnung Netzanschluss und Nachweise“, unter welche Regelung das Vorhaben beim Netzanschluss fällt. Die Leiste oben zeigt dazu den Eckwert „Netzanschluss (NELEV)“. Im einfachen Modus erscheinen nur das Badge und ein Satz. Größen, Leistungsachse, Schwellen mit Ampel, Hebel, Nachweise, Kosten und EEG-Schwellen gehören zum Expertenmodus.
+
+| Größe | Bedeutung | Berechnung |
+|---|---|---|
+| ΣP_E,max (AC) | installierte Wirkleistung aller Einheiten und Speicher am Verknüpfungspunkt | Σ kWp ÷ DC/AC der aktiven Teilanlagen + Entladeleistung des Speichers + „bestehende Erzeugung und Speicher“ (Expertenfeld) |
+| P_AV,E (AC) | vereinbarte Einspeiseleistung | Einspeisegrenze (Tab 1/3), ohne Grenze = ΣP_E,max |
+| kWp (DC) | Modulleistung | maßgeblich nur für die EEG-Schwellen |
+
+- **NELEV:** Ohne Anlagenzertifikat geht es bis ΣP_E,max ≤ 270 kW und Einspeisung ≤ 270 kW (§ 2 Abs. 4 Satz 1). Bei 270 bis 500 kW mit Einspeisung ≤ 270 kW geht es ebenfalls ohne Zertifikat, dann zusätzlich mit Prüfprotokoll für den Entkupplungsschutz (Satz 2). Darüber ist ein Anlagenzertifikat nötig: Typ B bis 950 kW, Typ A darüber. Liegt die Einspeisung unter ΣP_E,max, ist eine P_AV,E-Überwachung erforderlich. Eine Nulleinspeisung ersetzt das Zertifikat oberhalb von 500 kW nicht. Ein Anlagenzertifikat unter Auflage konnte nur bis 31.12.2025 ausgestellt werden.
+- **VDE-AR-N 4110:** Maßgeblich ist das späteste Inbetriebnahmejahr der aktiven Teilanlagen. Bis 2026 gilt die Ausgabe 2023-09, ab 2027 die Ausgabe 2027-01. Der Normtext 2027-01 lag nicht vor: Ihre Schwellen sind aus 2023-09 übernommen, ihre Anforderungen stammen aus der öffentlichen Ankündigung von VDE FNN. Das Tool kennzeichnet diese Ausgabe als ungeprüft. Unter 135 kW gilt die VDE-AR-N 4105.
+- **Hebel:** Das Tool rechnet aus, welche Änderung ohne Anlagenzertifikat auskommt, und zeigt die Wirkung auf Ertrag, Eigenverbrauch, Einspeisung und Abregelung im ersten Jahr (Energiebilanz). Möglich sind:
+  - die Einspeisegrenze auf höchstens 270 kW setzen
+  - das DC/AC-Verhältnis erhöhen
+  - die größte Teilanlage verkleinern
+  - die Entladeleistung des Speichers begrenzen
+- **EEG** (nur zur Information): Steuerbarkeit ab 25 kWp (§ 9, Text beim Abruf nicht erreichbar, als ungeprüft gekennzeichnet), Direktvermarktung ab 100 kWp, Ausschreibung ab 750 kWp (Gebäude) bzw. ab 1 MWp (Freifläche). Bei Nulleinspeisung sind diese Schwellen nicht relevant. Zusätzlich zeigt das Tool den RfG-Typ (A/B/C/D).
+- **Kosten:** `data/kosten/nachweise.json` enthält Annahmen mit min/typ/max: Anlagenzertifikat B bzw. A, Konformitätserklärung, EZA-Regler, P_AV,E-Überwachung und Prüfprotokoll. Je Position steht in `wenn`, welche Einordnung sie verlangt. Die Kosten zählen einmal je Liegenschaft in den Gesamtvarianten, mit und ohne Speicher getrennt eingeordnet. „Automatisch“ setzt sie nur an, wenn eine Kostenaufstellung genutzt wird. Die Investgrenze PV versteht sich ohne sie.
+- **Daten:** Schwellen, Quellen, Stand und Gültigkeitszeiträume stehen in `data/regelwerk/netzanschluss.json`; die Logik in `pv_campus_regelwerk.js` enthält keine fest verdrahteten Grenzwerte. Der Report enthält die Karte, einen Satz zur Einordnung und den Hinweis „Orientierung, keine Rechtsberatung – maßgeblich sind die TAB des Netzbetreibers und die Netzanschlusszusage.“ Die Tests liegen in `tests/pvc_regelwerk.test.js`.
+
 ## Tests
 
 Rechentests laufen ohne Abhängigkeiten mit Node.js:

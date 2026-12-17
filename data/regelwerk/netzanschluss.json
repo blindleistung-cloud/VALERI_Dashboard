@@ -1,0 +1,126 @@
+{
+  "titel": "Einordnung Netzanschluss: NELEV, VDE-AR-N 4110, RfG, EEG",
+  "stand": "2026-12-17",
+  "kategorie": "gesetzlich",
+  "hinweis": "Orientierung, keine Rechtsberatung – maßgeblich sind die TAB des Netzbetreibers und die Netzanschlusszusage.",
+  "groessen": {
+    "summePEmax": "kumulierte installierte Wirkleistung aller Erzeugungseinheiten und Speicher hinter dem Verknüpfungspunkt (AC)",
+    "pAVE": "vereinbarte maximale Einspeiseleistung am Verknüpfungspunkt (AC)",
+    "kWp": "installierte Modulleistung (DC), maßgeblich für die EEG-Schwellen"
+  },
+  "nelev": {
+    "fassung": "NELEV in der Fassung der Zweiten Änderungsverordnung vom 16.05.2024 (BGBl. 2024 I Nr. 158)",
+    "quelle": "§ 2 Abs. 2a, 2b und 4 NELEV, gesetze-im-internet.de (abgerufen 2026-12-17)",
+    "stand": "2026-12-17",
+    "typBabKW": 135,
+    "ohneZertifikat": [
+      {
+        "id": "bis270",
+        "label": "ohne Anlagenzertifikat (bis 270 kW)",
+        "maxInstalliertKW": 270,
+        "maxEinspeisungKW": 270,
+        "nachweise": ["Einheiten- und Komponentenzertifikate aller zertifizierungspflichtigen Einheiten (nach VDE-AR-N 4105, Register ZEREZ)"],
+        "quelle": "§ 2 Abs. 4 Satz 1 NELEV"
+      },
+      {
+        "id": "bis500",
+        "label": "ohne Anlagenzertifikat (270 bis 500 kW, Einspeisung höchstens 270 kW)",
+        "minInstalliertKW": 270,
+        "maxInstalliertKW": 500,
+        "maxEinspeisungKW": 270,
+        "nachweise": [
+          "Einheiten- und Komponentenzertifikate aller zertifizierungspflichtigen Einheiten (Register ZEREZ)",
+          "Prüfprotokoll über die fachgerechte Installation und Inbetriebnahme des Entkupplungsschutzes"
+        ],
+        "quelle": "§ 2 Abs. 4 Satz 2 NELEV (Anschluss in der Mittelspannung oder höher)"
+      }
+    ],
+    "mitZertifikat": {
+      "nachweise": ["Anlagenzertifikat einer akkreditierten Zertifizierungsstelle (DIN EN ISO/IEC 17065)", "Konformitätserklärung nach Inbetriebsetzung"],
+      "quelle": "§ 2 Abs. 2 und 2a NELEV"
+    },
+    "auflage": {
+      "maxKW": 950,
+      "gueltigBis": "2025-12-31",
+      "text": "Anlagenzertifikat unter Auflage (Nachweise binnen 18 Monaten) für Typ B bis 950 kW – durfte nur bis 31.12.2025 ausgestellt werden",
+      "quelle": "§ 2 Abs. 2b NELEV"
+    },
+    "pAVEUeberwachung": {
+      "text": "Ist die vereinbarte Einspeiseleistung kleiner als die installierte Leistung, muss eine Einrichtung die Einspeisung am Verknüpfungspunkt überwachen und begrenzen (P_AV,E-Überwachung).",
+      "quelle": "VDE FNN-Hinweis „P_AV,E-Überwachung bei Anschlüssen am Mittel- und Hochspannungsnetz“; BDEW-Anwendungshilfe zur NELEV-Änderung (21.05.2024)",
+      "stand": "2024-05-21"
+    },
+    "nulleinspeisungHinweis": "Eine Nulleinspeisung ersetzt das Anlagenzertifikat nicht, wenn die installierte Leistung über 500 kW liegt – die NELEV zählt die kumulierte installierte Leistung."
+  },
+  "tar4110": [
+    {
+      "ausgabe": "VDE-AR-N 4110:2023-09",
+      "gueltigAb": "2023-09-01",
+      "gueltigBis": "2026-12-31",
+      "geprueft": true,
+      "quelle": "VDE-AR-N 4110:2023-09, Abschnitt 1 (Anwendungsbereich), 3.1.17, 8.10.4, 11.3.2, 11.4, 11.6; Anwendungsbeginn 2023-09-01; Zurückziehung zum 2027-01-01 laut VDE Verlag",
+      "stand": "2026-12-17",
+      "vollAbKW": 135,
+      "naSchutzVerzichtUnterKW": 270,
+      "zertifikatAUeberKW": 950,
+      "zertifikate": {
+        "A": "Anlagenzertifikat A (volle Bewertung, P_Amax > 950 kW)",
+        "B": "Anlagenzertifikat B (reduzierter Bewertungsumfang, 135 kW bis 950 kW, Abschnitt 11.4.24)"
+      },
+      "einzelnachweis": "Alternativ Einzelnachweisverfahren (Abschnitt 11.6: C1 über 950 kW, C2 von 135 kW bis 950 kW)",
+      "anforderungen": [
+        { "id": "eza_regler", "label": "EZA-Regler (Parkregler) für Wirk- und Blindleistung am Netzanschlusspunkt", "wenn": "zertifikat", "quelle": "3.1.17, 11.3.2" },
+        { "id": "blindleistung", "label": "Blindleistungsbereitstellung nach Vorgabe des Netzbetreibers (z. B. Q(U), cos φ(P))", "wenn": "voll", "quelle": "10.2.2" },
+        { "id": "na_schutz", "label": "übergeordneter Entkupplungsschutz (NA-Schutz) an der Übergabestation", "wenn": "voll", "quelle": "Abschnitt 1, 10.3.3" },
+        { "id": "fernwirk", "label": "Fernwirkanbindung für das Netzsicherheitsmanagement (Wirkleistungsvorgabe)", "wenn": "voll", "quelle": "6.3.2, 10.2.4" },
+        { "id": "speicher_laden", "label": "Speicher: dynamische Netzstützung auch im Ladebetrieb", "wenn": "speicher", "quelle": "8.10.4" }
+      ]
+    },
+    {
+      "ausgabe": "VDE-AR-N 4110:2027-01",
+      "gueltigAb": "2027-01-01",
+      "gueltigBis": null,
+      "geprueft": false,
+      "quelle": "VDE FNN, Veröffentlichung der TAR Mittelspannung (veröffentlicht 04.12.2026, in Kraft 01.01.2027). Normtext lag nicht vor: Schwellen aus der Ausgabe 2023-09 übernommen; vor der Planung gegen den Normtext prüfen.",
+      "stand": "2026-12-17",
+      "vollAbKW": 135,
+      "naSchutzVerzichtUnterKW": 270,
+      "zertifikatAUeberKW": 950,
+      "zertifikate": {
+        "A": "Anlagenzertifikat A (P_Amax > 950 kW; Abgrenzung aus 2023-09 übernommen)",
+        "B": "Anlagenzertifikat B (135 kW bis 950 kW; Abgrenzung aus 2023-09 übernommen)"
+      },
+      "einzelnachweis": "Einzelnachweisverfahren wie bisher anzunehmen – im Normtext prüfen",
+      "anforderungen": [
+        { "id": "eza_regler", "label": "EZA-Regler (Parkregler) mit kontinuierlicher Spannungsregelung (laut Ankündigung verschärft)", "wenn": "zertifikat", "quelle": "VDE FNN, Ankündigung" },
+        { "id": "blindleistung", "label": "Blindleistungsbereitstellung und Spannungsregelung nach Vorgabe des Netzbetreibers", "wenn": "voll", "quelle": "VDE FNN, Ankündigung" },
+        { "id": "na_schutz", "label": "übergeordneter Entkupplungsschutz (laut Ankündigung vereinfachte Schutzanforderungen bis 950 kW, Q-U-Schutz entfällt)", "wenn": "voll", "quelle": "VDE FNN, Ankündigung" },
+        { "id": "fernwirk", "label": "Fernwirkanbindung für das Netzsicherheitsmanagement", "wenn": "voll", "quelle": "wie 2023-09 angenommen" },
+        { "id": "speicher_laden", "label": "Speicher: Netzstützung und Blindleistung auch im Ladebetrieb; netzbildende Eigenschaften erstmals berücksichtigt", "wenn": "speicher", "quelle": "VDE FNN, Ankündigung" }
+      ]
+    }
+  ],
+  "rfg": {
+    "quelle": "VO (EU) 2016/631 (NC RfG) mit den deutschen Schwellenwerten nach BNetzA BK6-16-166; VDE FNN „Leistungsklassen“",
+    "stand": "2026-12-17",
+    "typen": [
+      { "typ": "A", "abKW": 0.8 },
+      { "typ": "B", "abKW": 135 },
+      { "typ": "C", "abKW": 36000 },
+      { "typ": "D", "abKW": 45000 }
+    ],
+    "hinweis": "Typ D auch bei Anschluss ab 110 kV."
+  },
+  "eeg": {
+    "quelle": "EEG 2023, gesetze-im-internet.de (abgerufen 2026-12-17)",
+    "stand": "2026-12-17",
+    "schwellen": [
+      { "id": "direktvermarktung", "kWp": 100, "label": "Direktvermarktung", "text": "Einspeisevergütung nur bis 100 kW; darüber Direktvermarktung (Marktprämie) mit Fernsteuerbarkeit über den Direktvermarkter", "quelle": "§ 21 Abs. 1 Nr. 1 EEG 2023", "geprueft": true },
+      { "id": "steuerbarkeit", "kWp": 25, "label": "Steuerbarkeit", "text": "über 25 kW: Ist-Einspeisung abrufbar und Einspeisung ferngesteuert regelbar (über Smart-Meter-Gateway, solange keins verbaut ist: Übergangsregeln)", "quelle": "§ 9 Abs. 1 und 2 EEG 2023 – Gesetzestext beim Abruf nicht erreichbar, vor Verwendung prüfen", "geprueft": false },
+      { "id": "ausschreibung_dach", "kWp": 750, "segment": "zweites", "label": "Ausschreibung (Gebäude, zweites Segment)", "text": "Gebäude- und Lärmschutzwand-Anlagen über 750 kW nur mit Zuschlag aus der Ausschreibung", "quelle": "§ 22 Abs. 3 Nr. 1a EEG 2023", "geprueft": true },
+      { "id": "ausschreibung_ff", "kWp": 1000, "segment": "erstes", "label": "Ausschreibung (Freifläche, erstes Segment)", "text": "Freiflächenanlagen über 1 MW nur mit Zuschlag aus der Ausschreibung", "quelle": "§ 22 Abs. 3 Nr. 1 EEG 2023", "geprueft": true }
+    ],
+    "nulleinspeisung": "Bei Nulleinspeisung nicht relevant – keine Vergütung."
+  },
+  "spannungsebene": "Mittelspannung"
+}

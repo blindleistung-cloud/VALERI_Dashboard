@@ -8,7 +8,7 @@
  *   - Netzanschluss Mittelspannung einmal je Liegenschaft, falls die Anschlussleistung nicht reicht
  *
  * Werte, Spannen min/typ/max, Größendegression, Quelle und Stand stehen in
- * data/kosten/{pv,speicher,netzanschluss}.json. Je Position lassen sich Menge
+ * data/kosten/{pv,speicher,netzanschluss,nachweise}.json. Je Position lassen sich Menge
  * und Preis überschreiben (leer = abgeleitet bzw. Vorgabe).
  */
 (function (root) {
@@ -258,6 +258,36 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Nachweise und Einrichtungen aus der Einordnung (#34)                  */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Kosten der Nachweise und Einrichtungen, die die Einordnung des Netzanschlusses
+     * verlangt (Anlagenzertifikat, Konformitätserklärung, EZA-Regler, P_AV,E-Überwachung,
+     * Prüfprotokoll), einmal je Liegenschaft. Je Position entscheidet ihr Feld `wenn`.
+     * @param {Array}  anlagen
+     * @param {object} v         Parameterwerte (sp_aktiv steuert, ob der Speicher mitzählt)
+     * @returns {{noetig:boolean, grund:string, modus, einordnung, aufstellung:null|object, summe:number}}
+     */
+    function nachweise(anlagen, v, variante) {
+        var R = root.PVCRegelwerk, modus = v.ko_nachweise || 'auto';
+        var out = { noetig: false, grund: '', modus: modus, einordnung: null, aufstellung: null, summe: 0 };
+        if (modus === 'nein') { out.grund = 'nicht angesetzt (Einstellung)'; return out; }
+        if (modus === 'auto' && !nutztAufstellung(anlagen, v)) { out.grund = 'keine Kostenaufstellung genutzt – Pauschalwerte enthalten die Nachweise nicht'; return out; }
+        var E = R ? R.einordnung(anlagen, v) : null;
+        var D = daten('nachweise');
+        if (!E || !D) { out.grund = 'Regelwerks- oder Kostendaten nicht geladen'; return out; }
+        out.einordnung = E;
+        var pos = D.positionen.filter(function (p) { return E.flags[p.wenn]; });
+        if (!pos.length) { out.grund = 'die Einordnung verlangt keine kostenpflichtigen Nachweise (' + E.kurz + ')'; return out; }
+        out.grund = E.kurz + (E.flags.pave ? ', Einspeisung begrenzt' : '');
+        out.noetig = true;
+        out.aufstellung = aufstellung(Object.assign({}, D, { positionen: pos }), { typ: 'nachweise', mengen: {} }, null, variante);
+        out.summe = out.aufstellung.summe;
+        return out;
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Wirtschaftlichkeit: Spannen, Wechselrichter-Ersatz                    */
     /* ------------------------------------------------------------------ */
 
@@ -265,16 +295,17 @@
      * Spanne der Kostenaufstellungen für Worst/Best: je Aufstellung die Spanne der Summe
      * (unabhängige Positionen, siehe spanneSumme), über die Aufstellungen addiert.
      * @param {Array} anlagen   aktive Teilanlagen der Variante
-     * @param {object} opt      { speicher: Aufstellung | {K, L, ov} | null, netz: Aufstellung | null }
-     * @returns {null|{typ, worst, best, pv, speicher, netz}} Summen der abgedeckten Positionen (Likely = typ)
+     * @param {object} opt      { speicher: Aufstellung | {K, L, ov} | null, netz: Aufstellung | null, nachweise: Aufstellung | null }
+     * @returns {null|{typ, worst, best, pv, speicher, netz, nachweise}} Summen der abgedeckten Positionen (Likely = typ)
      */
     function kostenSpanne(anlagen, opt) {
         opt = opt || {};
-        var s = { typ: 0, worst: 0, best: 0, pv: 0, speicher: 0, netz: 0 };
+        var s = { typ: 0, worst: 0, best: 0, pv: 0, speicher: 0, netz: 0, nachweise: 0 };
         function add(r, art) { if (!r) return; s.typ += r.summe; s.worst += r.spanneSumme.max; s.best += r.spanneSumme.min; s[art] += r.summe; }
         (anlagen || []).forEach(function (a) { if (a.investModus === 'aufstellung') add(pv(a), 'pv'); });
         if (opt.speicher) add(opt.speicher.positionen ? opt.speicher : speicher(opt.speicher.K, opt.speicher.L, opt.speicher.ov), 'speicher');
         if (opt.netz) add(opt.netz, 'netz');
+        if (opt.nachweise) add(opt.nachweise, 'nachweise');
         return s.typ > 0 ? s : null;
     }
 
@@ -356,7 +387,7 @@
     /** Alle Quellen der Kostendaten (für den Report-Anhang). */
     function quellen() {
         var out = [];
-        [['pv', 'PV-Teilanlage'], ['speicher', 'Batteriespeicher'], ['netzanschluss', 'Netzanschluss Mittelspannung']].forEach(function (x) {
+        [['pv', 'PV-Teilanlage'], ['speicher', 'Batteriespeicher'], ['netzanschluss', 'Netzanschluss Mittelspannung'], ['nachweise', 'Nachweise und Einrichtungen (NELEV, VDE-AR-N 4110)']].forEach(function (x) {
             var D = daten(x[0]);
             if (!D) return;
             D.positionen.forEach(function (p) { out.push({ bereich: x[1], label: p.label, einheit: p.einheit, quelle: p.quelle, stand: p.stand }); });
@@ -379,6 +410,7 @@
         referenzPV: referenzPV,
         speicher: speicher,
         netzanschluss: netzanschluss,
+        nachweise: nachweise,
         nutztAufstellung: nutztAufstellung,
         kostenSpanne: kostenSpanne,
         wrErsatz: wrErsatz,

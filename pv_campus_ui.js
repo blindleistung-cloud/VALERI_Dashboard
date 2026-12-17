@@ -1488,6 +1488,145 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /* ====================================================================== */
+/* Tab 3 – Einordnung Netzanschluss und Nachweise (#34)                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams;
+    if (!U || !P || typeof document === 'undefined') return;
+    var fmt = U.fmt, esc = U.esc;
+    // Kategoriale Slots 1 und 2 der validierten Dunkelpalette; Form (Kreis/Raute) und Beschriftung tragen die Identität mit
+    var FARBE = { summe: '#338ced', pave: '#e76624' };
+    var AMPEL = { gruen: 'unter der Schwelle', gelb: 'knapp unter der Schwelle', rot: 'überschritten', grau: 'nicht relevant' };
+
+    function mwh(x) { return (x >= 0 ? '+' : '−') + fmt(Math.abs(x) / 1000, 1) + ' MWh/a'; }
+
+    /** Leistungsachse: Schwellen 135/270/500/950 kW und Marker für ΣP_E,max und P_AV,E (SVG, mit Tooltips). */
+    function achseSVG(E) {
+        var g = E.groessen, N = E.ausgabe;
+        var D = root.PVCRegelwerk.daten();
+        var marken = [{ kw: D.nelev.typBabKW, text: 'VDE-AR-N 4110 voll' }];
+        D.nelev.ohneZertifikat.forEach(function (r, i) {
+            marken.push({ kw: r.maxInstalliertKW, text: i === 0 ? 'bis hier ohne Prüfprotokoll' : 'darüber Anlagenzertifikat' });
+        });
+        marken.push({ kw: N.zertifikatAUeberKW, text: 'darüber Zertifikat A' });
+        var max = Math.max(N.zertifikatAUeberKW * 1.12, g.summePEmax * 1.1);
+        var W = 720, L = 16, R = 16, Y = 58, H = 112;
+        function x(kw) { return L + (W - L - R) * Math.min(kw, max) / max; }
+        var out = '<svg class="pvc-ne-achse" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Leistungsachse mit Schwellen und den Werten der Konfiguration">';
+        // Zone „ohne Anlagenzertifikat“ (bis 500 kW) dezent hinterlegt
+        var z = D.nelev.ohneZertifikat[D.nelev.ohneZertifikat.length - 1].maxInstalliertKW;
+        out += '<rect x="' + x(0) + '" y="' + (Y - 6) + '" width="' + (x(z) - x(0)) + '" height="12" rx="4" class="zone"><title>Bereich ohne Anlagenzertifikat (ΣP_E,max ≤ ' + fmt(z) + ' kW, Einspeisung ≤ ' + fmt(D.nelev.ohneZertifikat[0].maxEinspeisungKW) + ' kW)</title></rect>';
+        out += '<line x1="' + x(0) + '" x2="' + (W - R) + '" y1="' + Y + '" y2="' + Y + '" class="achse"/>';
+        marken.forEach(function (m) {
+            out += '<g class="schwelle"><title>' + esc(fmt(m.kw) + ' kW: ' + m.text) + '</title><line x1="' + x(m.kw) + '" x2="' + x(m.kw) + '" y1="' + (Y - 14) + '" y2="' + (Y + 14) + '"/>' +
+                '<text x="' + x(m.kw) + '" y="' + (Y + 30) + '" text-anchor="middle">' + fmt(m.kw) + '</text></g>';
+        });
+        out += '<text x="' + (W - R) + '" y="' + (Y + 46) + '" text-anchor="end" class="einheit">kW AC</text>';
+        var gleich = Math.abs(g.summePEmax - g.pAVE) < 0.5;
+        function marker(kw, art, oben) {
+            var cx = x(kw), cy = Y, f = FARBE[art];
+            var name = art === 'summe' ? (gleich ? 'ΣP_E,max = P_AV,E' : 'ΣP_E,max') : 'P_AV,E';
+            var form = art === 'summe' ? '<circle cx="' + cx + '" cy="' + cy + '" r="6" fill="' + f + '"/>'
+                : '<rect x="' + (cx - 5.5) + '" y="' + (cy - 5.5) + '" width="11" height="11" transform="rotate(45 ' + cx + ' ' + cy + ')" fill="' + f + '"/>';
+            var ty = oben ? cy - 18 : cy + 46, anker = cx < 90 ? 'start' : cx > W - 90 ? 'end' : 'middle';
+            return '<g class="marker"><title>' + esc(name + ': ' + fmt(kw) + ' kW' + (art === 'summe' ? ' installiert (AC)' : ' vereinbarte Einspeisung')) + '</title>' +
+                '<circle cx="' + cx + '" cy="' + cy + '" r="14" class="treffer"/>' + form +
+                '<text x="' + cx + '" y="' + ty + '" text-anchor="' + anker + '">' + esc(name + ' ' + fmt(kw) + ' kW') + '</text></g>';
+        }
+        if (!gleich) out += marker(g.pAVE, 'pave', false);
+        out += marker(g.summePEmax, 'summe', true);
+        return out + '</svg>';
+    }
+
+    function legendeHTML(E) {
+        var g = E.groessen;
+        if (Math.abs(g.summePEmax - g.pAVE) < 0.5) return '<p class="pvc-chart-caption">Ohne Einspeisegrenze ist P_AV,E = ΣP_E,max. Hinterlegt: Bereich ohne Anlagenzertifikat.</p>';
+        return '<p class="pvc-chart-caption pvc-ne-legende"><span><i class="kreis" style="background:' + FARBE.summe + '"></i>ΣP_E,max installiert (AC)</span>' +
+            '<span><i class="raute" style="background:' + FARBE.pave + '"></i>P_AV,E vereinbarte Einspeisung</span><span>Hinterlegt: Bereich ohne Anlagenzertifikat</span></p>';
+    }
+
+    function liste(eintraege) {
+        return '<ul class="pvc-ne-liste">' + eintraege.map(function (n) { return '<li>' + esc(n.label) + (n.quelle ? ' <span class="pvc-muted">(' + esc(n.quelle) + ')</span>' : '') + '</li>'; }).join('') + '</ul>';
+    }
+
+    function schwellenTabelle(liste) {
+        return '<table class="comparison-table pvc-netz-table pvc-ne-schwellen"><thead><tr><th>Schwelle</th><th>Wert</th><th>Abstand</th><th>Folge</th></tr></thead><tbody>' +
+            liste.map(function (x) {
+                var abst = x.nichtRelevant ? '–' : x.ueber ? 'überschritten um ' + fmt(Math.abs(x.abstand)) + ' ' + x.einheit : 'noch ' + fmt(Math.max(0, Math.floor(x.abstand))) + ' ' + x.einheit;
+                return '<tr><td><span class="pvc-ampel ' + x.ampel + '" title="' + esc(AMPEL[x.ampel]) + '" aria-label="' + esc(AMPEL[x.ampel]) + '"></span>' + esc(x.label) + '</td>' +
+                    '<td class="num">' + fmt(x.wert) + ' ' + esc(x.einheit) + '</td><td class="num">' + esc(abst) + '</td><td>' + esc(x.folge) + ' <span class="pvc-muted">(' + esc(x.quelle) + ')</span></td></tr>';
+            }).join('') + '</tbody></table>';
+    }
+
+    function hebelHTML(E) {
+        if (!E.hebel || !E.hebel.length) return '';
+        return '<h5>Hebel, um ohne Anlagenzertifikat auszukommen</h5><ul class="pvc-ne-liste">' + E.hebel.map(function (h) {
+            var w = h.wirkung;
+            var wt = w ? ' – Wirkung im ersten Jahr: Ertrag ' + mwh(w.ertragKWh) + ', Eigenverbrauch ' + mwh(w.eigenverbrauchKWh) + ', Einspeisung ' + mwh(w.einspeisungKWh) + ', Abregelung ' + mwh(w.abregelungKWh) : '';
+            return '<li' + (h.machbar ? '' : ' class="pvc-muted"') + '>' + esc(h.text) + esc(wt) + '</li>';
+        }).join('') + '</ul><p class="pvc-muted">Wirkung aus der Energiebilanz mit dem aktiven Lastprofil; eine Teilanlage zu verkleinern senkt auch die Investition.</p>';
+    }
+
+    function kostenHTML(state, v) {
+        var K = root.PVCKosten;
+        if (!K || !K.nachweise) return '';
+        var nPV = K.nachweise(state.anlagen, Object.assign({}, v, { sp_aktiv: false }));
+        var nSp = v.sp_aktiv ? K.nachweise(state.anlagen, v) : null;
+        function block(n, titel) {
+            if (!n.noetig) return '<p class="pvc-muted">' + esc(titel) + ': nicht angesetzt – ' + esc(n.grund) + '.</p>';
+            return '<p><b>' + esc(titel) + ': ' + fmt(n.summe) + ' €</b> <span class="pvc-muted">(Spanne ' + fmt(n.aufstellung.spanneSumme.min) + '–' + fmt(n.aufstellung.spanneSumme.max) + ' €, ' + esc(n.grund) + ')</span></p>' +
+                U.kostenTabelle(n.aufstellung, '');
+        }
+        var gleich = nSp && nSp.noetig === nPV.noetig && Math.abs(nSp.summe - nPV.summe) < 0.5;
+        return '<h5>Kosten der Nachweise und Einrichtungen (Annahme)</h5>' +
+            block(nPV, nSp && !gleich ? 'Varianten nur PV' : 'In den Gesamtvarianten') + (nSp && !gleich ? block(nSp, 'Varianten mit Speicher') : '') +
+            '<p class="pvc-muted">Einmal je Liegenschaft, in den Varianten aller Teilanlagen; nicht in den Einzelvarianten der Teilanlagen.</p>';
+    }
+
+    function render(state, results) {
+        var box = U.el('pvc-ne-karte');
+        if (!box) return;
+        var E = results && results.einordnung;
+        if (!E || !(E.groessen.summePEmax > 0)) {
+            box.innerHTML = '<p class="pvc-muted">' + (E ? 'Noch keine aktive Teilanlage – die Einordnung folgt aus der installierten Leistung.' : 'Regelwerksdaten nicht geladen.') + '</p>';
+            return;
+        }
+        var v = P.getValues(state), g = E.groessen, k = E.klasse;
+        var cls = k.zertifikat ? 'rot' : E.naechste && E.naechste.ampel === 'gelb' ? 'gelb' : 'gruen';
+        var offen = {};
+        Array.prototype.forEach.call(box.querySelectorAll('details[data-ne]'), function (d) { offen[d.getAttribute('data-ne')] = d.open; });
+        function det(id, titel, inhalt, standardOffen) {
+            var o = offen[id] === undefined ? standardOffen : offen[id];
+            return '<details class="pvc-rechenweg pvc-report-open pvc-experte" data-ne="' + id + '"' + (o ? ' open' : '') + '><summary>' + esc(titel) + '</summary>' + inhalt + '</details>';
+        }
+        var html = '<div class="pvc-ne-kopf"><span class="pvc-ne-badge ' + cls + '">' + esc(k.zertifikat ? 'Anlagenzertifikat ' + k.typ + ' erforderlich' : 'NELEV: ' + E.kurz) + '</span>' +
+            '<span class="pvc-ne-satz">' + esc(E.erlaeuterung) + '</span></div>';
+        html += E.hinweise.filter(function (h) { return h.art === 'warn'; }).map(function (h) { return '<div class="pvc-note warn">' + esc(h.text) + '</div>'; }).join('');
+        // Größen: AC für NELEV und TAR, DC für das EEG
+        var groessen = '<div class="pvc-kpis pvc-ne-kpis">' +
+            '<div class="pvc-kpi"><div class="k-label">ΣP_E,max (AC)</div><div class="k-value">' + fmt(g.summePEmax) + ' <small>kW</small></div><div class="k-sub">PV ' + fmt(g.pvAC) + (g.speicherKW ? ' + Speicher ' + fmt(g.speicherKW) : '') + (g.bestandKW ? ' + Bestand ' + fmt(g.bestandKW) : '') + ' kW</div></div>' +
+            '<div class="pvc-kpi"><div class="k-label">P_AV,E (AC)</div><div class="k-value">' + fmt(g.pAVE) + ' <small>kW</small></div><div class="k-sub">' + (g.nulleinspeisung ? 'Nulleinspeisung' : g.begrenzt ? 'Einspeisegrenze' : 'ohne Grenze = ΣP_E,max') + '</div></div>' +
+            '<div class="pvc-kpi"><div class="k-label">Modulleistung (DC)</div><div class="k-value">' + fmt(g.kWp, 1) + ' <small>kWp</small></div><div class="k-sub">maßgeblich für das EEG</div></div>' +
+            '<div class="pvc-kpi"><div class="k-label">Regelwerk</div><div class="k-value pvc-ne-klein">' + esc(E.ausgabe.ausgabe.replace('VDE-AR-N ', '')) + '</div><div class="k-sub">Inbetriebnahme ' + g.ibnJahr + ', RfG-Typ ' + esc(E.rfg || '–') + '</div></div></div>' +
+            '<p class="pvc-muted">NELEV und VDE-AR-N 4110 rechnen mit der Wirkleistung der Einheiten (AC, hier Wechselrichter = kWp ÷ DC/AC) – Speicher und weitere Erzeuger am selben Verknüpfungspunkt zählen mit. Das EEG rechnet mit der Modulleistung (DC).</p>';
+        html += det('groessen', 'Größen und Leistungsachse', groessen + '<div class="pvc-ne-achse-box">' + achseSVG(E) + '</div>' + legendeHTML(E), true);
+        html += det('schwellen', 'Schwellen mit Abstand (Ampel)', schwellenTabelle(E.schwellen.filter(function (x) { return x.art === 'netz'; })) + hebelHTML(E), true);
+        html += det('nachweise', 'Nachweise und technische Einrichtungen', '<h5>Nachweise</h5>' + liste(E.nachweise) +
+            (E.einrichtungen.length ? '<h5>Technische Einrichtungen nach ' + esc(E.ausgabe.ausgabe) + '</h5>' + liste(E.einrichtungen) : '<p class="pvc-muted">Unter ' + fmt(E.ausgabe.vollAbKW) + ' kW gelten die Anforderungen der VDE-AR-N 4105.</p>') +
+            (k.zertifikat && E.ausgabe.einzelnachweis ? '<p class="pvc-muted">' + esc(E.ausgabe.einzelnachweis) + '.</p>' : '') +
+            E.hinweise.filter(function (h) { return h.art === 'info'; }).map(function (h) { return '<div class="pvc-note">' + esc(h.text) + '</div>'; }).join('') + kostenHTML(state, v), !!k.zertifikat);
+        var eeg = E.eeg.nichtRelevant ? '<p class="pvc-note">' + esc(E.eeg.nichtRelevant) + '</p>' : '';
+        html += det('eeg', 'EEG-Schwellen (nur zur Information, DC)', eeg + (E.eeg.schwellen.length ? schwellenTabelle(E.eeg.schwellen) : '<p class="pvc-muted">Keine aktive Teilanlage.</p>'), false);
+        html += '<p class="pvc-ne-haftung">' + esc(E.hinweis) + ' Regelwerksstand ' + esc(E.stand) + ' (' + esc(E.ausgabe.ausgabe) + (E.ausgabe.geprueft ? '' : ', ungeprüft') + ').</p>';
+        box.className = 'pvc-ne-karte ampel-' + cls;
+        box.innerHTML = html;
+    }
+
+    U.renderers.push(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
 /* Tab 3 – Ertrag der Teilanlagen (#12)                                    */
 /* ====================================================================== */
 (function (root) {
@@ -3110,8 +3249,9 @@
         var wert = hatZahl ? esc(fmt(x.wert, x.nachkomma)) + (x.einheit ? ' <small>' + esc(x.einheit) + '</small>' : '')
             : x.text ? esc(x.text) : '–';
         var klasse = 'pvc-rs-kachel' + (leuchtet ? ' leuchtet' : '') + (!hatZahl && !x.text ? ' fehlt' : '') +
-            (x.vorzeichen && hatZahl ? (x.wert >= 0 ? ' pos' : ' neg') : '');
-        return '<div class="' + klasse + '" data-eckwert="' + esc(x.id) + '" title="' + esc(x.label + (x.zusatz ? ': ' + x.zusatz : '')) + '">' +
+            (x.vorzeichen && hatZahl ? (x.wert >= 0 ? ' pos' : ' neg') : '') +
+            (x.ampel ? ' ampel-' + x.ampel : '') + (!hatZahl && x.text && x.text.length > 12 ? ' lang' : '');
+        return '<div class="' + klasse + '" data-eckwert="' + esc(x.id) + '" title="' + esc(x.titel || (x.label + (x.zusatz ? ': ' + x.zusatz : ''))) + '">' +
             '<span class="pvc-rs-label">' + esc(x.label) + '</span>' +
             '<span class="pvc-rs-zahl">' + wert + '</span>' +
             '<span class="pvc-rs-zusatz">' + (x.zusatz ? esc(x.zusatz) : '&nbsp;') + '</span>' +

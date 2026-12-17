@@ -268,7 +268,8 @@
      * @param {object} a { v, phys, ohne, tarif, umlagen, bew (PVCPreise.bewertung), energieCt? (Bezugswert, sonst bew.energieWertCt),
      *                     investPV, betriebPV, kWp, speicher (kosten|null),
      *                     anlagen? (Teilanlagen: Wechselrichter-Ersatz je Kostenaufstellung, #33),
-     *                     investNetz? (Netzanschluss MS, #33), kostenSpanne? (PVCKosten.kostenSpanne) }
+     *                     investNetz? (Netzanschluss MS, #33), investNachweise? (Nachweise und Einrichtungen, #34),
+     *                     kostenSpanne? (PVCKosten.kostenSpanne) }
      */
     function modell(a) {
         var v = a.v, T = Math.round(Number(v.wi_laufzeit)) || 25;
@@ -281,8 +282,8 @@
             var wrJ = Math.round(Number(v.wi_wr_jahr));
             if (wrJ > 0 && wrJ < T && Number(v.wi_wr_ersatz) > 0) ersatz.push({ jahr: wrJ, eur: a.investPV * Number(v.wi_wr_ersatz) / 100, art: 'wr' });
         }
-        var investNetz = a.investNetz || 0;
-        var invest = a.investPV + investNetz, betrieb = a.betriebPV, rwSp = 0;
+        var investNetz = a.investNetz || 0, investNw = a.investNachweise || 0;
+        var invest = a.investPV + investNetz + investNw, betrieb = a.betriebPV, rwSp = 0;
         if (a.speicher) {
             var se = speicherErsatz(a.speicher, T);
             invest += a.speicher.investEUR; betrieb += a.speicher.betriebEURa;
@@ -297,7 +298,7 @@
             brutto: root.PVCPreise ? root.PVCPreise.bruttoFaktor(v) : 1,
             investEUR: invest, investPVEUR: a.investPV, betriebEURa: betrieb, ersatz: ersatz, endeEUR: ende, kWp: a.kWp,
             investSpEUR: a.speicher ? a.speicher.investEUR : 0, betriebSpEURa: a.speicher ? a.speicher.betriebEURa : 0, restwertSpEUR: rwSp,
-            investNetzEUR: investNetz, restwertWrEUR: rwWr, kostenSpanne: a.kostenSpanne || null,
+            investNetzEUR: investNetz, investNachweiseEUR: investNw, restwertWrEUR: rwWr, kostenSpanne: a.kostenSpanne || null,
             kostenPos: a.anlagen && K ? K.grossePositionen(a.anlagen, 3) : []
         };
     }
@@ -396,9 +397,15 @@
         var Ko = root.PVCKosten;
         var netz = Ko ? Ko.netzanschluss(akt, v) : null;
         var investNetz = netz && netz.noetig ? netz.summe : 0;
+        // Nachweise und Einrichtungen aus der Einordnung (#34): ohne Speicher für PV/Volleinspeisung, mit Speicher für die Speichervarianten
+        var nwPV = Ko && Ko.nachweise ? Ko.nachweise(akt, Object.assign({}, v, { sp_aktiv: false })) : null;
+        var nwSp = Ko && Ko.nachweise && v.sp_aktiv ? Ko.nachweise(akt, v) : null;
+        function nwSumme(nw) { return nw && nw.noetig ? nw.summe : 0; }
         var spAuf = res.speicher && res.speicher.kosten ? res.speicher.kosten.aufstellung : null;
         function spanneFuer(anl, mitNetz, mitSp) {
-            return Ko ? Ko.kostenSpanne(anl, { netz: mitNetz && netz && netz.noetig ? netz.aufstellung : null, speicher: mitSp ? spAuf : null }) : null;
+            var nw = mitNetz ? (mitSp ? nwSp : nwPV) : null;
+            return Ko ? Ko.kostenSpanne(anl, { netz: mitNetz && netz && netz.noetig ? netz.aufstellung : null, speicher: mitSp ? spAuf : null,
+                nachweise: nw && nw.noetig ? nw.aufstellung : null }) : null;
         }
         var grenze = M.einspeisegrenzeKW(v, kWp);
 
@@ -461,11 +468,11 @@
         var physA = physikPV(res.bilanz, lg);
         varianten.push(rechne('pv', akt.length > 1 ? 'Alle Teilanlagen' : 'PV', modell(Object.assign({}, basis, {
             phys: physA, bew: res.preise.pv, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: null,
-            anlagen: akt, investNetz: investNetz, kostenSpanne: spanneFuer(akt, true, false)
+            anlagen: akt, investNetz: investNetz, investNachweise: nwSumme(nwPV), kostenSpanne: spanneFuer(akt, true, false)
         })), { art: 'pv' }));
         varianten.push(rechne('voll', (akt.length > 1 ? 'Alle Teilanlagen' : 'PV') + ' – Volleinspeisung', modell(Object.assign({}, basis, {
             phys: physikVoll(res.bilanz, lg, res.preise.voll.einspeisungKWh), bew: res.preise.voll, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: null,
-            anlagen: akt, investNetz: investNetz, kostenSpanne: spanneFuer(akt, true, false)
+            anlagen: akt, investNetz: investNetz, investNachweise: nwSumme(nwPV), kostenSpanne: spanneFuer(akt, true, false)
         })), { art: 'voll' }));
         if (res.speicher && res.preise.speicher && res.speicher.verlauf) {
             // Bezugswert des Eigenverbrauchs; die Verschiebung durch den Speicher kommt als Zeitwert je Stützjahr dazu (#38)
@@ -474,17 +481,17 @@
             if (op && op.verlauf) {
                 varianten.push(rechne('speicher-ev', pvName + ' + Speicher (Eigenverbrauch)', modell(Object.assign({}, basis, {
                     phys: physikSpeicher(op, lg, physA), bew: res.preise.speicher, energieCt: refCt, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: res.speicher.kosten,
-                    anlagen: akt, investNetz: investNetz, kostenSpanne: spanneFuer(akt, true, true)
+                    anlagen: akt, investNetz: investNetz, investNachweise: nwSumme(nwSp), kostenSpanne: spanneFuer(akt, true, true)
                 })), { art: 'speicher' }));
             }
             varianten.push(rechne('speicher', pvName + ' + Speicher' + (op ? ' (Preisoptimierung)' : ''), modell(Object.assign({}, basis, {
                 phys: physikSpeicher(res.speicher, lg, physA), bew: res.preise.speicher, energieCt: refCt, investPV: invPV, betriebPV: betPV, kWp: kWp, speicher: res.speicher.kosten,
-                anlagen: akt, investNetz: investNetz, kostenSpanne: spanneFuer(akt, true, true)
+                anlagen: akt, investNetz: investNetz, investNachweise: nwSumme(nwSp), kostenSpanne: spanneFuer(akt, true, true)
             })), { art: 'speicher' }));
         }
         var haupt = v.pr_einspeise_art === 'voll' ? 'voll' : res.speicher ? 'speicher' : 'pv';
         var h = varianten.filter(function (x) { return x.id === haupt; })[0];
-        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto, skalen: skalen, flaechenSpanne: flGesamt, netzanschluss: netz };
+        var out = { varianten: varianten, haupt: h, zins: zinssatz(v), laufzeit: h.modell.T, brutto: h.modell.brutto, skalen: skalen, flaechenSpanne: flGesamt, netzanschluss: netz, nachweise: { pv: nwPV, speicher: nwSp } };
         // Mehrwert des Speichers gegenüber nur PV
         var vp = varianten.filter(function (x) { return x.id === 'pv'; })[0], vs = varianten.filter(function (x) { return x.id === 'speicher'; })[0];
         if (vp && vs) {

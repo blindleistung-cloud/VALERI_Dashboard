@@ -208,13 +208,16 @@ test('#33 Wirtschaftlichkeit mit Aufstellung: Investition, Netzanschluss nur in 
     assert.ok(n.noetig && n.summe > 0, 'AC-Leistung > Anschlussleistung');
     const mPV = vari(r, 'pv').modell, mT1 = vari(r, 'teil-a1').modell, mT2 = vari(r, 'teil-a2').modell;
     near(mPV.investPVEUR, K.summePV(a1) + A.investition(a2), 1e-6);
-    near(mPV.investEUR, mPV.investPVEUR + n.summe, 1e-6, 'Netzanschluss in der Gesamtvariante');
+    const nw = K.nachweise(s.anlagen, Object.assign({}, v, { sp_aktiv: false }));
+    assert.ok(nw.noetig && nw.einordnung.klasse.typ === 'A', 'über 950 kW: Anlagenzertifikat A (#34)');
+    near(mPV.investNachweiseEUR, nw.summe, 1e-6);
+    near(mPV.investEUR, mPV.investPVEUR + n.summe + nw.summe, 1e-6, 'Netzanschluss und Nachweise in der Gesamtvariante');
     assert.strictEqual(mT1.investNetzEUR, 0, 'nicht in der Einzelvariante');
     near(mT1.investEUR, K.summePV(a1), 1e-6);
     assert.strictEqual(mT2.kostenSpanne, null, 'pauschale Teilanlage ohne Spanne');
     // Worst/Best: Spanne der Aufstellungen statt pauschaler Abweichung, Rest pauschal
     const ks = mPV.kostenSpanne;
-    near(ks.typ, K.summePV(a1) + n.summe, 1e-6);
+    near(ks.typ, K.summePV(a1) + n.summe + nw.summe, 1e-6);
     const gw = Number(v.wi_sz_invest_w) / 100, gb = Number(v.wi_sz_invest_b) / 100;
     near(W.szenario(mPV, v, 'worst').investEUR, (mPV.investEUR - ks.typ) * (1 + gw) + ks.worst, 1e-6);
     near(W.szenario(mPV, v, 'best').investEUR, (mPV.investEUR - ks.typ) * (1 + gb) + ks.best, 1e-6);
@@ -224,9 +227,9 @@ test('#33 Wirtschaftlichkeit mit Aufstellung: Investition, Netzanschluss nur in 
     // abgeschaltet: pauschale Abweichung auf alles
     const v2 = Object.assign({}, v, { wi_sz_kosten: false });
     near(W.szenario(mPV, v2, 'worst').investEUR, mPV.investEUR * (1 + gw), 1e-6);
-    // Investgrenze PV ohne Netzanschluss (der bleibt fest)
+    // Investgrenze PV ohne Netzanschluss und Nachweise (die bleiben fest)
     const vp = vari(r, 'pv');
-    near(vp.investgrenzePVEUR, sc.likely.investgrenzeEUR / mPV.brutto - n.summe, 1e-6);
+    near(vp.investgrenzePVEUR, sc.likely.investgrenzeEUR / mPV.brutto - n.summe - nw.summe, 1e-6);
     // Wechselrichter-Ersatz der Aufstellung in der Zahlungsreihe
     const L = Number(v.wi_wr_jahr), T = mPV.T, wr = K.pv(a1).wechselrichterEUR;
     const e1 = mPV.ersatz.filter(e => e.jahr === L)[0];

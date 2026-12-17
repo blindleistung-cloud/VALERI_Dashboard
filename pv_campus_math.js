@@ -534,6 +534,21 @@
         if (root.PVCSensitivitaet && out.wirtschaft) {
             out.sensitivitaet = root.PVCSensitivitaet.auswertung(out, v, { cache: context && context.cache });
         }
+        // Einordnung Netzanschluss (#34): NELEV, VDE-AR-N 4110, Nachweise, Schwellen und Hebel
+        if (root.PVCRegelwerk) {
+            out.einordnung = root.PVCRegelwerk.einordnung(state.anlagen, v);
+            if (out.einordnung && out.einordnung.klasse.zertifikat) {
+                var cacheR = context && context.cache;
+                var rkey = JSON.stringify([ekey || null, prof.ok && (prof === (cacheR && cacheR.lg) ? cacheR.lgKey : (cacheR && cacheR.synthKey)),
+                    v.lg_einspeisegrenze, v.erz_einspeise_modus, v.erz_einspeise_prozent, v.sp_aktiv, v.sp_entladeleistung, v.ne_bestand_kw]);
+                if (cacheR && cacheR.hebelKey === rkey) out.einordnung.hebel = cacheR.hebel;
+                else {
+                    out.einordnung.hebel = root.PVCRegelwerk.hebel(out.einordnung, { anlagen: state.anlagen, v: v, prof: prof.ok ? prof : null,
+                        erzeugung: out.erzeugung, basis: out.bilanz || null });
+                    if (cacheR) { cacheR.hebelKey = rkey; cacheR.hebel = out.einordnung.hebel; }
+                }
+            } else if (out.einordnung) out.einordnung.hebel = [];
+        }
         // 2.500-h-Grenze je Variante (#23): Benutzungsdauer, Tarif, Abstand zur Grenze, Wert der nächsten kW/kWh
         if (out.netz) {
             var N2 = root.PVCNetz, var23 = [{ key: 'ohne', titel: 'ohne PV und Speicher', netzbezugKWh: out.liegenschaft.verbrauchKWh, hoechstleistungKW: out.liegenschaft.peakKW }];
@@ -589,6 +604,7 @@
             { id: 'variante', label: 'Hauptvariante', wert: null, text: variante, einheit: '', nachkomma: 0,
                 zusatz: h && h.titel && h.titel !== variante ? h.titel : null },
             { id: 'kwp', label: 'PV-Leistung', wert: zahl(e.kWp), einheit: 'kWp', nachkomma: 1 },
+            nelevEckwert(r.einordnung),
             { id: 'ertrag', label: 'PV-Ertrag', wert: zahl(e.ertragKWh) === null ? null : e.ertragKWh / 1000, einheit: 'MWh/a', nachkomma: 1 },
             { id: 'ev', label: 'Eigenverbrauch', wert: zahl(b.eigenverbrauchsquote) === null ? null : b.eigenverbrauchsquote * 100, einheit: '%', nachkomma: 1 },
             { id: 'bd', label: 'Benutzungsdauer', wert: bd, einheit: 'h', nachkomma: 0,
@@ -600,6 +616,19 @@
             { id: 'amort', label: 'Amortisation dyn.', wert: amort, einheit: 'a', nachkomma: 1,
                 text: lik && amort === null ? 'keine' : undefined, zusatz: lik && amort === null && T ? 'nicht innerhalb von ' + T + ' Jahren' : null }
         ];
+    }
+
+    /** Eckwert der Einordnung Netzanschluss (#34): Textwert mit Ampel, ΣP_E,max als Zusatz. */
+    function nelevEckwert(E) {
+        var x = { id: 'nelev', label: 'Netzanschluss (NELEV)', wert: null, text: undefined, einheit: '', nachkomma: 0, zusatz: null, ampel: null };
+        if (!E || !(E.groessen.summePEmax > 0)) return x;
+        var k = E.klasse;
+        x.text = k.zertifikat ? 'Zertifikat ' + k.typ : k.id === 'unter' ? 'VDE 4105' : 'ohne Zertifikat';
+        x.ampel = k.zertifikat ? 'rot' : E.naechste && E.naechste.ampel === 'gelb' ? 'gelb' : 'gruen';
+        x.zusatz = 'ΣP_E,max ' + Math.round(E.groessen.summePEmax).toLocaleString('de-DE') + ' kW AC' +
+            (E.groessen.begrenzt ? ', Einspeisung ' + Math.round(E.groessen.pAVE).toLocaleString('de-DE') + ' kW' : '');
+        x.titel = E.satz;
+        return x;
     }
 
     /** Was die Leiste für einen Eckwert anzeigt – Zahl in angezeigter Genauigkeit, sonst Text oder null. */
