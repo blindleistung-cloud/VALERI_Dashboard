@@ -200,7 +200,7 @@ test('#37 Seite: Glossar im Speicher-Tab und im Report-Anhang, Tagesauswahl, Skr
     const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
     for (const t of ['Bemessungshilfe Peak Shaving – unabhängig vom eingestellten Speicher', 'Peak Shaving ist ausgeschaltet – Ihr Speicher senkt die Jahreshöchstleistung nicht',
         'Netzbezug begrenzen auf', 'Benötigter Speicher', 'Ihr Speicher (eingestellt)', 'Bemessener Speicher', 'Annahmen der Bemessungshilfe', 'PV je Teilanlage als eigene Linie',
-        'Wetter des typischen Jahres (PVGIS, ', 'Stundenwerte, daher Treppenform']) assert.ok(ui.includes(t), t);
+        'Wetter des typischen Jahres (PVGIS, ', 'als Stufe darüber gezeichnet (z. B. 11:00–12:00)', 'der Ladezustand gilt für den Zeitpunkt']) assert.ok(ui.includes(t), t);
 });
 
 /* #41 – volle Breite, typischer Tag je Quartal (Median) */
@@ -284,6 +284,28 @@ test('#37 Beispieltag: Ausrichtung sichtbar – Ost-Anlage vormittags, West-Anla
     const tag = ui.slice(ui.indexOf('function tagChart('), ui.indexOf('function tagChart(') + 9000);
     assert.ok(!/ot\.scales\.y\.stacked = true/.test(tag) && !/stack: 'pv'/.test(tag), 'PV im Beispieltag nicht gestapelt');
     assert.ok(tag.includes("label: 'PV gesamt'"), 'Summe als eigene Fläche');
+});
+
+test('#37 Typischer Tag: PV als Mittelwert je Stunde mit Schwerpunkt, Werte als Stufe über ihr Intervall', () => {
+    const tag24 = f => Array.from({ length: 24 }, (_, h) => f(h));
+    near(S.schwerpunktStunde(tag24(h => h === 11 ? 4 : 0)), 11.5, 1e-12, 'Stunde 11 = 11:00–12:00, Mitte 11:30');
+    near(S.schwerpunktStunde(tag24(h => h === 10 || h === 11 ? 2 : 0)), 11, 1e-12);
+    near(S.schwerpunktStunde(Array.from({ length: 96 }, (_, q) => q === 44 ? 1 : 0)), 11.125, 1e-12, 'Viertelstunden: 11:00–11:15');
+    assert.strictEqual(S.schwerpunktStunde(tag24(() => 0)), null);
+    // Mittelwert statt Median: eine einzelne Wetterspitze verschiebt den Median-Tag, den Mittelwert nur anteilig
+    const pv = new Float64Array(8760);
+    for (let d = 0; d < 5; d++) for (let h = 9; h < 16; h++) pv[d * 24 + h] = 10 - Math.abs(h - 12);
+    pv[1 * 24 + 10] = 30; pv[2 * 24 + 10] = 30; pv[3 * 24 + 10] = 30;   // drei sonnige Vormittage
+    const t = S.typischerTag({ tage: [0, 1, 2, 3, 4], schrittH: 1, stunden: { pv }, mittelStunden: { pv } });
+    near(t.stunden.pv[10], 30, 1e-12, 'Median übernimmt die Spitze');
+    near(t.mittelStunden.pv[10], (2 * 8 + 3 * 30) / 5, 1e-12, 'Mittelwert gewichtet');
+    near(t.mittelStunden.pv[12], 10, 1e-12);
+    assert.strictEqual(t.mittelStunden.pv.length, 24);
+    // Seite: Stufe „before“ (Wert i gilt von Punkt i bis i+1), Achse bis 24:00, PV-Mittel, Schwerpunkt im Label, Tooltip mit Zeitspanne
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    const tag = ui.slice(ui.indexOf('function tagChart('), ui.indexOf('function tagChart(') + 12000);
+    for (const t2 of ["var stufe = 'before'", "lab.push('24:00')", 'mittelStunden: pvM', "'Schwerpunkt ' + uhrDez(spk)", "lab[i] + '–' + lab[i + 1]", 'zeitpunkt: true']) assert.ok(tag.includes(t2), t2);
+    assert.ok(!/stepped: true/.test(tag), 'alle Intervallreihen mit derselben Stufe');
 });
 
 test('#41 Seite: volle Breite, Beispieltag eigenständig mit Quartalsauswahl, Tabellen im Scroll-Rahmen', () => {

@@ -1139,6 +1139,16 @@
         return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
     }
 
+    /**
+     * Schwerpunkt eines Tagesgangs in Stunden (MEZ): Werte je Stunde gelten für [h, h+1),
+     * gewichtet mit der Intervallmitte h + 0,5. null bei leerem Tagesgang.
+     */
+    function schwerpunktStunde(werte) {
+        var s = 0, sw = 0, n = werte.length, dt = 24 / n;
+        for (var i = 0; i < n; i++) { var x = werte[i] || 0; s += x; sw += x * (i + 0.5) * dt; }
+        return s > 0 ? sw / s : null;
+    }
+
     /** Quantil p (0–1) einer Zahlenliste, linear zwischen den Rangwerten (wie Excel QUANTIL.INKL). */
     function quantil(werte, p) {
         var n = werte.length;
@@ -1153,13 +1163,25 @@
      * für jede Reihe getrennt. Reihen unter `verteilung` (Ladezustand) bekommen statt
      * des Medians Mittelwert und Quartile: Der Ladezustand ist oft zweigeteilt (an vielen
      * Tagen leer, an anderen voll), sein Median klebt dann am Mindest-Ladezustand.
+     * Reihen unter `mittelStunden` (PV) bekommen den Mittelwert je Stunde: Er ist glatt, enthält
+     * keine zufälligen Wetterzacken einzelner Stunden und ergibt × Tage die Erzeugung des Quartals.
      * @param {object} a { tage: [Tagesindex], schritte: { name: Reihe je Schritt }, schrittH,
-     *                     stunden: { name: Reihe je Stunde (8.760) }, verteilung: { name: Reihe je Schritt } }
+     *                     stunden: { name: Reihe je Stunde (8.760) }, verteilung: { name: Reihe je Schritt },
+     *                     mittelStunden: { name: Reihe je Stunde (8.760) } }
      * @returns {{ tage: number, schritte: { name: number[] }, stunden: { name: number[24] },
-     *             verteilung: { name: { mittel: number[], p25: number[], p75: number[] } } }}
+     *             verteilung: { name: { mittel: number[], p25: number[], p75: number[] } }, mittelStunden: { name: number[24] } }}
      */
     function typischerTag(a) {
-        var spD = Math.round(24 / a.schrittH), tage = a.tage, out = { tage: tage.length, schritte: {}, stunden: {}, verteilung: {} }, buf = new Array(tage.length);
+        var spD = Math.round(24 / a.schrittH), tage = a.tage, out = { tage: tage.length, schritte: {}, stunden: {}, verteilung: {}, mittelStunden: {} }, buf = new Array(tage.length);
+        Object.keys(a.mittelStunden || {}).forEach(function (k) {
+            var r = a.mittelStunden[k], z = [];
+            for (var h = 0; h < 24; h++) {
+                var sum = 0;
+                for (var t = 0; t < tage.length; t++) sum += r[(tage[t] * 24 + h) % r.length] || 0;
+                z.push(tage.length ? sum / tage.length : null);
+            }
+            out.mittelStunden[k] = z;
+        });
         Object.keys(a.verteilung || {}).forEach(function (k) {
             var r = a.verteilung[k], z = { mittel: [], p25: [], p75: [] };
             for (var q = 0; q < spD; q++) {
@@ -1489,6 +1511,7 @@
         QUARTALE: QUARTALE,
         quartalsTage: quartalsTage,
         median: median,
+        schwerpunktStunde: schwerpunktStunde,
         quantil: quantil,
         typischerTag: typischerTag,
         kapazitaetText: kapazitaetText,
