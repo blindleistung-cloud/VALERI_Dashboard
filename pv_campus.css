@@ -59,11 +59,10 @@
 .pvc-experten-zeigen:hover { background: rgba(250, 204, 21, 0.15); }
 
 /* ---------- Rechenstand-Leiste (#31): Ergebnis-Cockpit, mitlaufend über den Tabs ---------- */
-.pvc-rs-anker { height: 0; }
 .pvc-rechenstand {
     position: sticky; top: 0; z-index: 30;
-    display: flex; flex-direction: column; gap: 0.55rem;
-    margin: 0.75rem 0; padding: 0.7rem 1rem 0.8rem; border-radius: 12px;
+    display: flex; flex-direction: column; gap: 0.45rem;
+    margin: 0.75rem 0; padding: 0.55rem 0.9rem 0.65rem; border-radius: 12px;
     background: rgba(15, 23, 42, 0.94); border: 1px solid var(--glass-border);
     border-left: 5px solid var(--success); backdrop-filter: blur(8px);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
@@ -92,19 +91,19 @@
 .pvc-rs-knopf.aktiv { border-color: var(--warning); color: var(--warning); }
 .pvc-rs-knopf:disabled { opacity: 0.5; cursor: default; }
 
-.pvc-rs-werte { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.5rem; }
+.pvc-rs-werte { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.4rem; }
 .pvc-rs-kachel {
     min-width: 0; display: flex; flex-direction: column; gap: 0.1rem;
-    padding: 0.45rem 0.7rem; border-radius: 8px;
+    padding: 0.35rem 0.6rem; border-radius: 8px;
     background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08);
 }
-.pvc-rs-label { font-size: 0.78rem; color: var(--text-muted); line-height: 1.25; }
-.pvc-rs-zahl { font-size: 1.35rem; font-weight: 700; color: var(--text-main, #f8fafc); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pvc-rs-label { font-size: 0.75rem; color: var(--text-muted); line-height: 1.25; }
+.pvc-rs-zahl { font-size: 1.2rem; font-weight: 700; color: var(--text-main, #f8fafc); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pvc-rs-zahl small { font-size: 0.78rem; font-weight: 500; color: var(--text-muted); }
 .pvc-rs-kachel.fehlt .pvc-rs-zahl { color: var(--text-muted); }
 .pvc-rs-kachel.pos .pvc-rs-zahl { color: var(--success); }
 .pvc-rs-kachel.neg .pvc-rs-zahl { color: #f87171; }
-.pvc-rs-zusatz { font-size: 0.74rem; color: var(--text-muted); line-height: 1.25; }
+.pvc-rs-zusatz { font-size: 0.72rem; color: var(--text-muted); line-height: 1.25; }
 .pvc-rs-delta { align-self: flex-start; margin-top: auto; font-size: 0.8rem; font-weight: 600; padding: 0 0.35rem; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pvc-rs-delta.auf { color: var(--success); background: rgba(74, 222, 128, 0.14); }
 .pvc-rs-delta.ab { color: #f87171; background: rgba(248, 113, 113, 0.14); }
@@ -117,25 +116,11 @@
 }
 @media (prefers-reduced-motion: reduce) { .pvc-rs-kachel.leuchtet { animation: none; background: rgba(250, 204, 21, 0.18); } }
 
-/* kompakt, sobald die Leiste beim Scrollen oben klebt: eine Zeile, waagerecht scrollbar */
-.pvc-rechenstand.kompakt { flex-direction: row; align-items: center; gap: 0.7rem; padding: 0.35rem 0.8rem; border-radius: 0 0 10px 10px; }
-.pvc-rechenstand.kompakt .pvc-rs-kopf { flex-wrap: nowrap; flex: none; }
-.pvc-rechenstand.kompakt .pvc-rs-bezug { display: none; }
-.pvc-rechenstand.kompakt .pvc-rs-knopf { margin-left: 0; padding: 0.15rem 0.5rem; }
-.pvc-rechenstand.kompakt .pvc-rs-werte { display: flex; flex-wrap: nowrap; overflow-x: auto; flex: 1 1 auto; gap: 0.35rem; scrollbar-width: thin; }
-.pvc-rechenstand.kompakt .pvc-rs-kachel { flex: none; min-width: 0; flex-direction: row; align-items: baseline; gap: 0.35rem; padding: 0.15rem 0.5rem; }
-.pvc-rechenstand.kompakt .pvc-rs-label { font-size: 0.72rem; white-space: nowrap; }
-.pvc-rechenstand.kompakt .pvc-rs-zahl { font-size: 0.95rem; }
-.pvc-rechenstand.kompakt .pvc-rs-zusatz { display: none; }
-.pvc-rechenstand.kompakt .pvc-rs-delta { align-self: auto; font-size: 0.72rem; }
-.pvc-rechenstand.kompakt .pvc-rs-delta.ruhig { display: none; }
-.pvc-rechenstand.kompakt .pvc-rs-sprung { white-space: nowrap; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }
-
+/* schmale Bildschirme: Kacheln in einer waagerecht scrollbaren Zeile, damit die Leiste nicht den halben Bildschirm belegt */
 @media (max-width: 700px) {
-    .pvc-rs-werte { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
-    .pvc-rs-zahl { font-size: 1.1rem; }
-    .pvc-rechenstand.kompakt { flex-direction: column; align-items: stretch; gap: 0.25rem; }
-    .pvc-rechenstand.kompakt .pvc-rs-kopf { flex-wrap: wrap; }
+    .pvc-rs-werte { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+    .pvc-rs-kachel { flex: none; width: 8.5rem; }
+    .pvc-rs-zahl { font-size: 1.05rem; }
 }
 
 /* ---------- Report-Ansicht ---------- */
@@ -159,7 +144,7 @@ body.report-mode .pvc-placeholder { color: #555; border-color: #ccc; }
 body.report-mode .pvc-report-only { display: block; }
 
 @media print {
-    .pvc-actions, .tabs-nav, .pvc-back, .pvc-status, .pvc-rechenstand, .pvc-rs-anker, .pvc-experten-hinweis { display: none !important; }
+    .pvc-actions, .tabs-nav, .pvc-back, .pvc-status, .pvc-rechenstand, .pvc-experten-hinweis { display: none !important; }
     .tab-content { display: block !important; page-break-inside: auto; }
     .pvc-report-only { display: block; }
     canvas { max-width: 100% !important; }

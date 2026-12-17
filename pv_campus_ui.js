@@ -2949,13 +2949,6 @@
             var nav = U.el('pvc-tabs');
             if (nav && nav.scrollIntoView) nav.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
-        // Beim Scrollen einzeilig: der Anker liegt direkt über der Leiste; ist er aus dem Bild, klebt die Leiste oben.
-        var anker = U.el('pvc-rs-anker');
-        if (anker && typeof root.IntersectionObserver === 'function') {
-            new root.IntersectionObserver(function (e) {
-                box.classList.toggle('kompakt', !e[0].isIntersecting);
-            }).observe(anker);
-        }
     }
 
     U.renderers.push(function (state, results) { einrichten(); render(state, results); });
