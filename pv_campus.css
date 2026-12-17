@@ -103,6 +103,10 @@
 .pvc-rs-kachel.fehlt .pvc-rs-zahl { color: var(--text-muted); }
 .pvc-rs-kachel.pos .pvc-rs-zahl { color: var(--success); }
 .pvc-rs-kachel.neg .pvc-rs-zahl { color: #f87171; }
+.pvc-rs-kachel.lang .pvc-rs-zahl { font-size: 1rem; white-space: normal; }
+.pvc-rs-kachel.ampel-gruen .pvc-rs-zahl { color: var(--success); }
+.pvc-rs-kachel.ampel-gelb .pvc-rs-zahl { color: var(--warning); }
+.pvc-rs-kachel.ampel-rot .pvc-rs-zahl { color: #f87171; }
 .pvc-rs-zusatz { font-size: 0.72rem; color: var(--text-muted); line-height: 1.25; }
 .pvc-rs-delta { align-self: flex-start; margin-top: auto; font-size: 0.8rem; font-weight: 600; padding: 0 0.35rem; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pvc-rs-delta.auf { color: var(--success); background: rgba(74, 222, 128, 0.14); }
@@ -449,3 +453,46 @@ body.report-mode .pvc-pos { color: #0a7a2f; }
 body.report-mode .pvc-neg { color: #b91c1c; }
 .pvc-kosten-tabelle .pvc-kosten-input { padding: 0.2rem 0.35rem; }
 body.report-mode .pvc-kosten-tabelle .pvc-kosten-quelle { max-width: none; }
+
+/* ---------- Einordnung Netzanschluss und Nachweise (#34) ---------- */
+.pvc-ne-karte { margin: 0.5rem 0 0.75rem; padding: 0.75rem 1rem; border-radius: 10px; border-left: 5px solid var(--success); background: rgba(255, 255, 255, 0.04); }
+.pvc-ne-karte.ampel-gelb { border-left-color: var(--warning); }
+.pvc-ne-karte.ampel-rot { border-left-color: #f87171; }
+.pvc-ne-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.8rem; }
+.pvc-ne-badge { font-weight: 700; font-size: 0.9rem; padding: 0.15rem 0.6rem; border-radius: 999px; max-width: 100%; }
+.pvc-ne-badge.gruen { color: var(--success); background: rgba(74, 222, 128, 0.14); border: 1px solid rgba(74, 222, 128, 0.45); }
+.pvc-ne-badge.gelb { color: var(--warning); background: rgba(250, 204, 21, 0.12); border: 1px solid rgba(250, 204, 21, 0.45); }
+.pvc-ne-badge.rot { color: #fca5a5; background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.5); }
+.pvc-ne-badge.gruen::before { content: '✓ '; }
+.pvc-ne-badge.gelb::before { content: '! '; }
+.pvc-ne-badge.rot::before { content: '⚠ '; }
+.pvc-ne-satz { font-size: 0.92rem; }
+.pvc-ne-karte h5 { margin: 0.8rem 0 0.3rem; font-size: 0.9rem; }
+.pvc-ne-liste { margin: 0.2rem 0 0.5rem 1.2rem; padding: 0; font-size: 0.88rem; }
+.pvc-ne-liste li { margin: 0.15rem 0; }
+.pvc-ne-kpis .k-value.pvc-ne-klein { font-size: 1.05rem; }
+.pvc-ne-achse-box { margin: 0.4rem 0 0; overflow-x: auto; }
+.pvc-ne-achse { width: 100%; min-width: 560px; max-width: 760px; height: auto; display: block; font-size: 12px; }
+.pvc-ne-achse .achse { stroke: rgba(148, 163, 184, 0.6); stroke-width: 1; }
+.pvc-ne-achse .zone { fill: rgba(74, 222, 128, 0.12); }
+.pvc-ne-achse .schwelle line { stroke: rgba(226, 232, 240, 0.55); stroke-width: 1; stroke-dasharray: 3 3; }
+.pvc-ne-achse text { fill: var(--text-muted, #94a3b8); }
+.pvc-ne-achse .marker text { fill: var(--text-main, #f8fafc); font-weight: 600; }
+.pvc-ne-achse .marker circle:not(.treffer), .pvc-ne-achse .marker rect { stroke: #0f172a; stroke-width: 2; }
+.pvc-ne-achse .treffer { fill: transparent; }
+.pvc-ne-legende { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+.pvc-ne-legende i { display: inline-block; width: 10px; height: 10px; margin-right: 0.35rem; vertical-align: -1px; }
+.pvc-ne-legende i.kreis { border-radius: 50%; }
+.pvc-ne-legende i.raute { transform: rotate(45deg) scale(0.85); }
+.pvc-ampel { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; margin-right: 0.4rem; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.35); }
+.pvc-ampel.gruen { background: var(--success); }
+.pvc-ampel.gelb { background: var(--warning); }
+.pvc-ampel.rot { background: #f87171; }
+.pvc-ampel.grau { background: #64748b; }
+.pvc-ne-haftung { margin: 0.6rem 0 0; font-size: 0.8rem; color: var(--text-muted); font-style: italic; }
+body.report-mode .pvc-ne-karte { background: #fff; border: 1px solid #ccc; border-left-width: 5px; color: #000; }
+body.report-mode .pvc-ne-badge { color: #000 !important; background: #eee !important; border-color: #999 !important; }
+body.report-mode .pvc-ne-achse text, body.report-mode .pvc-ne-achse .marker text { fill: #000; }
+body.report-mode .pvc-ne-achse .schwelle line, body.report-mode .pvc-ne-achse .achse { stroke: #555; }
+body.report-mode .pvc-ne-achse .marker circle:not(.treffer), body.report-mode .pvc-ne-achse .marker rect { stroke: #fff; }
+body.report-mode .pvc-ne-haftung { color: #000; }

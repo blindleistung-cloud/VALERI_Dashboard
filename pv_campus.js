@@ -463,7 +463,7 @@
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index', 'pv/flaechen', 'kosten/pv', 'kosten/speicher', 'kosten/netzanschluss'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index', 'pv/flaechen', 'kosten/pv', 'kosten/speicher', 'kosten/netzanschluss', 'kosten/nachweise', 'regelwerk/netzanschluss'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /**

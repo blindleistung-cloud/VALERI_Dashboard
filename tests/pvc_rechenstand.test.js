@@ -57,7 +57,7 @@ test('Eckwerte: Änderung zählt erst in der angezeigten Genauigkeit; fehlende W
     assert.strictEqual(v.kw.geaendert, false);
     assert.strictEqual(v.ev.geaendert, true);
     const leer = M.eckwerte({});
-    assert.deepStrictEqual(Array.from(leer, x => x.id), ['variante', 'kwp', 'ertrag', 'ev', 'bd', 'ne', 'kw', 'grenze', 'amort']);
+    assert.deepStrictEqual(Array.from(leer, x => x.id), ['variante', 'kwp', 'nelev', 'ertrag', 'ev', 'bd', 'ne', 'kw', 'grenze', 'amort']);
     assert.ok(leer.every(x => x.wert === null && !x.text));
 });
 
