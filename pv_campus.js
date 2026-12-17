@@ -149,9 +149,26 @@
     var pendingListeners = [];
     function onPending(fn) { pendingListeners.push(fn); }
 
-    /** Rechenstand: laufende Nummer, Zeitpunkt und Dauer der letzten Berechnung. */
-    var rechenstand = { nr: 0, zeit: null, dauerMs: null, ausstehend: false };
+    /**
+     * Rechenstand: laufende Nummer, Zeitpunkt und Dauer der letzten Berechnung,
+     * ihre Eckwerte und die der vorherigen Berechnung (#31).
+     */
+    var rechenstand = { nr: 0, zeit: null, dauerMs: null, ausstehend: false, eckwerte: null, vorher: null };
     function getRechenstand() { return rechenstand; }
+
+    /**
+     * Vergleichsstand der Rechenstand-Leiste (#31): gemerkte Eckwerte, auf die sich
+     * die Änderungen beziehen, bis der Vergleich gelöst wird. Bewusst nur im
+     * Speicher – er gilt bis zum Neuladen der Seite und gehört nicht ins Projekt.
+     */
+    var vergleichsstand = null;
+    function getVergleichsstand() { return vergleichsstand; }
+    function merkeVergleich() {
+        if (!rechenstand.eckwerte) return null;
+        vergleichsstand = { eckwerte: rechenstand.eckwerte, zeit: rechenstand.zeit, nr: rechenstand.nr };
+        return vergleichsstand;
+    }
+    function loeseVergleich() { vergleichsstand = null; }
 
     var RECALC_VERZOEGERUNG_MS = 120;
     var recalcTimer = null;
@@ -174,7 +191,8 @@
             showStatus('Berechnung fehlgeschlagen: ' + e.message, 'error');
             results = {};
         }
-        rechenstand = { nr: rechenstand.nr + 1, zeit: new Date(), dauerMs: Date.now() - t0, ausstehend: false };
+        var ew = root.PVCMath && root.PVCMath.eckwerte ? root.PVCMath.eckwerte(results) : null;
+        rechenstand = { nr: rechenstand.nr + 1, zeit: new Date(), dauerMs: Date.now() - t0, ausstehend: false, eckwerte: ew, vorher: rechenstand.eckwerte };
         for (var i = 0; i < listeners.length; i++) {
             try { listeners[i](state, results); } catch (e) { console.error(e); }
         }
@@ -434,6 +452,9 @@
         onUpdate: onUpdate,
         onPending: onPending,
         getRechenstand: getRechenstand,
+        getVergleichsstand: getVergleichsstand,
+        merkeVergleich: merkeVergleich,
+        loeseVergleich: loeseVergleich,
         RECALC_VERZOEGERUNG_MS: RECALC_VERZOEGERUNG_MS,
         recalculate: recalculate,
         scheduleRecalculate: scheduleRecalculate,

@@ -65,10 +65,17 @@
             </details>
         </section>
 
-        <div class="pvc-rechenstand pvc-no-report" id="pvc-rechenstand" role="status" aria-live="polite"
-             title="Jede Eingabe wird sofort übernommen; rund 0,1 s nach der letzten Änderung rechnet das Modell alle Tabs neu. Die Diagramme skalieren ihre Achsen automatisch – bei gleichmäßigen Änderungen (z. B. mehr kWp) bleibt das Bild ähnlich, nur die Achsenwerte ändern sich. Die Eckwerte hier zeigen die Änderung gegenüber der vorherigen Berechnung.">
-            <span class="pvc-rs-status" id="pvc-rs-status">Rechnet …</span>
-            <span class="pvc-rs-werte" id="pvc-rs-werte"></span>
+        <div class="pvc-rs-anker pvc-no-report" id="pvc-rs-anker" aria-hidden="true"></div>
+        <div class="pvc-rechenstand pvc-no-report" id="pvc-rechenstand"
+             title="Rechenstand-Leiste: Jede Eingabe wird sofort übernommen; rund 0,1 s nach der letzten Änderung rechnet das Modell alle Tabs neu. Die Diagramme skalieren ihre Achsen automatisch – bei gleichmäßigen Änderungen (z. B. mehr kWp) bleibt das Bild ähnlich, nur die Achsenwerte ändern sich. Die Kacheln zeigen die wichtigsten Ergebnisse und ihre Änderung gegenüber der vorherigen Berechnung oder einem gemerkten Vergleichsstand.">
+            <div class="pvc-rs-kopf">
+                <span class="pvc-rs-status" id="pvc-rs-status" role="status" aria-live="polite">⟳ rechnet …</span>
+                <span class="pvc-rs-luecken" id="pvc-rs-luecken"></span>
+                <span class="pvc-rs-bezug" id="pvc-rs-bezug"></span>
+                <button type="button" class="pvc-rs-knopf" id="pvc-rs-vergleich" disabled
+                        title="Aktuellen Stand merken: Danach beziehen sich die Änderungen auf diesen Stand, so dass sich die Wirkung mehrerer Eingaben aufsummiert.">📌 Als Vergleich merken</button>
+            </div>
+            <div class="pvc-rs-werte" id="pvc-rs-werte"></div>
         </div>
 
         <section class="glass-card full-width">
