@@ -13,7 +13,7 @@
     'use strict';
 
     var STORAGE_KEY = 'valeri_pvc_inputs';
-    var SCHEMA_VERSION = 2;
+    var SCHEMA_VERSION = 3;
     var APP_ID = 'VALERI PV-Campus Analysator';
     var TABS = ['tab-liegenschaft', 'tab-netz', 'tab-erzeugung', 'tab-speicher', 'tab-preise', 'tab-ergebnisse', 'tab-sensitivitaet'];
 
@@ -41,6 +41,7 @@
             anlagen: beispielAnlagen(), // Teilanlagen (#11)
             lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
             szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
+            kostenSpeicher: {},  // Kostenaufstellung Speicher (#33): posId → { menge, preis } (nur Abweichungen)
             ui: { activeTab: TABS[0], modus: 'einfach' }   // modus: Sichtbarkeit der Eingaben (#32), kein Einfluss auf das Ergebnis
         };
     }
@@ -61,6 +62,7 @@
         out.anlagen = Array.isArray(s.anlagen) ? s.anlagen.filter(isPlainObject) : [];
         if (root.PVCPV) out.anlagen = out.anlagen.map(root.PVCPV.normalizeAnlage);
         out.lastgang = isPlainObject(s.lastgang) ? s.lastgang : null;
+        out.kostenSpeicher = root.PVCKosten ? root.PVCKosten.normalizeOverrides(s.kostenSpeicher, 'speicher') : (isPlainObject(s.kostenSpeicher) ? s.kostenSpeicher : {});
         out.szenarien = isPlainObject(s.szenarien) ? s.szenarien : d.szenarien;
         if (!isPlainObject(out.szenarien.worst)) out.szenarien.worst = {};
         if (!isPlainObject(out.szenarien.best)) out.szenarien.best = {};
@@ -79,6 +81,12 @@
         // 1 → 2 (#35): Teilanlagen erhalten den Leistungsmodus; bisherige Anlagen bleiben bei „kWp eingeben“.
         1: function (s) {
             if (Array.isArray(s.anlagen)) s.anlagen.forEach(function (a) { if (isPlainObject(a) && !a.leistungModus) a.leistungModus = 'kwp'; });
+            return s;
+        },
+        // 2 → 3 (#33): Kostenaufstellung – Überschreibungen je Teilanlage und für den Speicher, anfangs leer.
+        2: function (s) {
+            if (Array.isArray(s.anlagen)) s.anlagen.forEach(function (a) { if (isPlainObject(a) && !isPlainObject(a.kosten)) a.kosten = {}; });
+            if (!isPlainObject(s.kostenSpeicher)) s.kostenSpeicher = {};
             return s;
         }
     };
@@ -399,6 +407,24 @@
         return res;
     }
 
+    /** Kostenaufstellung (#33): Menge oder Preis einer Position einer Teilanlage überschreiben (leer = Vorgabe). */
+    function updateAnlageKosten(id, posId, feld, raw) {
+        var i = findeAnlage(id);
+        if (i < 0) return { ok: false, error: 'Teilanlage nicht gefunden' };
+        var res = root.PVCPV.setKosten(state.anlagen[i], posId, feld, raw);
+        if (res.ok) anlagenGeaendert(false);
+        return res;
+    }
+
+    /** Kostenaufstellung des Speichers (#33): Menge oder Preis einer Position überschreiben. */
+    function updateKostenSpeicher(posId, feld, raw) {
+        if (!root.PVCKosten) return { ok: false, error: 'Kostenmodul fehlt' };
+        state.kostenSpeicher = state.kostenSpeicher || {};
+        var res = root.PVCKosten.setOverride(state.kostenSpeicher, posId, feld, raw);
+        if (res.ok) { save(); scheduleRecalculate(); }
+        return res;
+    }
+
     /** Baut die Eingabefelder neu auf (nach Import/Reset). */
     function renderAll() {
         if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
@@ -437,7 +463,7 @@
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index', 'pv/flaechen'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index', 'pv/flaechen', 'kosten/pv', 'kosten/speicher', 'kosten/netzanschluss'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /**
@@ -530,7 +556,9 @@
         duplicateAnlage: duplicateAnlage,
         deleteAnlage: deleteAnlage,
         moveAnlage: moveAnlage,
-        updateAnlage: updateAnlage
+        updateAnlage: updateAnlage,
+        updateAnlageKosten: updateAnlageKosten,
+        updateKostenSpeicher: updateKostenSpeicher
     };
 
     if (hasDOM && typeof document.addEventListener === 'function') {
@@ -836,6 +864,14 @@
         PVC.showStatus('Zeitreihen des ersten Betriebsjahres als CSV exportiert.', 'info');
     }
 
+    function exportKosten() {
+        var st = PVC.getState();
+        var txt = root.PVCReport.csvKosten(st.anlagen, root.PVCParams.getValues(st), st.kostenSpeicher || {}, { titel: titel(), datum: datum() });
+        if (!txt) { PVC.showStatus('Keine Kostenaufstellung – bei einer Teilanlage „Kostenaufstellung“ als Investition wählen.', 'error'); return; }
+        PVC.downloadText(dateiname('kostenaufstellung', 'csv'), txt, 'text/csv;charset=utf-8');
+        PVC.showStatus('Kostenaufstellung als CSV exportiert (Semikolon, Dezimalkomma).', 'info');
+    }
+
     /** PNG eines Diagramms mit dem aktuellen Hintergrund (dunkel bzw. weiß in der Report-Ansicht). */
     function canvasPNG(canvas) {
         var c = document.createElement('canvas');
@@ -888,6 +924,7 @@
 
     PVC.exportZahlungsreihe = exportZahlungsreihe;
     PVC.exportZeitreihen = exportZeitreihen;
+    PVC.exportKosten = exportKosten;
     PVC.exportDiagramm = exportDiagramm;
     PVC.exportDiagramme = exportDiagramme;
     PVC.drucken = drucken;

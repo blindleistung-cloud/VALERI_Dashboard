@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "art": "kosten-netzanschluss",
+  "stand": "2026-12-17",
+  "waehrung": "EUR netto",
+  "bearbeitung": "Kosten einer Erweiterung des Mittelspannungsanschlusses, einmal je Liegenschaft (Issue #33).",
+  "hinweis": "Grobe Annahme. Maßgeblich sind das Netzanschlussbegehren beim Netzbetreiber und Angebote für Station und Schutztechnik.",
+  "bedingung": "Automatisch nötig, wenn die AC-Leistung aller aktiven PV-Teilanlagen die vereinbarte Anschlussleistung übersteigt und mindestens eine Kostenaufstellung genutzt wird.",
+  "positionen": [
+    {
+      "id": "station",
+      "label": "Trafo- / Übergabestation (Grundbetrag)",
+      "gruppe": "Netzanschluss",
+      "einheit": "€",
+      "basis": "pauschal",
+      "degression": false,
+      "preis": {
+        "min": 35000,
+        "typ": 60000,
+        "max": 120000
+      },
+      "text": "Station, Mittelspannungsschaltanlage, Schutztechnik (Grundbetrag).",
+      "quelle": "Annahme; projektbezogen beim Netzbetreiber und bei Herstellern von Kompaktstationen anfragen",
+      "stand": "2026-12-17"
+    },
+    {
+      "id": "transformator",
+      "label": "Transformator (leistungsabhängig)",
+      "gruppe": "Netzanschluss",
+      "einheit": "€/kVA",
+      "basis": "kVA",
+      "degression": false,
+      "preis": {
+        "min": 25,
+        "typ": 35,
+        "max": 60
+      },
+      "text": "Menge = AC-Leistung aller aktiven PV-Teilanlagen.",
+      "quelle": "Annahme",
+      "stand": "2026-12-17"
+    },
+    {
+      "id": "messung",
+      "label": "Messung und Zähler",
+      "gruppe": "Netzanschluss",
+      "einheit": "€",
+      "basis": "pauschal",
+      "degression": false,
+      "preis": {
+        "min": 3000,
+        "typ": 5000,
+        "max": 10000
+      },
+      "text": "Mittelspannungsmessung, Wandler, Zählerplatz.",
+      "quelle": "Annahme",
+      "stand": "2026-12-17"
+    },
+    {
+      "id": "planung",
+      "label": "Planung und Netzanschlussverfahren",
+      "gruppe": "Nebenkosten",
+      "einheit": "%",
+      "basis": "prozent_bau",
+      "degression": false,
+      "preis": {
+        "min": 6,
+        "typ": 8,
+        "max": 12
+      },
+      "text": "Prozent der übrigen Positionen.",
+      "quelle": "Annahme in Anlehnung an HOAI 2021 (Technische Ausrüstung)",
+      "stand": "2026-12-17"
+    }
+  ]
+}
