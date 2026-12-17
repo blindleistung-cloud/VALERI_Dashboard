@@ -59,7 +59,7 @@
         actions += '<button type="button" class="pvc-icon-btn pvc-reset" data-action="reset" data-pid="' + p.id + '" title="Vorgabewert wiederherstellen">↺</button>';
         actions += '<button type="button" class="pvc-icon-btn pvc-info-btn" data-action="info" data-pid="' + p.id + '" title="Hilfe, Quelle und Stand">ⓘ</button>';
 
-        return '<div class="pvc-field cat-' + catId + (p.wide ? ' pvc-wide' : '') + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '"' + (P.isRelevant(state, p.id) ? '' : ' hidden') + '>' +
+        return '<div class="pvc-field cat-' + catId + (p.wide ? ' pvc-wide' : '') + (p.stufe === 'experte' ? ' pvc-experte' : '') + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '"' + (P.isRelevant(state, p.id) ? '' : ' hidden') + '>' +
             '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(P.categoryLabel(state, p.id)) + '"></span>' + esc(p.label) +
             (p.unit ? ' <span class="pvc-unit">[' + esc(p.unit) + ']</span>' : '') + '</label>' +
             '<div class="pvc-input-row">' + input + '<span class="pvc-actions-inline">' + actions + '</span></div>' +
@@ -77,11 +77,16 @@
                 P.byGroup(g.trim()).forEach(function (p) { if (!p.hidden) html += fieldHTML(state, p); });
             });
             c.innerHTML = html;
+            c.classList.toggle('pvc-experte', groups.every(function (g) { return P.gruppeNurExperte(g.trim()); }));
         });
         document.querySelectorAll('[data-param-ids]').forEach(function (c) {
-            c.innerHTML = c.getAttribute('data-param-ids').split(',').map(function (id) {
-                return fieldHTML(state, P.def(id.trim()), { mirror: true });
-            }).join('');
+            var ids = c.getAttribute('data-param-ids').split(',').map(function (id) { return id.trim(); });
+            c.innerHTML = ids.map(function (id) { return fieldHTML(state, P.def(id), { mirror: true }); }).join('');
+            c.classList.toggle('pvc-experte', ids.every(P.istExperte));
+        });
+        // Überschriften und Erläuterungen reiner Expertenabschnitte (#32); die Einstufung kommt aus dem Parameter-Modell
+        document.querySelectorAll('[data-abschnitt]').forEach(function (e) {
+            e.classList.toggle('pvc-experte', e.getAttribute('data-abschnitt').split(',').every(function (g) { return P.gruppeNurExperte(g.trim()); }));
         });
         renderStellschraubenPanel(state);
         refreshAll(state);
@@ -1000,7 +1005,7 @@
         } else {
             input = '<input type="text" value="' + esc(v) + '"' + attrs + '>';
         }
-        return '<div class="pvc-field cat-' + f.cat + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + '>' +
+        return '<div class="pvc-field cat-' + f.cat + (f.stufe === 'experte' ? ' pvc-experte' : '') + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + '>' +
             '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
             '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-ameta="' + f.key + '"></div></div>';
     }
@@ -2866,4 +2871,71 @@
 
     U.renderers.push(function (state, results) { einrichten(); render(state, results); });
     if (root.PVC && root.PVC.onPending) root.PVC.onPending(ausstehend);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Einfacher Modus / Expertenmodus (#32): Umschalter und Hinweis je Tab     */
+/* auf geänderte, ausgeblendete Expertenwerte                              */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var U = root.PVCUI, P = root.PVCParams, A = root.PVCPV;
+    if (!U || !P || !P.expertenAbweichungen || typeof document === 'undefined' || !root.PVC || !root.PVC.onModus) return;
+    var esc = U.esc;
+    var TAB_IDS = ['tab-liegenschaft', 'tab-netz', 'tab-erzeugung', 'tab-speicher', 'tab-preise', 'tab-ergebnisse', 'tab-sensitivitaet'];
+
+    /** Geänderte Expertenwerte je Tab: Parameter aus dem Modell, Felder der Teilanlagen in Tab 3. */
+    function abweichungenJeTab(state) {
+        var out = {};
+        TAB_IDS.forEach(function (t) { out[t] = []; });
+        P.expertenAbweichungen(state).forEach(function (x) { if (out[x.tab]) out[x.tab].push(x.label); });
+        if (A && A.expertenAbweichungen) {
+            (state.anlagen || []).forEach(function (a) {
+                A.expertenAbweichungen(a).forEach(function (f) { out['tab-erzeugung'].push(f.label + ' (' + (a.name || 'Teilanlage') + ')'); });
+            });
+        }
+        return out;
+    }
+
+    function hinweisBox(tabId) {
+        var tab = U.el(tabId);
+        if (!tab) return null;
+        var box = tab.querySelector(':scope > .pvc-experten-hinweis');
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'pvc-experten-hinweis pvc-no-report';
+            box.setAttribute('role', 'note');
+            var nach = tab.querySelector(':scope > .pvc-intro') || tab.querySelector(':scope > h3');
+            if (nach && nach.nextSibling) tab.insertBefore(box, nach.nextSibling); else tab.insertBefore(box, tab.firstChild);
+        }
+        return box;
+    }
+
+    function zeigeHinweise(state) {
+        var einfach = state.ui.modus === 'einfach';
+        var je = einfach ? abweichungenJeTab(state) : {};
+        TAB_IDS.forEach(function (t) {
+            var box = hinweisBox(t);
+            if (!box) return;
+            var l = je[t] || [];
+            box.hidden = !l.length;
+            box.innerHTML = l.length ? '⚙ <b>' + l.length + (l.length === 1 ? ' Expertenwert' : ' Expertenwerte') + ' geändert</b> – im einfachen Modus ausgeblendet, ' +
+                'wirken aber in der Berechnung: <span class="pvc-muted">' + esc(l.join(' · ')) + '</span> ' +
+                '<button type="button" class="pvc-experten-zeigen" data-modus="experte">anzeigen</button>' : '';
+        });
+    }
+
+    function synchronisiere(modus, state) {
+        Array.prototype.forEach.call(document.querySelectorAll('input[name="pvc-modus"]'), function (r) { r.checked = r.value === modus; });
+        zeigeHinweise(state);
+    }
+
+    document.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest ? e.target.closest('.pvc-experten-zeigen') : null;
+        if (b) root.PVC.setModus('experte');
+    });
+
+    root.PVC.onModus(synchronisiere);
+    // nach jeder Neuberechnung (jede Eingabe löst eine aus) die Hinweise aktualisieren
+    U.renderers.push(function (state) { zeigeHinweise(state); });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

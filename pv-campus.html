@@ -22,6 +22,12 @@
             <p class="subtitle">Wirtschaftlichkeitsuntersuchung großer PV-Anlagen auf Liegenschaften (DIN EN 17463 / WU nach § 7 BHO)</p>
 
             <div class="right-actions pvc-actions">
+                <div class="pvc-modus pvc-no-report" id="pvc-modus" role="radiogroup" aria-label="Eingabemodus"
+                     title="Einfach: nur die Eingaben für ein belastbares erstes Ergebnis, alle übrigen Werte bleiben vorbelegt. Experte: alle Eingaben. Gerechnet wird in beiden Modi mit allen Werten – der Modus ändert nur die Anzeige, nie das Ergebnis.">
+                    <span class="pvc-modus-titel">Eingaben:</span>
+                    <label><input type="radio" name="pvc-modus" value="einfach" onchange="PVC.setModus(this.value)"> Einfach</label>
+                    <label><input type="radio" name="pvc-modus" value="experte" onchange="PVC.setModus(this.value)"> Experte</label>
+                </div>
                 <label class="pvc-report-switch">
                     <input type="checkbox" id="pvc-report-toggle" onchange="PVC.toggleReportMode(this.checked)"> Report-Ansicht
                 </label>
@@ -98,13 +104,13 @@
                     <h3><span class="pvc-tabnr">1. </span>Liegenschaft</h3>
                     <p class="pvc-intro">Stammdaten, Verbrauch und Lastverhalten der Liegenschaft.</p>
 
-                    <h4>Stammdaten</h4>
+                    <h4 data-abschnitt="lg.stamm">Stammdaten</h4>
                     <div class="pvc-fields" data-param-group="lg.stamm"></div>
 
                     <h4>Verbrauch und Leistung</h4>
                     <div class="pvc-fields" data-param-group="lg.last"></div>
 
-                    <h4>Netzanschluss</h4>
+                    <h4 data-abschnitt="lg.anschluss">Netzanschluss</h4>
                     <div class="pvc-fields" data-param-group="lg.anschluss"></div>
 
                     <h4>Abgeleitete Kennzahlen</h4>
@@ -347,17 +353,17 @@
                     <p class="pvc-intro">Energiepreise, Einspeiseerlöse, Steuern und Umlagen mit Quelle und Stand.</p>
                     <div class="pvc-fields" data-param-group="preise.jahr"></div>
 
-                    <h4>Steuern und Umlagen (je bezogener kWh, netto)</h4>
-                    <p class="pvc-intro">Bundeseinheitliche Werte des gewählten Preisjahres – gesperrt, bei Bedarf per 🔒 überschreibbar.</p>
+                    <h4 data-abschnitt="preise.umlagen">Steuern und Umlagen (je bezogener kWh, netto)</h4>
+                    <p class="pvc-intro" data-abschnitt="preise.umlagen">Bundeseinheitliche Werte des gewählten Preisjahres – gesperrt, bei Bedarf per 🔒 überschreibbar.</p>
                     <div class="pvc-fields" data-param-group="preise.umlagen"></div>
 
                     <h4>Energiebezug</h4>
                     <div class="pvc-fields" data-param-group="preise.energie"></div>
                     <h4>Einspeisung</h4>
                     <div class="pvc-fields" data-param-group="preise.einspeisung"></div>
-                    <h4>Preisentwicklung</h4>
+                    <h4 data-abschnitt="preise.steigerung">Preisentwicklung</h4>
                     <div class="pvc-fields" data-param-group="preise.steigerung"></div>
-                    <h4>Umsatzsteuer</h4>
+                    <h4 data-abschnitt="preise.steuer">Umsatzsteuer</h4>
                     <div class="pvc-fields" data-param-group="preise.steuer"></div>
 
                     <h4>Energiewert und Einspeiseerlöse im ersten Jahr</h4>
@@ -411,7 +417,7 @@
                         <button type="button" class="btn-secondary" onclick="PVC.exportZeitreihen()" title="Last, PV, Netzbezug, Einspeisung, Speicher und Börsenpreis im ersten Jahr">⬇️ Zeitreihen Jahr 1 (CSV)</button>
                         <button type="button" class="btn-secondary" onclick="PVC.exportDiagramme()" title="Alle sichtbaren Diagramme dieses Tabs als PNG">🖼️ Diagramme (PNG)</button>
                     </div>
-                    <details class="pvc-param-details">
+                    <details class="pvc-param-details" data-abschnitt="wi.kosten,wi.szenarien">
                         <summary>Ersatz, Rückbau und Szenario-Bandbreiten</summary>
                         <div class="pvc-fields" data-param-group="wi.kosten"></div>
                         <div class="pvc-fields" data-param-group="wi.szenarien"></div>

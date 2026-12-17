@@ -340,8 +340,37 @@
         Object.keys(obj).forEach(function (k) { GROUPS[k] = obj[k]; });
     }
 
+    /*
+     * Einfacher Modus / Expertenmodus (#32): Stufe je Parameter. Im einfachen
+     * Modus zeigt die Oberfläche nur die Parameter der Stufe „einfach“; gerechnet
+     * wird immer mit allen Werten. Die Stufe steht als Attribut `stufe` an jedem
+     * Parameter; ohne eigene Angabe gilt diese Liste, alles andere ist „experte“.
+     */
+    var STUFEN = ['einfach', 'experte'];
+    var EINFACH = [
+        // Tab 1: Verbrauch, Höchstleistung, Grundlast; Lastgang-Import (Datenquelle)
+        'lg_verbrauch', 'lg_peak', 'lg_grundlast', 'lg_lastquelle',
+        // Tab 2: Regelzone bzw. eigene VNB-Werte
+        'netz_regelzone', 'netz_vnb_werte', 'netz_lp_unter', 'netz_ap_unter', 'netz_lp_ab', 'netz_ap_ab',
+        // Tab 4: Speicher ja/nein, Kapazität, Leistung, Strategie, Investition
+        'sp_aktiv', 'sp_kapazitaet', 'sp_ladeleistung', 'sp_entladeleistung',
+        'sp_strat_reserve', 'sp_strat_peak', 'sp_strat_preis', 'sp_strat_ev', 'sp_invest_kwh', 'sp_invest_kw',
+        // Tab 5: Energiepreis, Einspeiseart
+        'pr_modell', 'pr_energie', 'pr_mischpreis', 'pr_einspeise_art',
+        // Tab 6: Zinssatz, Betrachtungszeitraum
+        'wi_zinsmodell', 'wi_zins', 'wi_ek_anteil', 'wi_ek_rendite', 'wi_fk_zins', 'wi_laufzeit',
+        // Tab 7: Zielgröße der Sensitivität
+        'sen_ziel'
+    ];
+    var EINFACH_SET = {};
+    EINFACH.forEach(function (id) { EINFACH_SET[id] = true; });
+
+    function setzeStufe(p) {
+        if (STUFEN.indexOf(p.stufe) < 0) p.stufe = EINFACH_SET[p.id] ? 'einfach' : 'experte';
+    }
+
     var BY_ID = {};
-    PARAMS.forEach(function (p) { BY_ID[p.id] = p; });
+    PARAMS.forEach(function (p) { setzeStufe(p); BY_ID[p.id] = p; });
 
     function def(id) {
         var p = BY_ID[id];
@@ -354,6 +383,7 @@
         list.forEach(function (p) {
             if (BY_ID[p.id]) throw new Error('Parameter doppelt definiert: ' + p.id);
             if (!CATEGORIES[p.category]) throw new Error('Unbekannte Kategorie bei ' + p.id + ': ' + p.category);
+            setzeStufe(p);
             PARAMS.push(p);
             BY_ID[p.id] = p;
         });
@@ -519,6 +549,29 @@
         return typeof p.relevant === 'function' ? !!p.relevant(state) : true;
     }
 
+    /** Stufe eines Parameters: 'einfach' | 'experte' (#32). */
+    function stufeOf(id) { return def(id).stufe; }
+    function istExperte(id) { return def(id).stufe === 'experte'; }
+
+    /** Gruppe enthält nur Expertenparameter → ganzer Abschnitt im einfachen Modus ausgeblendet. */
+    function gruppeNurExperte(group) {
+        var l = byGroup(group);
+        return l.length > 0 && l.every(function (p) { return p.stufe === 'experte'; });
+    }
+
+    /**
+     * Expertenwerte, die von ihrer Vorgabe abweichen (geändert oder überschrieben)
+     * und im aktuellen Zustand wirken – im einfachen Modus als Hinweis je Tab.
+     * @returns {Array<{id, label, group, tab, status}>}
+     */
+    function expertenAbweichungen(state) {
+        return PARAMS.filter(function (p) {
+            return p.stufe === 'experte' && !p.hidden && p.type !== 'fixed' && isRelevant(state, p.id) && getStatus(state, p.id) !== 'vorgabe';
+        }).map(function (p) {
+            return { id: p.id, label: p.label, group: p.group, tab: GROUPS[p.group] ? GROUPS[p.group].tab : null, status: getStatus(state, p.id) };
+        });
+    }
+
     function byGroup(group) { return PARAMS.filter(function (p) { return p.group === group; }); }
     function byCategory(cat) { return PARAMS.filter(function (p) { return p.category === cat; }); }
 
@@ -591,6 +644,12 @@
         PARAMS: PARAMS,
         BY_ID: BY_ID,
         GROUPS: GROUPS,
+        STUFEN: STUFEN,
+        EINFACH: EINFACH,
+        stufeOf: stufeOf,
+        istExperte: istExperte,
+        gruppeNurExperte: gruppeNurExperte,
+        expertenAbweichungen: expertenAbweichungen,
         registerGroups: registerGroups,
         umlagenFuerJahr: umlagenFuerJahr,
         preisjahr: preisjahr,

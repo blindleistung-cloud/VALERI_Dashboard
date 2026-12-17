@@ -33,6 +33,31 @@
     .pvc-back { position: static; margin-bottom: 1rem; }
 }
 
+/* ---------- Einfacher Modus / Expertenmodus (#32) ---------- */
+.pvc-modus {
+    display: flex; align-items: center; gap: 0.15rem; padding: 0.2rem; border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08); font-size: 0.85rem;
+}
+.pvc-modus-titel { color: var(--text-muted); padding: 0 0.4rem 0 0.5rem; }
+.pvc-modus label { display: flex; align-items: center; margin: 0; padding: 0.3rem 0.8rem; border-radius: 6px; cursor: pointer; color: var(--text-muted); }
+.pvc-modus input { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
+.pvc-modus label:has(input:checked) { background: var(--primary-color); color: #0f172a; font-weight: 600; }
+.pvc-modus label:has(input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+/* nur am Bildschirm ausblenden – Report-Ansicht und Druck zeigen immer alle Parameter; fehlerhafte Felder bleiben sichtbar */
+@media screen {
+    body.modus-einfach:not(.report-mode) .pvc-experte:not(.is-invalid):not(:has(.is-invalid)) { display: none !important; }
+}
+.pvc-experten-hinweis {
+    margin: 0.25rem 0 1rem; padding: 0.55rem 0.9rem; border-radius: 8px; font-size: 0.85rem;
+    border-left: 3px solid var(--warning); background: rgba(250, 204, 21, 0.08);
+}
+.pvc-experten-hinweis[hidden], body.modus-experte .pvc-experten-hinweis, body.report-mode .pvc-experten-hinweis { display: none !important; }
+.pvc-experten-zeigen {
+    flex: none; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; margin-left: 0.3rem;
+    color: var(--warning); background: transparent; border: 1px solid var(--warning); border-radius: 6px; padding: 0.1rem 0.6rem;
+}
+.pvc-experten-zeigen:hover { background: rgba(250, 204, 21, 0.15); }
+
 /* ---------- Rechenstand-Leiste (#31): Ergebnis-Cockpit, mitlaufend über den Tabs ---------- */
 .pvc-rs-anker { height: 0; }
 .pvc-rechenstand {
@@ -134,7 +159,7 @@ body.report-mode .pvc-placeholder { color: #555; border-color: #ccc; }
 body.report-mode .pvc-report-only { display: block; }
 
 @media print {
-    .pvc-actions, .tabs-nav, .pvc-back, .pvc-status, .pvc-rechenstand, .pvc-rs-anker { display: none !important; }
+    .pvc-actions, .tabs-nav, .pvc-back, .pvc-status, .pvc-rechenstand, .pvc-rs-anker, .pvc-experten-hinweis { display: none !important; }
     .tab-content { display: block !important; page-break-inside: auto; }
     .pvc-report-only { display: block; }
     canvas { max-width: 100% !important; }
