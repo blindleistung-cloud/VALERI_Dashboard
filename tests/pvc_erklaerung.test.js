@@ -199,7 +199,7 @@ test('#37 Seite: Glossar im Speicher-Tab und im Report-Anhang, Tagesauswahl, Skr
     assert.ok(html.indexOf('pv_campus_glossar.js') > 0 && html.indexOf('pv_campus_glossar.js') < html.indexOf('pv_campus_ui.js'));
     const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
     for (const t of ['Bemessungshilfe Peak Shaving – unabhängig vom eingestellten Speicher', 'Peak Shaving ist ausgeschaltet – Ihr Speicher senkt die Jahreshöchstleistung nicht',
-        'Netzbezug begrenzen auf', 'Benötigter Speicher', 'Ihr Speicher (eingestellt)', 'Bemessener Speicher', 'Annahmen der Bemessungshilfe', 'PV je Teilanlage gestapelt',
+        'Netzbezug begrenzen auf', 'Benötigter Speicher', 'Ihr Speicher (eingestellt)', 'Bemessener Speicher', 'Annahmen der Bemessungshilfe', 'PV je Teilanlage als eigene Linie',
         'Wetter des typischen Jahres (PVGIS, ', 'Stundenwerte, daher Treppenform']) assert.ok(ui.includes(t), t);
 });
 
@@ -263,6 +263,27 @@ test('#41 Typischer Tag: Ladezustand als Mittelwert mit Quartilen (zweigeteilte 
     // Seite: Ladezustand im typischen Tag als Mittelwert mit Band
     const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
     assert.ok(ui.includes('verteilung: { soc: soc }') && ui.includes('Ladezustand mittlere Hälfte der Tage'));
+});
+
+test('#37 Beispieltag: Ausrichtung sichtbar – Ost-Anlage vormittags, West-Anlage nachmittags; Teilanlagen nicht gestapelt', () => {
+    const c = loadPVC({}, idx.quelle === 'pvgis' ? ['data/pv/hannover/index.js'].concat(idx.dateien.map(f => 'data/' + f + '.js')) : []);
+    const A = c.PVCPV, S2 = c.PVCSpeicher;
+    const tage = S2.quartalsTage('fruehling', 365);
+    const spitze = az => {
+        const a = A.createAnlage('schraegdach', { kWp: 100 });
+        A.setFeld(a, 'neigung', 40); A.setFeld(a, 'azimut', az);
+        const p = S2.typischerTag({ tage, schrittH: 1, stunden: { pv: A.erzeugung([a], {}).stunden } }).stunden.pv;
+        // Schwerpunkt des Tagesgangs (Stundenmitte), robuster als die Stunde des Maximums
+        return p.reduce((s, x, h) => s + x * (h + 0.5), 0) / p.reduce((s, x) => s + x, 0);
+    };
+    const ost = spitze(-90), sued = spitze(0), west = spitze(90);
+    assert.ok(ost < sued && sued < west, 'Schwerpunkt Ost ' + ost.toFixed(1) + ' h < Süd ' + sued.toFixed(1) + ' h < West ' + west.toFixed(1) + ' h (MEZ)');
+    assert.ok(west - ost >= 2, 'Ost und West mindestens 2 h auseinander (' + (west - ost).toFixed(1) + ' h)');
+    assert.ok(Math.abs(sued - 12.3) < 0.7, 'Süd um den wahren Mittag (≈ 12:20 MEZ in Hannover): ' + sued.toFixed(1) + ' h');
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    const tag = ui.slice(ui.indexOf('function tagChart('), ui.indexOf('function tagChart(') + 9000);
+    assert.ok(!/ot\.scales\.y\.stacked = true/.test(tag) && !/stack: 'pv'/.test(tag), 'PV im Beispieltag nicht gestapelt');
+    assert.ok(tag.includes("label: 'PV gesamt'"), 'Summe als eigene Fläche');
 });
 
 test('#41 Seite: volle Breite, Beispieltag eigenständig mit Quartalsauswahl, Tabellen im Scroll-Rahmen', () => {

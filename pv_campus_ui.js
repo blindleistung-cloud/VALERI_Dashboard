@@ -2470,7 +2470,10 @@
     /* ---------- Beispieltag (#37): Tagesauswahl, PV je Teilanlage, Monatsmittel ---------- */
     var tagWahl = { modus: 'entladung', tag: null }, tagLetzt = null, tagGebunden = false;
     var MODUS_TEXT = { entladung: 'mit der höchsten Entladung', sonnig: 'mit dem höchsten PV-Ertrag', spitze: 'mit der höchsten Netzbezugsspitze (mit Speicher)', spread: 'mit dem größten Börsenpreis-Abstand', datum: '' };
-    var PVF = ['#f59e0b', '#fcd34d', '#fb923c', '#fde68a', '#ea580c', '#facc15'];
+    // PV je Teilanlage als eigene Linie (#37: Ausrichtungen sichtbar). Gelb und Violett sind gegen die Fläche validiert;
+    // ab der dritten Teilanlage trägt zusätzlich das Linienmuster die Zuordnung.
+    var PVF = ['#d28e05', '#9887ef', '#e76624', '#eb6263'];
+    var PV_STRICH = [[], [], [6, 3], [2, 3], [8, 3, 2, 3], [1, 2]];
     var MONATSNAMEN = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
     function tagNeu() { if (tagLetzt) { try { tagChart(tagLetzt.state, tagLetzt.results); } catch (e) { console.error(e); } } }
@@ -2569,14 +2572,21 @@
         }
         var os = U.chartOptions({ yTitle: 'Ladezustand [%]' });
         var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
-        ot.scales.y.stacked = true;                   // nur die PV-Teilanlagen teilen sich einen Stapel
         ot.scales.y2 = { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { color: os.scales.y.ticks.color, callback: function (v) { return v + ' %'; } }, title: { display: true, text: 'Ladezustand [%]', color: os.scales.y.ticks.color } };
         var med = quartal ? ' (Median)' : '';
         var ds = [{ label: 'Last' + med, data: dl, borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false, stack: 'last', order: 1 }];
+        // Summe als Fläche dahinter (bei mehreren Teilanlagen), jede Teilanlage als eigene Linie – nicht gestapelt,
+        // damit Lage und Zeitpunkt des Maximums je Ausrichtung erkennbar bleiben
+        var stufe = prof.schrittH < 1 ? 'middle' : false;
+        if (pvJe.length > 1) {
+            var summe = pvJe[0].map(function (_, i) { return pvJe.reduce(function (s0, r0) { return s0 + (r0[i] || 0); }, 0); });
+            ds.push({ label: 'PV gesamt' + (quartal ? ' (Summe der Mediane)' : ''), data: summe, borderColor: 'rgba(245,158,11,0.45)', backgroundColor: 'rgba(245,158,11,0.14)', pointRadius: 0, borderWidth: 1,
+                fill: 'origin', stepped: stufe, order: 5 });
+        }
         pvJe.forEach(function (reihe, k) {
-            var r = erz.anlagen[k], farbe = PVF[k % PVF.length];
-            ds.push({ label: 'PV ' + (namen[r.id] || 'Teilanlage ' + (k + 1)) + med, data: reihe, borderColor: farbe, backgroundColor: farbe + '40', pointRadius: 0, borderWidth: 1.5,
-                fill: k === 0 ? 'origin' : '-1', stack: 'pv', stepped: prof.schrittH < 1 ? 'middle' : false, order: 3 });
+            var r = erz.anlagen[k], farbe = PVF[k % PVF.length], einzeln = pvJe.length === 1;
+            ds.push({ label: 'PV ' + (namen[r.id] || 'Teilanlage ' + (k + 1)) + med, data: reihe, borderColor: einzeln ? '#f59e0b' : farbe, backgroundColor: einzeln ? 'rgba(245,158,11,0.2)' : 'transparent',
+                pointRadius: 0, borderWidth: 2, borderDash: PV_STRICH[k % PV_STRICH.length], fill: einzeln ? 'origin' : false, stepped: stufe, order: 3 });
         });
         if (mittel) ds.push({ label: 'PV Monatsmittel ' + MONATSNAMEN[monat], data: dmit, borderColor: 'rgba(245,158,11,0.75)', pointRadius: 0, borderWidth: 1, borderDash: [2, 3], fill: false, stack: 'mittel', order: 2 });
         ds.push({ label: 'Netzbezug' + med, data: db, borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false, stack: 'bezug', order: 1 });
@@ -2613,6 +2623,7 @@
                 ' Tage, für Last, PV je Teilanlage (Stundenwerte), Netzbezug mit Speicher' + (spot ? ' und Börsenpreis' : '') + ' jeweils getrennt gebildet. ' +
                 'Der Ladezustand ist als Mittelwert dargestellt, das Band zeigt die mittlere Hälfte der Tage (25 %- bis 75 %-Quantil): Der Speicher ist an manchen Tagen fast leer, an anderen voll – ein Median läge dann fast immer am Mindest-Ladezustand. ' +
                 'Die Kurven zeigen das übliche Verhalten in der Jahreszeit; weil jede für sich gemittelt ist, ergibt Last − PV nicht genau den Netzbezug. ' +
+                (pvJe.length > 1 ? 'Jede Teilanlage ist eine eigene Linie, damit die Ausrichtung am Tagesgang erkennbar ist; die Fläche dahinter ist ihre Summe. ' : '') +
                 (quartal === 'winter' ? 'Der Winter umfasst Januar, Februar und Dezember desselben Simulationsjahres. ' : '') +
                 (!erz ? 'Keine aktive PV-Teilanlage. ' : erz.quelle === 'pvgis' ? 'PV aus dem typischen Wetterjahr (PVGIS). ' : 'PV aus dem Ersatzmodell. '));
             return;
@@ -2623,7 +2634,7 @@
             : erz.quelle !== 'pvgis' ? 'PV aus dem Ersatzmodell (Näherung ohne reales Wetter). ' : 'PV mit dem Wetter des typischen Jahres (PVGIS) – einzelne Tage können bewölkt sein. ';
         var datum = tagInfo ? P.formatDate(tagInfo.iso) : 'Tag ' + (d + 1);
         caption('pvc-sp-tag-caption', 'Beispieltag ' + (tagWahl.modus === 'datum' ? '' : MODUS_TEXT[tagWahl.modus] + ' ') + '(' + datum + '): Last' + (prof.schrittH < 1 ? ' (¼-h-Werte)' : ' (Stundenwerte)') +
-            ', PV je Teilanlage gestapelt' + (prof.schrittH < 1 ? ' (Stundenwerte, daher Treppenform)' : '') + ', Netzbezug mit Speicher und Ladezustand (rechte Achse)' +
+            ', PV je Teilanlage als eigene Linie' + (pvJe.length > 1 ? ' (Fläche = Summe)' : '') + (prof.schrittH < 1 ? ' (Stundenwerte, daher Treppenform)' : '') + ', Netzbezug mit Speicher und Ladezustand (rechte Achse)' +
             (spot ? ', dazu der Börsenpreis der Stunde (äußere rechte Achse' + (cp ? '; die Preisoptimierung lädt in den günstigen und entlädt in den teuren Stunden' : '') + ')' : '') + '. ' + wetter);
     }
 
