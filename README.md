@@ -50,6 +50,18 @@ Alle Seiten binden den gemeinsamen Barwert-Kern `valeri_core.js` als klassisches
 - Beim Scrollen wird die Leiste einzeilig; in Report-Ansicht und Druck ist sie ausgeblendet. Die Diagramme skalieren ihre Achsen automatisch – bei gleichmäßigen Änderungen ändern sich vor allem die Achsenwerte, die Leiste zeigt die Wirkung als Zahl.
 - Kennzahlen: reine Funktionen `eckwerte`, `eckwerteVergleich`, `eckwerteBezug`, `rechenlueckenDetails` in `pv_campus_math.js`; Tests in `tests/pvc_rechenstand.test.js`.
 
+## Einfacher Modus und Expertenmodus im PV-Campus Analysator
+
+Der Umschalter **„Eingaben: Einfach / Experte“** im Kopf von `pv-campus.html` gilt für alle Tabs gemeinsam.
+
+- **Einfach** (Vorgabe beim ersten Öffnen): nur die Eingaben für ein belastbares erstes Ergebnis – Verbrauch, Höchstleistung, Grundlast und Lastgang (Tab 1), Regelzone bzw. eigene VNB-Werte (Tab 2), je Teilanlage Bezeichnung, Typ, Leistung, Neigung, Azimut und Investition (Tab 3), Speicher ja/nein, Kapazität, Leistung, Strategien und Investition (Tab 4), Energiepreis und Betriebsweise (Tab 5), Zinssatz und Betrachtungszeitraum (Tab 6). Das Panel „Ihre Stellschrauben“ zeigt nur diese Stellschrauben.
+- **Experte:** alle Eingaben.
+- **Gerechnet wird in beiden Modi mit allen Werten.** Der Modus ändert nur die Anzeige, nie das Ergebnis, und löst keine Neuberechnung aus.
+- Weicht ein ausgeblendeter Expertenwert von seiner Vorgabe ab, zeigt der Tab „N Expertenwerte geändert“ mit den Namen und einem Knopf „anzeigen“, der in den Expertenmodus wechselt. Fehlerhafte Felder bleiben immer sichtbar.
+- Report-Ansicht und Druck zeigen immer alle Parameter.
+- Der Modus steht nur in `state.ui.modus` (`einfach` | `experte`), nicht in den fachlichen Eingaben. Import, Beispielprojekte und „Zurücksetzen“ behalten den gewählten Modus.
+- Die Einstufung steht im Parameter-Modell: Attribut `stufe` je Parameter (`pv_campus_params.js`, Liste `EINFACH`) und je Feld der Teilanlagen (`PVCPV.FELDER`). Abschnitte mit ausschließlich Expertenparametern werden ganz ausgeblendet. Tests in `tests/pvc_modus.test.js`.
+
 ## Tests
 
 Rechentests laufen ohne Abhängigkeiten mit Node.js:

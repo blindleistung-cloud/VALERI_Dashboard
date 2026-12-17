@@ -40,24 +40,24 @@
      * cat: Parameter-Kategorie (für Farbe und Report)
      */
     var FELDER = [
-        { key: 'name', label: 'Bezeichnung', type: 'text', cat: 'standort' },
-        { key: 'gebaeude', label: 'Gebäude / Fläche', type: 'text', cat: 'standort' },
-        { key: 'typ', label: 'Typ', type: 'select', cat: 'standort' },
-        { key: 'kWp', label: 'Leistung', unit: 'kWp', type: 'number', min: 0.1, max: 100000, step: 1, cat: 'stellschraube' },
-        { key: 'neigung', label: 'Neigung', unit: '°', type: 'number', min: 0, max: 90, step: 1, cat: 'standort' },
-        { key: 'azimut', label: 'Azimut (0° = Süd, −90° = Ost)', unit: '°', type: 'number', min: -180, max: 180, step: 1, cat: 'standort' },
-        { key: 'dcac', label: 'DC/AC-Verhältnis', unit: '', type: 'number', min: 0.5, max: 2, step: 0.01, cat: 'stellschraube',
+        { key: 'name', label: 'Bezeichnung', type: 'text', cat: 'standort', stufe: 'einfach' },
+        { key: 'gebaeude', label: 'Gebäude / Fläche', type: 'text', cat: 'standort', stufe: 'experte' },
+        { key: 'typ', label: 'Typ', type: 'select', cat: 'standort', stufe: 'einfach' },
+        { key: 'kWp', label: 'Leistung', unit: 'kWp', type: 'number', min: 0.1, max: 100000, step: 1, cat: 'stellschraube', stufe: 'einfach' },
+        { key: 'neigung', label: 'Neigung', unit: '°', type: 'number', min: 0, max: 90, step: 1, cat: 'standort', stufe: 'einfach' },
+        { key: 'azimut', label: 'Azimut (0° = Süd, −90° = Ost)', unit: '°', type: 'number', min: -180, max: 180, step: 1, cat: 'standort', stufe: 'einfach' },
+        { key: 'dcac', label: 'DC/AC-Verhältnis', unit: '', type: 'number', min: 0.5, max: 2, step: 0.01, cat: 'stellschraube', stufe: 'experte',
             help: 'Modulleistung ÷ Wechselrichterleistung. Über 1 wird die AC-Leistung bei Spitzen gekappt.' },
-        { key: 'verluste', label: 'Systemverluste', unit: '%', type: 'number', min: 0, max: 50, step: 0.5, cat: 'annahme',
+        { key: 'verluste', label: 'Systemverluste', unit: '%', type: 'number', min: 0, max: 50, step: 0.5, cat: 'annahme', stufe: 'experte',
             help: 'Kabel, Wechselrichter, Verschmutzung, Mismatch (PVGIS-Standard 14 %). Performance Ratio ≈ 100 % − Verluste.' },
-        { key: 'verschattung', label: 'Pauschale Verschattung', unit: '%', type: 'number', min: 0, max: 80, step: 0.5, cat: 'standort' },
-        { key: 'degradation', label: 'Degradation', unit: '%/a', type: 'number', min: 0, max: 3, step: 0.05, cat: 'annahme' },
-        { key: 'ibnJahr', label: 'Inbetriebnahmejahr', unit: '', type: 'number', min: 2020, max: 2060, step: 1, cat: 'stellschraube' },
-        { key: 'investModus', label: 'Investition angeben als', type: 'select', cat: 'stellschraube',
+        { key: 'verschattung', label: 'Pauschale Verschattung', unit: '%', type: 'number', min: 0, max: 80, step: 0.5, cat: 'standort', stufe: 'experte' },
+        { key: 'degradation', label: 'Degradation', unit: '%/a', type: 'number', min: 0, max: 3, step: 0.05, cat: 'annahme', stufe: 'experte' },
+        { key: 'ibnJahr', label: 'Inbetriebnahmejahr', unit: '', type: 'number', min: 2020, max: 2060, step: 1, cat: 'stellschraube', stufe: 'experte' },
+        { key: 'investModus', label: 'Investition angeben als', type: 'select', cat: 'stellschraube', stufe: 'einfach',
             options: [{ value: 'kwp', label: '€/kWp' }, { value: 'gesamt', label: 'Gesamtbetrag €' }] },
-        { key: 'investEURkWp', label: 'Investition spezifisch', unit: '€/kWp', type: 'number', min: 0, max: 10000, step: 10, cat: 'stellschraube' },
-        { key: 'investGesamt', label: 'Investition gesamt', unit: '€', type: 'number', min: 0, max: 1e9, step: 1000, cat: 'stellschraube' },
-        { key: 'betriebEURkWpa', label: 'Betriebskosten', unit: '€/(kWp·a)', type: 'number', min: 0, max: 200, step: 0.5, cat: 'annahme' }
+        { key: 'investEURkWp', label: 'Investition spezifisch', unit: '€/kWp', type: 'number', min: 0, max: 10000, step: 10, cat: 'stellschraube', stufe: 'einfach' },
+        { key: 'investGesamt', label: 'Investition gesamt', unit: '€', type: 'number', min: 0, max: 1e9, step: 1000, cat: 'stellschraube', stufe: 'einfach' },
+        { key: 'betriebEURkWpa', label: 'Betriebskosten', unit: '€/(kWp·a)', type: 'number', min: 0, max: 200, step: 0.5, cat: 'annahme', stufe: 'experte' }
     ];
     var FELD = {};
     FELDER.forEach(function (f) { FELD[f.key] = f; });
@@ -115,12 +115,32 @@
         a.name = a.name === undefined || a.name === null ? t.label : String(a.name);
         a.gebaeude = a.gebaeude === undefined || a.gebaeude === null ? '' : String(a.gebaeude);
         a.aktiv = a.aktiv !== false;
-        var vorgaben = { kWp: 100, neigung: t.neigung, azimut: t.azimut, dcac: 1.1, verluste: 14, verschattung: 0, degradation: 0.4, ibnJahr: 2026,
-            investEURkWp: t.investEURkWp, betriebEURkWpa: t.betriebEURkWpa };
+        var vorgaben = feldVorgaben(a.typ);
+        delete vorgaben.gebaeude;
         Object.keys(vorgaben).forEach(function (k) { a[k] = clamp(zahl(a[k], vorgaben[k]), FELD[k]); });
         if (a.investModus !== 'gesamt') a.investModus = 'kwp';
         a.investGesamt = clamp(zahl(a.investGesamt, Math.round(a.investEURkWp * a.kWp)), FELD.investGesamt);
         return a;
+    }
+
+    /** Vorgaben der Felder einer Teilanlage des Typs (ohne Bezeichnung und Investitionsart). */
+    function feldVorgaben(typ) {
+        var t = TYPEN[typ] || TYPEN.schraegdach;
+        return { gebaeude: '', kWp: 100, neigung: t.neigung, azimut: t.azimut, dcac: 1.1, verluste: 14, verschattung: 0, degradation: 0.4, ibnJahr: 2026,
+            investEURkWp: t.investEURkWp, betriebEURkWpa: t.betriebEURkWpa };
+    }
+
+    /**
+     * Expertenfelder einer Teilanlage, die von der Vorgabe ihres Typs abweichen
+     * (#32) – im einfachen Modus ausgeblendet, daher als Hinweis gezeigt.
+     * @returns {Array<{key, label}>}
+     */
+    function expertenAbweichungen(a) {
+        var v = feldVorgaben(a && a.typ);
+        return FELDER.filter(function (f) {
+            if (f.stufe !== 'experte' || !(f.key in v)) return false;
+            return f.type === 'number' ? Math.abs(Number(a[f.key]) - v[f.key]) > 1e-9 : String(a[f.key] || '') !== String(v[f.key]);
+        }).map(function (f) { return { key: f.key, label: f.label }; });
     }
 
     /** Liefert eine Fehlermeldung zu einem Feldwert oder null. */
@@ -217,6 +237,8 @@
         createAnlage: createAnlage,
         normalizeAnlage: normalizeAnlage,
         validateFeld: validateFeld,
+        feldVorgaben: feldVorgaben,
+        expertenAbweichungen: expertenAbweichungen,
         setFeld: setFeld,
         investition: investition,
         teilflaechen: teilflaechen,

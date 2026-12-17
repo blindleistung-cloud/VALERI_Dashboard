@@ -29,6 +29,9 @@
      * Vollständiger Ausgangszustand. `values` enthält nur vom Nutzer gesetzte
      * Werte; fehlende Werte liefert die Parameterdefinition (pv_campus_params.js).
      */
+    /** Eingabemodus (#32): nur Sichtbarkeit, gerechnet wird immer mit allen Werten. */
+    var MODI = ['einfach', 'experte'];
+
     function createDefaultState() {
         return {
             schemaVersion: SCHEMA_VERSION,
@@ -38,7 +41,7 @@
             anlagen: beispielAnlagen(), // Teilanlagen (#11)
             lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
             szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
-            ui: { activeTab: TABS[0] }
+            ui: { activeTab: TABS[0], modus: 'einfach' }   // modus: Sichtbarkeit der Eingaben (#32), kein Einfluss auf das Ergebnis
         };
     }
 
@@ -63,6 +66,7 @@
         if (!isPlainObject(out.szenarien.best)) out.szenarien.best = {};
         out.ui = Object.assign({}, d.ui, isPlainObject(s.ui) ? s.ui : {});
         if (TABS.indexOf(out.ui.activeTab) < 0) out.ui.activeTab = TABS[0];
+        if (MODI.indexOf(out.ui.modus) < 0) out.ui.modus = d.ui.modus;
         out.schemaVersion = SCHEMA_VERSION;
         return out;
     }
@@ -118,8 +122,15 @@
     function getState() { return state; }
     function getResults() { return results; }
 
+    /**
+     * Übernimmt einen neuen Zustand (Import, Beispielprojekt, Tests). Der
+     * Eingabemodus ist eine Bedienvorliebe und bleibt erhalten, außer
+     * `opts.modusUebernehmen` ist gesetzt.
+     */
     function setState(next, opts) {
+        var modus = state.ui.modus;
         state = normalizeState(next);
+        if (!(opts && opts.modusUebernehmen)) state.ui.modus = modus;
         if (!opts || opts.save !== false) save();
         recalculate();
     }
@@ -284,9 +295,10 @@
 
     function resetAll() {
         if (hasDOM && typeof confirm === 'function' && !confirm('Alle Eingaben des PV-Campus Analysators auf die Vorgabewerte zurücksetzen?')) return;
-        var tab = state.ui.activeTab;
+        var tab = state.ui.activeTab, modus = state.ui.modus;
         state = createDefaultState();
         state.ui.activeTab = tab;
+        state.ui.modus = modus;
         save();
         renderAll();
         recalculate();
@@ -384,6 +396,38 @@
     /** Baut die Eingabefelder neu auf (nach Import/Reset). */
     function renderAll() {
         if (root.PVCUI && root.PVCUI.renderInputs) root.PVCUI.renderInputs(state);
+        applyModus();
+    }
+
+    /* ---------- Einfacher Modus / Expertenmodus (#32) ---------- */
+
+    var modusListeners = [];
+    /** Registriert eine Funktion, die nach einem Moduswechsel (und nach renderAll) aufgerufen wird. */
+    function onModus(fn) { modusListeners.push(fn); }
+    function getModus() { return state.ui.modus; }
+
+    function applyModus() {
+        if (hasDOM && document.body && document.body.classList && typeof document.body.classList.toggle === 'function') {
+            document.body.classList.toggle('modus-einfach', state.ui.modus === 'einfach');
+            document.body.classList.toggle('modus-experte', state.ui.modus === 'experte');
+        }
+        for (var i = 0; i < modusListeners.length; i++) {
+            try { modusListeners[i](state.ui.modus, state); } catch (e) { console.error(e); }
+        }
+    }
+
+    /**
+     * Wechselt den Eingabemodus. Ändert nur die Sichtbarkeit: keine Neuberechnung,
+     * die Werte bleiben unverändert.
+     */
+    function setModus(modus) {
+        if (MODI.indexOf(modus) < 0) return false;
+        if (state.ui.modus !== modus) {
+            state.ui.modus = modus;
+            save();
+        }
+        applyModus();
+        return true;
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
@@ -452,6 +496,10 @@
         onUpdate: onUpdate,
         onPending: onPending,
         getRechenstand: getRechenstand,
+        MODI: MODI,
+        getModus: getModus,
+        setModus: setModus,
+        onModus: onModus,
         getVergleichsstand: getVergleichsstand,
         merkeVergleich: merkeVergleich,
         loeseVergleich: loeseVergleich,
