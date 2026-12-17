@@ -13,7 +13,7 @@
     'use strict';
 
     var STORAGE_KEY = 'valeri_pvc_inputs';
-    var SCHEMA_VERSION = 1;
+    var SCHEMA_VERSION = 2;
     var APP_ID = 'VALERI PV-Campus Analysator';
     var TABS = ['tab-liegenschaft', 'tab-netz', 'tab-erzeugung', 'tab-speicher', 'tab-preise', 'tab-ergebnisse', 'tab-sensitivitaet'];
 
@@ -73,9 +73,15 @@
 
     /**
      * Migrationen je Schemaversion: MIGRATIONS[n] hebt einen Zustand von
-     * Version n auf n+1. Bisher gibt es nur Version 1.
+     * Version n auf n+1.
      */
-    var MIGRATIONS = {};
+    var MIGRATIONS = {
+        // 1 → 2 (#35): Teilanlagen erhalten den Leistungsmodus; bisherige Anlagen bleiben bei „kWp eingeben“.
+        1: function (s) {
+            if (Array.isArray(s.anlagen)) s.anlagen.forEach(function (a) { if (isPlainObject(a) && !a.leistungModus) a.leistungModus = 'kwp'; });
+            return s;
+        }
+    };
 
     function migrateState(raw) {
         if (!isPlainObject(raw)) throw new Error('Ungültiges Format: kein JSON-Objekt.');
@@ -389,7 +395,7 @@
         var i = findeAnlage(id);
         if (i < 0) return { ok: false, error: 'Teilanlage nicht gefunden' };
         var res = root.PVCPV.setFeld(state.anlagen[i], key, raw);
-        if (res.ok) anlagenGeaendert(key === 'typ' || key === 'investModus' || key === 'aktiv');
+        if (res.ok) anlagenGeaendert(key === 'typ' || key === 'investModus' || key === 'aktiv' || key === 'leistungModus');
         return res;
     }
 
@@ -431,7 +437,7 @@
     }
 
     /* Statische Datensätze unter data/, vor dem ersten Rendern geladen (fetch bzw. .js-Spiegel). */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'beispiele/index', 'pv/flaechen'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /**
@@ -462,6 +468,8 @@
         });
         if (root.PVCUI && root.PVCUI.init) root.PVCUI.init();
         function start() {
+            // Flächenvorgaben sind erst jetzt geladen: Leistung der Flächen-Teilanlagen bestimmen
+            if (root.PVCPV) state.anlagen.forEach(function (a) { root.PVCPV.flaecheAnwenden(a); });
             renderAll();
             openTab(state.ui.activeTab);
             recalculate();

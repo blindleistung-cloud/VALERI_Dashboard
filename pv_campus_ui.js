@@ -1001,13 +1001,97 @@
                 return '<option value="' + o.value + '"' + (o.value === v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
             }).join('') + '</select>';
         } else if (f.type === 'number') {
-            input = '<input type="number" inputmode="decimal" step="' + f.step + '" min="' + f.min + '" max="' + f.max + '" value="' + esc(v) + '"' + attrs + '>';
+            var berechnet = f.key === 'kWp' && a.leistungModus === 'flaeche';
+            var ph = f.optional ? vorgabeText(a, f.key) : '';
+            input = '<input type="number" inputmode="decimal" step="' + f.step + '" min="' + f.min + '" max="' + f.max + '" value="' + esc(v === null || v === undefined ? '' : v) + '"' +
+                (ph ? ' placeholder="' + esc(ph) + '"' : '') + (berechnet ? ' readonly class="pvc-berechnet"' : '') + attrs + '>';
         } else {
             input = '<input type="text" value="' + esc(v) + '"' + attrs + '>';
         }
+        var meta = f.key === 'kWp' && a.leistungModus === 'flaeche' ? 'aus Fläche ermittelt (Rechenweg unten)' : f.optional ? 'leer = Vorgabe' + (vorgabeText(a, f.key) ? ' ' + vorgabeText(a, f.key) : '') : '';
         return '<div class="pvc-field cat-' + f.cat + (f.stufe === 'experte' ? ' pvc-experte' : '') + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + '>' +
             '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
-            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-ameta="' + f.key + '"></div></div>';
+            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-ameta="' + f.key + '">' + esc(meta) + '</div></div>';
+    }
+
+    /* ---------- Leistung aus Fläche (#35) ---------- */
+
+    /** Vorgabe eines optionalen Flächenfelds als Text (für Platzhalter). */
+    function vorgabeText(a, key) {
+        var r = A.kwpAusFlaeche(Object.assign({}, a, { flaeche: a.flaeche > 0 ? a.flaeche : 100 }));
+        if (!r.ok) return '';
+        var an = r.annahmen.filter(function (x) { return x.key === key; })[0];
+        if (!an) return '';
+        return fmt(an.eigen ? vorgabeOhneEigen(a, key) : an.wert, key === 'leistungsdichte' ? 3 : key === 'modultiefe' ? 2 : 0);
+    }
+    function vorgabeOhneEigen(a, key) {
+        var o = {}; o[key] = null;
+        var r = A.kwpAusFlaeche(Object.assign({}, a, { flaeche: 100 }, o));
+        var an = r.ok && r.annahmen.filter(function (x) { return x.key === key; })[0];
+        return an ? an.wert : NaN;
+    }
+
+    function aufstellung(a) {
+        var V = A.flaechenVorgaben(), b = V && V.bauformen && V.bauformen[a.typ];
+        return b ? b.aufstellung : null;
+    }
+
+    function feldSichtbar(a, f) {
+        if (f.key === 'investEURkWp') return a.investModus === 'kwp';
+        if (f.key === 'investGesamt') return a.investModus === 'gesamt';
+        var auf = aufstellung(a);
+        if (f.key === 'flaecheBezug') return auf === 'parallel';
+        if (f.key === 'nutzbarAnteil' || f.key === 'leistungsdichte') return a.leistungModus === 'flaeche';
+        if (f.key === 'verschattungswinkel' || f.key === 'modultiefe') return a.leistungModus === 'flaeche' && auf === 'reihen';
+        return true;
+    }
+
+    function zahlTxt(x, d) { return fmt(x, d === undefined ? 1 : d); }
+
+    /** Rechenweg (Flächenmodus) bzw. Plausibilitätsprüfung (kWp-Modus mit Fläche). */
+    function flaecheHTML(a, offen) {
+        var V = A.flaechenVorgaben();
+        if (a.leistungModus === 'flaeche') {
+            var r = A.kwpAusFlaeche(a);
+            if (!r.ok) return '<div class="pvc-note warn">Leistung aus Fläche: ' + esc(r.grund) + '. Bis dahin rechnet das Tool mit ' + zahlTxt(a.kWp) + ' kWp.</div>';
+            var sp = A.flaechenSpanne(a);
+            var schritte = [];
+            if (r.bezug === 'grund') {
+                schritte.push('Grundfläche ' + zahlTxt(r.flaecheM2, 0) + ' m² ÷ cos(' + zahlTxt(a.neigung, 0) + '°) = <b>' + zahlTxt(r.geneigtM2, 0) + ' m²</b> geneigte Dachfläche');
+            } else {
+                schritte.push(esc(r.flaecheText || 'Fläche') + ' <b>' + zahlTxt(r.flaecheM2, 0) + ' m²</b>');
+            }
+            var nA = r.annahmen[0];
+            schritte.push('× ' + esc(nA.label.toLowerCase()) + ' ' + zahlTxt(nA.wert, 0) + ' %' + (nA.eigen ? ' (eigener Wert)' : ' (Vorgabe ' + zahlTxt(nA.spanne.min, 0) + '–' + zahlTxt(nA.spanne.max, 0) + ' %)') +
+                ' = <b>' + zahlTxt(r.nutzbarM2, 0) + ' m²</b> nutzbar' + (nA.text ? ' <span class="pvc-muted">– abgezogen: ' + esc(nA.text) + '</span>' : ''));
+            if (r.aufstellung === 'reihen') {
+                schritte.push('× Belegungsgrad ' + zahlTxt(r.gcr, 3) + ' = 1 ÷ (cos ' + zahlTxt(r.modulneigung, 0) + '° + sin ' + zahlTxt(r.modulneigung, 0) + '° ÷ tan ' + zahlTxt(r.verschattungswinkel, 0) +
+                    '°) – Reihenabstand ' + zahlTxt(r.reihenabstandM, 2) + ' m bei ' + zahlTxt(r.modultiefeM, 2) + ' m Modultiefe und ' + zahlTxt(r.verschattungswinkel, 0) + '° Verschattungswinkel = <b>' +
+                    zahlTxt(r.modulflaecheM2, 0) + ' m²</b> Modulfläche');
+            } else if (r.aufstellung === 'ost-west') {
+                schritte.push('× Belegungsgrad Ost-West ' + zahlTxt(r.gcr, 2) + ' = <b>' + zahlTxt(r.modulflaecheM2, 0) + ' m²</b> Modulfläche');
+            } else {
+                schritte.push('Modulfläche = nutzbare Fläche (' + (r.aufstellung === 'fassade' ? 'Module in der Fassadenebene' : 'Module parallel zur Fläche') + ') = <b>' + zahlTxt(r.modulflaecheM2, 0) + ' m²</b>');
+            }
+            var dI = r.annahmen[1];
+            schritte.push('× Leistungsdichte ' + zahlTxt(r.leistungsdichte, 3) + ' kWp/m²' + (dI.eigen ? ' (eigener Wert)' : ' (Vorgabe ' + zahlTxt(dI.spanne.min, 2) + '–' + zahlTxt(dI.spanne.max, 2) + ')') +
+                ' = <b>' + zahlTxt(r.kWp) + ' kWp</b> (' + zahlTxt(r.kWpJeM2, 3) + ' kWp je m² Fläche)');
+            var quellen = [];
+            r.annahmen.forEach(function (x) { if (x.quelle && quellen.indexOf(x.quelle) < 0) quellen.push(x.quelle); });
+            return '<details class="pvc-rechenweg pvc-report-open"' + (offen ? ' open' : '') + '><summary>Rechenweg: ' + zahlTxt(r.flaecheM2, 0) + ' m² → ' + zahlTxt(a.kWp) + ' kWp' +
+                (sp ? ' <span class="pvc-muted">(Spanne ' + zahlTxt(sp.min, 0) + '–' + zahlTxt(sp.max, 0) + ' kWp)</span>' : '') + '</summary>' +
+                '<ol>' + schritte.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>' +
+                (sp ? '<p class="pvc-muted">Spanne aus den Vorgaben für nutzbaren Anteil und Leistungsdichte (soweit nicht selbst gesetzt): ' + zahlTxt(sp.min) + ' bis ' + zahlTxt(sp.max) + ' kWp.</p>' : '') +
+                '<p class="pvc-muted">Quellen: ' + quellen.map(esc).join(' · ') + '</p></details>' +
+                '<div class="pvc-note warn pvc-flaeche-hinweis">' + esc(V && V.hinweis || 'Leistung aus Fläche geschätzt.') + '</div>';
+        }
+        var pl = A.plausibilitaet(a);
+        if (!pl || !pl.potenzial) return '';
+        var txt = 'Plausibilität: ' + zahlTxt(a.kWp) + ' kWp auf ' + zahlTxt(a.flaeche, 0) + ' m² = ' + zahlTxt(pl.kWpJeM2, 3) + ' kWp/m². Aus der Fläche typisch ' + zahlTxt(pl.potenzial.typ, 0) +
+            ' kWp (Spanne ' + zahlTxt(pl.potenzial.min, 0) + '–' + zahlTxt(pl.potenzial.max, 0) + ' kWp).';
+        if (pl.ueberMax) return '<div class="pvc-note warn pvc-plausi">⚠ ' + esc(txt) + ' Die Leistung liegt über dem, was auf diese Fläche typischerweise passt – Leistung, Fläche oder Bauform prüfen.</div>';
+        if (pl.ueberTyp) return '<div class="pvc-note pvc-plausi">' + esc(txt) + ' Die Leistung liegt über dem typischen Wert, aber in der Spanne.</div>';
+        return '<p class="pvc-muted pvc-plausi">' + esc(txt) + '</p>';
     }
 
     function abgeleitetHTML(a) {
@@ -1023,11 +1107,7 @@
     }
 
     function karteHTML(a, i, n) {
-        var felder = A.FELDER.filter(function (f) {
-            if (f.key === 'investEURkWp') return a.investModus === 'kwp';
-            if (f.key === 'investGesamt') return a.investModus === 'gesamt';
-            return true;
-        });
+        var felder = A.FELDER.filter(function (f) { return feldSichtbar(a, f); });
         return '<div class="pvc-anlage glass-card' + (a.aktiv ? '' : ' inaktiv') + '" data-anlage="' + esc(a.id) + '">' +
             '<div class="pvc-anlage-kopf"><span class="pvc-anlage-nr">' + (i + 1) + '</span>' +
             '<b class="pvc-anlage-titel">' + esc(a.name || A.TYPEN[a.typ].label) + '</b>' +
@@ -1041,6 +1121,7 @@
             (a.aktiv ? '' : '<span class="pvc-badge warn">inaktiv – nicht in der Berechnung</span>') +
             '</span></div>' +
             '<div class="pvc-fields">' + felder.map(function (f) { return feldHTML(a, f); }).join('') + '</div>' +
+            '<div class="pvc-anlage-flaeche">' + flaecheHTML(a, false) + '</div>' +
             '<p class="pvc-muted pvc-anlage-abgeleitet">' + esc(abgeleitetHTML(a)) + '</p></div>';
     }
 
@@ -1063,19 +1144,22 @@
         if (!box) return;
         var s = A.summen(state.anlagen);
         var extra = (U.anlagenSpalten || []);
-        var html = '<table class="comparison-table pvc-netz-table"><thead><tr><th>#</th><th>Teilanlage</th><th>Typ</th><th>Leistung [kWp]</th><th>Neigung / Azimut</th>' +
+        var html = '<table class="comparison-table pvc-netz-table"><thead><tr><th>#</th><th>Teilanlage</th><th>Typ</th><th>Leistung [kWp]</th><th>Fläche [m²]</th><th>kWp/m²</th><th>Neigung / Azimut</th>' +
             extra.map(function (c) { return '<th>' + c.titel + '</th>'; }).join('') +
             '<th>Investition [€]</th><th>Betrieb [€/a]</th></tr></thead><tbody>';
         state.anlagen.forEach(function (a, i) {
             html += '<tr' + (a.aktiv ? '' : ' class="pvc-vorjahr"') + '><td>' + (i + 1) + '</td><td>' + esc(a.name) + (a.aktiv ? '' : ' (inaktiv)') + '</td><td>' + esc(A.TYPEN[a.typ].label) + '</td>' +
-                '<td class="num">' + fmt(a.kWp, 1) + '</td><td class="num">' + fmt(a.neigung) + '° / ' + fmt(a.azimut) + '°' + (A.TYPEN[a.typ].ostWest ? ' (O/W)' : '') + '</td>' +
+                '<td class="num">' + (a.leistungModus === 'flaeche' ? '<span title="aus Fläche ermittelt">≈ </span>' : '') + fmt(a.kWp, 1) + '</td>' +
+                '<td class="num">' + (a.flaeche > 0 ? fmt(a.flaeche) : '–') + '</td><td class="num">' + (a.flaeche > 0 ? fmt(a.kWp / a.flaeche, 3) : '–') + '</td>' +
+                '<td class="num">' + fmt(a.neigung) + '° / ' + fmt(a.azimut) + '°' + (A.TYPEN[a.typ].ostWest ? ' (O/W)' : '') + '</td>' +
                 extra.map(function (c) { return '<td class="num">' + c.wert(a, results) + '</td>'; }).join('') +
                 '<td class="num">' + fmt(A.investition(a)) + '</td><td class="num">' + fmt(a.betriebEURkWpa * a.kWp) + '</td></tr>';
         });
-        html += '<tr class="pvc-sum-row"><td></td><td colspan="2">Summe aktive Teilanlagen (' + s.aktiv + ' von ' + s.anzahl + ')</td><td class="num">' + fmt(s.kWp, 1) + '</td><td class="num">AC ' + fmt(s.kWac, 1) + ' kW</td>' +
+        html += '<tr class="pvc-sum-row"><td></td><td colspan="2">Summe aktive Teilanlagen (' + s.aktiv + ' von ' + s.anzahl + ')</td><td class="num">' + fmt(s.kWp, 1) + '</td><td></td><td></td><td class="num">AC ' + fmt(s.kWac, 1) + ' kW</td>' +
             extra.map(function (c) { return '<td class="num">' + (c.summe ? c.summe(state, results) : '') + '</td>'; }).join('') +
             '<td class="num">' + fmt(s.investEUR) + '</td><td class="num">' + fmt(s.betriebEURa) + '</td></tr></tbody></table>' +
-            '<p class="pvc-chart-caption">Investition und Betriebskosten: ' + esc(A.QUELLE_INVEST) + '.</p>';
+            '<p class="pvc-chart-caption">Investition und Betriebskosten: ' + esc(A.QUELLE_INVEST) + '.' +
+            (state.anlagen.some(function (a) { return a.leistungModus === 'flaeche'; }) ? ' ≈ Leistung aus Fläche geschätzt – vor der Ausschreibung durch Belegungsplan ersetzen.' : '') + '</p>';
         box.innerHTML = html;
     }
 
@@ -1086,6 +1170,8 @@
         k.querySelector('.pvc-anlage-titel').textContent = a.name || A.TYPEN[a.typ].label;
         k.querySelector('.pvc-anlage-kopf .pvc-muted').textContent = A.TYPEN[a.typ].label + ' · ' + fmt(a.kWp, 1) + ' kWp';
         k.querySelector('.pvc-anlage-abgeleitet').textContent = abgeleitetHTML(a);
+        var fb = k.querySelector('.pvc-anlage-flaeche');
+        if (fb) { var d = fb.querySelector('details'); fb.innerHTML = flaecheHTML(a, !!(d && d.open)); }
         // abgeleitete Investitionsfelder nachführen
         ['investEURkWp', 'investGesamt'].forEach(function (key) {
             var inp = k.querySelector('[data-akey="' + key + '"]');
@@ -1102,7 +1188,8 @@
         if (!id) return;
         var key = t.getAttribute('data-akey');
         if (t.type === 'text' && e.type === 'change') return;
-        if (t.type === 'number' && t.value === '') return;
+        var feld = A.FELDER.filter(function (f) { return f.key === key; })[0];
+        if (t.type === 'number' && t.value === '' && !(feld && feld.optional && e.type === 'change')) return;   // optionale Felder: leer = Vorgabe
         if ((t.tagName === 'SELECT' || t.type === 'checkbox') && e.type === 'input') return; // nur change
         var raw = t.type === 'checkbox' ? t.checked : t.value;
         var res = root.PVC.updateAnlage(id, key, raw);
@@ -1138,9 +1225,11 @@
         if (!aktiv.length) return '';
         var cat = P.CATEGORIES.stellschraube;
         return aktiv.map(function (a) {
+            var fl = a.leistungModus === 'flaeche';
             return '<div class="pvc-field cat-stellschraube" style="--cat-color:' + cat.color + '"><label><span class="pvc-cat-dot"></span>PV ' + esc(a.name) +
                 ' <span class="pvc-unit">[kWp]</span></label><div class="pvc-input-row"><input type="number" step="1" min="0.1" value="' + esc(a.kWp) +
-                '" data-anlage-id="' + esc(a.id) + '" data-akey="kWp"></div><div class="pvc-meta">Teilanlage in Tab 3 · ' + esc(A.TYPEN[a.typ].label) + '</div></div>';
+                '" data-anlage-id="' + esc(a.id) + '" data-akey="kWp"' + (fl ? ' readonly class="pvc-berechnet"' : '') + '></div><div class="pvc-meta">Teilanlage in Tab 3 · ' + esc(A.TYPEN[a.typ].label) +
+                (fl ? ' · aus ' + fmt(a.flaeche) + ' m² Fläche ermittelt' : '') + '</div></div>';
         }).join('');
     }
 
@@ -2860,13 +2949,6 @@
             var nav = U.el('pvc-tabs');
             if (nav && nav.scrollIntoView) nav.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
-        // Beim Scrollen einzeilig: der Anker liegt direkt über der Leiste; ist er aus dem Bild, klebt die Leiste oben.
-        var anker = U.el('pvc-rs-anker');
-        if (anker && typeof root.IntersectionObserver === 'function') {
-            new root.IntersectionObserver(function (e) {
-                box.classList.toggle('kompakt', !e[0].isIntersecting);
-            }).observe(anker);
-        }
     }
 
     U.renderers.push(function (state, results) { einrichten(); render(state, results); });

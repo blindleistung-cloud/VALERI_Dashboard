@@ -29,7 +29,7 @@ test('Einstufung: jeder Parameter und jedes Teilanlagenfeld hat eine Stufe; die 
         assert.ok(P.istExperte(id), id);
     }
     assert.deepStrictEqual(Array.from(A.FELDER.filter(f => f.stufe === 'einfach'), f => f.key),
-        ['name', 'typ', 'kWp', 'neigung', 'azimut', 'investModus', 'investEURkWp', 'investGesamt']);
+        ['name', 'typ', 'leistungModus', 'kWp', 'flaeche', 'flaecheBezug', 'neigung', 'azimut', 'investModus', 'investEURkWp', 'investGesamt']);
     // ganze Abschnitte
     for (const g of ['lg.stamm', 'lg.anschluss', 'preise.umlagen', 'preise.steigerung', 'preise.steuer', 'wi.kosten', 'wi.szenarien']) {
         assert.ok(P.gruppeNurExperte(g), g);
