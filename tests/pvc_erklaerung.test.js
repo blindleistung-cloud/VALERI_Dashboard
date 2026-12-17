@@ -182,7 +182,7 @@ test('#37 Tooltip: Einheit und Nachkommastellen je Datenreihe (Ladezustand in %,
     assert.strictEqual(U.tooltipText({ label: 'Faktor', einheit: '' }, 2, {}), 'Faktor: 2');
     // Gemischte Diagramme setzen die Einheit an der Datenreihe
     const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
-    assert.ok(/label: 'Ladezustand'( \+ med)?, data: dsoc,[^}]*yAxisID: 'y2', einheit: '%'/.test(ui), 'Beispieltag');
+    assert.ok(/label: 'Ladezustand'[^,]*, data: dsoc,[^}]*yAxisID: 'y2', einheit: '%'/.test(ui), 'Beispieltag');
     assert.ok(/label: 'PV mittlerer Tag'[^}]*yAxisID: 'y2', einheit: 'kW'/.test(ui), 'Preise Tab 5');
     assert.ok(!/' kW' : ' ct\/kWh'/.test(ui), 'keine Sonderlösung mehr');
     // ⓘ-Erklärung und Glossar als HTML
@@ -242,6 +242,27 @@ test('#41 Typischer Tag: Median je Schritt über die Tage des Quartals, getrennt
     // konstante Tage → Median = Wert
     const k = new Float64Array(10 * 24).fill(7);
     assert.ok(S.typischerTag({ tage: [0, 3, 9], schrittH: 1, schritte: { k } }).schritte.k.every(x => x === 7));
+});
+
+test('#41 Typischer Tag: Ladezustand als Mittelwert mit Quartilen (zweigeteilte Verteilung, Median läge am Minimum)', () => {
+    near(S.quantil([1, 2, 3, 4], 0.25), 1.75, 1e-12);
+    near(S.quantil([1, 2, 3, 4], 0.75), 3.25, 1e-12);
+    assert.strictEqual(S.quantil([7], 0.25), 7);
+    assert.strictEqual(S.quantil([], 0.5), null);
+    // 5 Tage stündlich: drei Tage leer (5 %), zwei Tage mittags voll (95 %)
+    const soc = new Float64Array(5 * 24).fill(0.05);
+    for (const d of [1, 3]) for (let h = 10; h < 18; h++) soc[d * 24 + h] = 0.95;
+    const t = S.typischerTag({ tage: [0, 1, 2, 3, 4], schrittH: 1, schritte: { soc }, verteilung: { soc } });
+    near(t.schritte.soc[12], 0.05, 1e-12, 'Median klebt am Minimum');
+    const v = t.verteilung.soc;
+    near(v.mittel[12], (3 * 0.05 + 2 * 0.95) / 5, 1e-12, 'Mittelwert zeigt die Ladung');
+    near(v.p25[12], 0.05, 1e-12);
+    near(v.p75[12], 0.95, 1e-12);
+    near(v.mittel[3], 0.05, 1e-12);
+    assert.strictEqual(v.mittel.length, 24);
+    // Seite: Ladezustand im typischen Tag als Mittelwert mit Band
+    const ui = fs.readFileSync(path.join(ROOT, 'pv_campus_ui.js'), 'utf8');
+    assert.ok(ui.includes('verteilung: { soc: soc }') && ui.includes('Ladezustand mittlere Hälfte der Tage'));
 });
 
 test('#41 Seite: volle Breite, Beispieltag eigenständig mit Quartalsauswahl, Tabellen im Scroll-Rahmen', () => {

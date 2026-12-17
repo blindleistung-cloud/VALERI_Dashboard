@@ -1139,15 +1139,38 @@
         return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
     }
 
+    /** Quantil p (0–1) einer Zahlenliste, linear zwischen den Rangwerten (wie Excel QUANTIL.INKL). */
+    function quantil(werte, p) {
+        var n = werte.length;
+        if (!n) return null;
+        var a = Array.prototype.slice.call(werte).sort(function (x, y) { return x - y; });
+        var r = p * (n - 1), i = Math.floor(r);
+        return i + 1 < n ? a[i] + (a[i + 1] - a[i]) * (r - i) : a[i];
+    }
+
     /**
      * Typischer Tag (#41): je Schritt des Tages der Median über die gewählten Tage,
-     * für jede Reihe getrennt.
+     * für jede Reihe getrennt. Reihen unter `verteilung` (Ladezustand) bekommen statt
+     * des Medians Mittelwert und Quartile: Der Ladezustand ist oft zweigeteilt (an vielen
+     * Tagen leer, an anderen voll), sein Median klebt dann am Mindest-Ladezustand.
      * @param {object} a { tage: [Tagesindex], schritte: { name: Reihe je Schritt }, schrittH,
-     *                     stunden: { name: Reihe je Stunde (8.760) } }
-     * @returns {{ tage: number, schritte: { name: number[] }, stunden: { name: number[24] } }}
+     *                     stunden: { name: Reihe je Stunde (8.760) }, verteilung: { name: Reihe je Schritt } }
+     * @returns {{ tage: number, schritte: { name: number[] }, stunden: { name: number[24] },
+     *             verteilung: { name: { mittel: number[], p25: number[], p75: number[] } } }}
      */
     function typischerTag(a) {
-        var spD = Math.round(24 / a.schrittH), tage = a.tage, out = { tage: tage.length, schritte: {}, stunden: {} }, buf = new Array(tage.length);
+        var spD = Math.round(24 / a.schrittH), tage = a.tage, out = { tage: tage.length, schritte: {}, stunden: {}, verteilung: {} }, buf = new Array(tage.length);
+        Object.keys(a.verteilung || {}).forEach(function (k) {
+            var r = a.verteilung[k], z = { mittel: [], p25: [], p75: [] };
+            for (var q = 0; q < spD; q++) {
+                var sum = 0;
+                for (var t = 0; t < tage.length; t++) { buf[t] = r[tage[t] * spD + q] || 0; sum += buf[t]; }
+                z.mittel.push(tage.length ? sum / tage.length : null);
+                z.p25.push(quantil(buf, 0.25));
+                z.p75.push(quantil(buf, 0.75));
+            }
+            out.verteilung[k] = z;
+        });
         Object.keys(a.schritte || {}).forEach(function (k) {
             var r = a.schritte[k], z = [];
             for (var q = 0; q < spD; q++) {
@@ -1466,6 +1489,7 @@
         QUARTALE: QUARTALE,
         quartalsTage: quartalsTage,
         median: median,
+        quantil: quantil,
         typischerTag: typischerTag,
         kapazitaetText: kapazitaetText,
         tagesFahrplan: tagesFahrplan,
