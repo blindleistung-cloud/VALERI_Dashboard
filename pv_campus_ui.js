@@ -2549,19 +2549,27 @@
         var tt = null;
         if (quartal) {
             var std = {};
-            if (erz) erz.anlagen.forEach(function (r, k) { std['pv' + k] = r.stunden; });
+            var pvM = {};
+            if (erz) erz.anlagen.forEach(function (r, k) { pvM['pv' + k] = r.stunden; });
             if (spot) std.spot = spot;
-            // Ladezustand als Mittelwert mit Quartilen statt Median (zweigeteilte Verteilung: leer oder voll)
-            tt = S.typischerTag({ tage: tageQ, schrittH: prof.schrittH, schritte: { last: prof.werte, bezug: x.netzbezugReihe }, verteilung: { soc: soc }, stunden: std });
+            // Ladezustand als Mittelwert mit Quartilen statt Median (zweigeteilte Verteilung: leer oder voll);
+            // PV als Mittelwert je Stunde (glatt, ohne Wetterzacken einzelner Stunden, passt zum Ertrag)
+            tt = S.typischerTag({ tage: tageQ, schrittH: prof.schrittH, schritte: { last: prof.werte, bezug: x.netzbezugReihe }, verteilung: { soc: soc }, stunden: std, mittelStunden: pvM });
         }
+        // Zeitachse 00:00 … 24:00 (spD + 1 Punkte): Mittelwerte eines Schritts gelten für [t, t + Δt) und werden
+        // als Treppe über ihren Schritt gezeichnet (Endpunkt 24:00 wiederholt den letzten Wert); der Ladezustand ist
+        // ein Zustand am Ende eines Schritts und liegt deshalb auf dem Zeitpunkt t + Δt.
+        function uhr(min) { return (Math.floor(min / 60) < 10 ? '0' : '') + Math.floor(min / 60) + ':' + (min % 60 < 10 ? '0' : '') + (min % 60); }
+        var soc0 = tt ? tt.verteilung.soc : null;
+        dsoc.push((tt ? soc0.mittel[spD - 1] : soc[Math.max(0, d * spD - 1)]) * 100);
+        if (tt) { dsLo.push(soc0.p25[spD - 1] * 100); dsHi.push(soc0.p75[spD - 1] * 100); }
         for (var q = 0; q < spD; q++) {
-            var ii = d * spD + q, min = Math.round(q * prof.schrittH * 60), hh = Math.floor(ii / spH), hT = Math.floor(q / spH);
-            lab.push((Math.floor(min / 60) < 10 ? '0' : '') + Math.floor(min / 60) + ':' + (min % 60 < 10 ? '0' : '') + (min % 60));
+            var ii = d * spD + q, hh = Math.floor(ii / spH), hT = Math.floor(q / spH);
+            lab.push(uhr(Math.round(q * prof.schrittH * 60)));
             if (tt) {
-                var vs = tt.verteilung.soc;
-                dl.push(tt.schritte.last[q]); db.push(tt.schritte.bezug[q]); dsoc.push(vs.mittel[q] * 100);
-                dsLo.push(vs.p25[q] * 100); dsHi.push(vs.p75[q] * 100);
-                if (erz) erz.anlagen.forEach(function (r, k) { pvJe[k].push(tt.stunden['pv' + k][hT]); });
+                dl.push(tt.schritte.last[q]); db.push(tt.schritte.bezug[q]); dsoc.push(soc0.mittel[q] * 100);
+                dsLo.push(soc0.p25[q] * 100); dsHi.push(soc0.p75[q] * 100);
+                if (erz) erz.anlagen.forEach(function (r, k) { pvJe[k].push(tt.mittelStunden['pv' + k][hT]); });
                 if (spot) dpr.push(tt.stunden.spot[hT]);
                 continue;
             }
@@ -2570,38 +2578,44 @@
             if (mittel) dmit.push(mittel[hT]);
             if (spot) dpr.push(spot[(d * 24 + hT) % spot.length]);
         }
+        lab.push('24:00');
+        [dl, db, dmit, dpr].concat(pvJe).forEach(function (r) { if (r.length) r.push(r[r.length - 1]); });
+        // Schwerpunkt des Tagesgangs je Teilanlage (Stundenwerte, Intervallmitte)
+        var pvStunden = pvJe.map(function (r) { var z = []; for (var h = 0; h < 24; h++) z.push(r[h * spH]); return z; });
+        function uhrDez(h) { var m = Math.round(h * 60); return uhr(m); }
         var os = U.chartOptions({ yTitle: 'Ladezustand [%]' });
         var ot = U.chartOptions({ yTitle: 'Leistung [kW]', xTicks: 8, decimals: 1 });
         ot.scales.y2 = { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { color: os.scales.y.ticks.color, callback: function (v) { return v + ' %'; } }, title: { display: true, text: 'Ladezustand [%]', color: os.scales.y.ticks.color } };
         var med = quartal ? ' (Median)' : '';
-        var ds = [{ label: 'Last' + med, data: dl, borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false, stack: 'last', order: 1 }];
+        var ds = [{ label: 'Last' + med, data: dl, borderColor: F.last, pointRadius: 0, borderWidth: 2, fill: false, stepped: 'before', order: 1 }];
         // Summe als Fläche dahinter (bei mehreren Teilanlagen), jede Teilanlage als eigene Linie – nicht gestapelt,
         // damit Lage und Zeitpunkt des Maximums je Ausrichtung erkennbar bleiben
-        var stufe = prof.schrittH < 1 ? 'middle' : false;
+        var stufe = 'before';                         // Wert gilt vom Punkt bis zum nächsten Punkt
         if (pvJe.length > 1) {
             var summe = pvJe[0].map(function (_, i) { return pvJe.reduce(function (s0, r0) { return s0 + (r0[i] || 0); }, 0); });
-            ds.push({ label: 'PV gesamt' + (quartal ? ' (Summe der Mediane)' : ''), data: summe, borderColor: 'rgba(245,158,11,0.45)', backgroundColor: 'rgba(245,158,11,0.14)', pointRadius: 0, borderWidth: 1,
+            ds.push({ label: 'PV gesamt' + (quartal ? ' (Mittel)' : ''), data: summe, borderColor: 'rgba(245,158,11,0.45)', backgroundColor: 'rgba(245,158,11,0.14)', pointRadius: 0, borderWidth: 1,
                 fill: 'origin', stepped: stufe, order: 5 });
         }
         pvJe.forEach(function (reihe, k) {
             var r = erz.anlagen[k], farbe = PVF[k % PVF.length], einzeln = pvJe.length === 1;
-            ds.push({ label: 'PV ' + (namen[r.id] || 'Teilanlage ' + (k + 1)) + med, data: reihe, borderColor: einzeln ? '#f59e0b' : farbe, backgroundColor: einzeln ? 'rgba(245,158,11,0.2)' : 'transparent',
+            var spk = S.schwerpunktStunde(pvStunden[k]);
+            ds.push({ label: 'PV ' + (namen[r.id] || 'Teilanlage ' + (k + 1)) + (quartal ? ' (Mittel' : ' (') + (spk !== null ? (quartal ? ', ' : '') + 'Schwerpunkt ' + uhrDez(spk) : '') + ')', data: reihe, borderColor: einzeln ? '#f59e0b' : farbe, backgroundColor: einzeln ? 'rgba(245,158,11,0.2)' : 'transparent',
                 pointRadius: 0, borderWidth: 2, borderDash: PV_STRICH[k % PV_STRICH.length], fill: einzeln ? 'origin' : false, stepped: stufe, order: 3 });
         });
-        if (mittel) ds.push({ label: 'PV Monatsmittel ' + MONATSNAMEN[monat], data: dmit, borderColor: 'rgba(245,158,11,0.75)', pointRadius: 0, borderWidth: 1, borderDash: [2, 3], fill: false, stack: 'mittel', order: 2 });
-        ds.push({ label: 'Netzbezug' + med, data: db, borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false, stack: 'bezug', order: 1 });
-        ds.push({ label: 'Ladezustand' + (quartal ? ' (Mittel)' : ''), data: dsoc, borderColor: F.soc, pointRadius: 0, borderWidth: 2, fill: false, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 0 });
+        if (mittel) ds.push({ label: 'PV Monatsmittel ' + MONATSNAMEN[monat], data: dmit, borderColor: 'rgba(245,158,11,0.75)', pointRadius: 0, borderWidth: 1, borderDash: [2, 3], fill: false, stepped: stufe, order: 2 });
+        ds.push({ label: 'Netzbezug' + med, data: db, borderColor: F.bezug, pointRadius: 0, borderWidth: 2, borderDash: [5, 3], fill: false, stepped: stufe, order: 1 });
+        ds.push({ label: 'Ladezustand' + (quartal ? ' (Mittel)' : ''), data: dsoc, borderColor: F.soc, pointRadius: 0, borderWidth: 2, fill: false, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 0, zeitpunkt: true });
         if (quartal) {
             // Band: mittlere Hälfte der Tage (25 %- bis 75 %-Quantil); in der Legende ein Eintrag, im Tooltip beide Grenzen
             var iLo = ds.length;
-            ds.push({ label: 'Ladezustand 25 %-Quantil', data: dsLo, borderColor: F.soc + '66', borderWidth: 1, pointRadius: 0, fill: false, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 4, ohneLegende: true });
+            ds.push({ label: 'Ladezustand 25 %-Quantil', data: dsLo, borderColor: F.soc + '66', borderWidth: 1, pointRadius: 0, fill: false, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 4, ohneLegende: true, zeitpunkt: true });
             ds.push({ label: 'Ladezustand 75 %-Quantil', legendText: 'Ladezustand mittlere Hälfte der Tage', data: dsHi, borderColor: F.soc + '66', backgroundColor: F.soc + '26', borderWidth: 1, pointRadius: 0,
-                fill: { target: iLo }, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 4 });
+                fill: { target: iLo }, yAxisID: 'y2', einheit: '%', nachkomma: 0, order: 4, zeitpunkt: true });
         }
         if (spot) {
             ot.scales.y3 = { position: 'right', grid: { display: false }, ticks: { color: os.scales.y.ticks.color, callback: function (v) { return fmt(v) + ' ct'; } },
                 title: { display: true, text: 'Börsenpreis [ct/kWh]', color: os.scales.y.ticks.color } };
-            ds.push({ label: 'Börsenpreis (Day-Ahead)' + med, data: dpr, borderColor: '#e879f9', pointRadius: 0, borderWidth: 1.5, borderDash: [1, 2], fill: false, stepped: prof.schrittH < 1 ? 'middle' : false,
+            ds.push({ label: 'Börsenpreis (Day-Ahead)' + med, data: dpr, borderColor: '#e879f9', pointRadius: 0, borderWidth: 1.5, borderDash: [1, 2], fill: false, stepped: stufe,
                 yAxisID: 'y3', einheit: 'ct/kWh', nachkomma: 2, stack: 'preis', order: 0 });
         }
         // Legende und Tooltip in fachlicher Reihenfolge, gezeichnet wird nach „order“ (PV hinten, Ladezustand vorn)
@@ -2614,15 +2628,28 @@
             };
         }
         ot.plugins.tooltip.itemSort = function (a, b) { return a.datasetIndex - b.datasetIndex; };
+        // Tooltip: Zeitspanne des Schritts; Mittelwerte gelten für die Spanne, der Ladezustand für ihren Beginn
+        ot.plugins.tooltip.filter = function (it) { return it.dataIndex < spD || !!it.dataset.zeitpunkt; };
+        ot.plugins.tooltip.callbacks.title = function (items) {
+            var i = items.length ? items[0].dataIndex : 0;
+            return i < spD ? lab[i] + '–' + lab[i + 1] : lab[i];
+        };
+        var labelStandard = ot.plugins.tooltip.callbacks.label;
+        ot.plugins.tooltip.callbacks.label = function (c) {
+            if (!c.dataset.zeitpunkt) return labelStandard(c);
+            return U.tooltipText(Object.assign({}, c.dataset, { label: c.dataset.label + ' um ' + lab[c.dataIndex] }), c.parsed.y, {});
+        };
         var alt = charts['pvc-sp-tag'];
         if (alt && alt.data.datasets.length !== ds.length) { alt.destroy(); delete charts['pvc-sp-tag']; }   // Anzahl Teilanlagen geändert
         chart('pvc-sp-tag', { type: 'line', options: ot, data: { labels: lab, datasets: ds } });
 
         if (quartal) {
             caption('pvc-sp-tag-caption', 'Typischer Tag im ' + S.QUARTALE[quartal].label + ': je ' + (prof.schrittH < 1 ? 'Viertelstunde' : 'Stunde') + ' der Median über ' + fmt(tt.tage) +
-                ' Tage, für Last, PV je Teilanlage (Stundenwerte), Netzbezug mit Speicher' + (spot ? ' und Börsenpreis' : '') + ' jeweils getrennt gebildet. ' +
+                ' Tage, für Last, Netzbezug mit Speicher' + (spot ? ' und Börsenpreis' : '') + ' jeweils getrennt gebildet. ' +
+                (erz ? 'PV je Teilanlage ist der Mittelwert je Stunde – glatt, ohne Wetterzacken einzelner Stunden; der Schwerpunkt in der Legende zeigt, wann die Teilanlage im Mittel erzeugt (Sonnenhöchststand in Hannover ≈ 12:20 MEZ). ' : '') +
                 'Der Ladezustand ist als Mittelwert dargestellt, das Band zeigt die mittlere Hälfte der Tage (25 %- bis 75 %-Quantil): Der Speicher ist an manchen Tagen fast leer, an anderen voll – ein Median läge dann fast immer am Mindest-Ladezustand. ' +
                 'Die Kurven zeigen das übliche Verhalten in der Jahreszeit; weil jede für sich gemittelt ist, ergibt Last − PV nicht genau den Netzbezug. ' +
+                'Jeder Wert gilt für seinen Zeitschritt und ist als Stufe darüber gezeichnet (z. B. 11:00–12:00), Zeiten in MEZ ohne Sommerzeit. ' +
                 (pvJe.length > 1 ? 'Jede Teilanlage ist eine eigene Linie, damit die Ausrichtung am Tagesgang erkennbar ist; die Fläche dahinter ist ihre Summe. ' : '') +
                 (quartal === 'winter' ? 'Der Winter umfasst Januar, Februar und Dezember desselben Simulationsjahres. ' : '') +
                 (!erz ? 'Keine aktive PV-Teilanlage. ' : erz.quelle === 'pvgis' ? 'PV aus dem typischen Wetterjahr (PVGIS). ' : 'PV aus dem Ersatzmodell. '));
@@ -2634,8 +2661,9 @@
             : erz.quelle !== 'pvgis' ? 'PV aus dem Ersatzmodell (Näherung ohne reales Wetter). ' : 'PV mit dem Wetter des typischen Jahres (PVGIS) – einzelne Tage können bewölkt sein. ';
         var datum = tagInfo ? P.formatDate(tagInfo.iso) : 'Tag ' + (d + 1);
         caption('pvc-sp-tag-caption', 'Beispieltag ' + (tagWahl.modus === 'datum' ? '' : MODUS_TEXT[tagWahl.modus] + ' ') + '(' + datum + '): Last' + (prof.schrittH < 1 ? ' (¼-h-Werte)' : ' (Stundenwerte)') +
-            ', PV je Teilanlage als eigene Linie' + (pvJe.length > 1 ? ' (Fläche = Summe)' : '') + (prof.schrittH < 1 ? ' (Stundenwerte, daher Treppenform)' : '') + ', Netzbezug mit Speicher und Ladezustand (rechte Achse)' +
-            (spot ? ', dazu der Börsenpreis der Stunde (äußere rechte Achse' + (cp ? '; die Preisoptimierung lädt in den günstigen und entlädt in den teuren Stunden' : '') + ')' : '') + '. ' + wetter);
+            ', PV je Teilanlage als eigene Linie' + (pvJe.length > 1 ? ' (Fläche = Summe)' : '') + ' mit Schwerpunkt des Tagesgangs, Netzbezug mit Speicher und Ladezustand (rechte Achse)' +
+            (spot ? ', dazu der Börsenpreis der Stunde (äußere rechte Achse' + (cp ? '; die Preisoptimierung lädt in den günstigen und entlädt in den teuren Stunden' : '') + ')' : '') +
+            '. Jeder Wert gilt für seinen Zeitschritt und ist als Stufe darüber gezeichnet (z. B. 11:00–12:00), Zeiten in MEZ ohne Sommerzeit; der Ladezustand gilt für den Zeitpunkt. ' + wetter);
     }
 
     /** Glossar im Speicher-Tab und im Report-Anhang (#37); Texte ohne Zahlen, daher einmalig. */
