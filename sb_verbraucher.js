@@ -371,6 +371,40 @@
             de(v.bgf) + ' m² BGF × ' + de(gebaeudeKennwert(v)) + ' kWh/(m²·a) = ' + de(gebaeudeJahresverbrauch(v) / 1000, 1) + ' MWh/a');
     };
 
+    /* ------------------------------------------------------------------ */
+    /* Sonstige Verbraucher (#58)                                          */
+    /* ------------------------------------------------------------------ */
+
+    function konstant(v) { return v.art_sonstige === 'konstant'; }
+    function zeitweise(v) { return konstant(v) && !v.ganzjaehrig; }
+
+    felderRegistrieren('sonstige', [
+        { key: 'art_sonstige', abschnitt: 'Lastprofil', label: 'Art des Profils', type: 'select', default: 'konstant', cat: 'stellschraube',
+            options: [{ value: 'konstant', label: 'konstante Last mit Betriebszeiten' }, { value: 'profil', label: 'eigenes Profil (CSV/XLSX, ¼ h oder Stunde)' }] },
+        { key: 'leistung_kw', abschnitt: 'Lastprofil', label: 'Leistung im Betrieb', unit: 'kW', type: 'number', step: 1, min: 0, max: 1e6, default: 100, cat: 'standort', sichtbar: konstant },
+        { key: 'ganzjaehrig', abschnitt: 'Lastprofil', label: 'Betrieb', type: 'bool', default: false, cat: 'annahme', checkLabel: 'durchgehend (8.760 h/a)', sichtbar: konstant },
+        { key: 'von', abschnitt: 'Lastprofil', label: 'Betrieb von', unit: 'Uhr', type: 'number', step: 0.25, min: 0, max: 23.75, default: 7, cat: 'annahme', sichtbar: zeitweise,
+            help: 'Dezimal: 7,5 = 07:30 Uhr. Liegt „bis“ vor „von“, läuft der Verbraucher über Mitternacht bis zum Folgetag.' },
+        { key: 'bis', abschnitt: 'Lastprofil', label: 'Betrieb bis', unit: 'Uhr', type: 'number', step: 0.25, min: 0, max: 24, default: 16, cat: 'annahme', sichtbar: zeitweise },
+        { key: 'tage', abschnitt: 'Lastprofil', label: 'Betriebstage', type: 'select', options: TAGE_OPT, default: 'werktage', cat: 'annahme', sichtbar: zeitweise },
+        { key: 'skalieren', abschnitt: 'Lastprofil', label: 'Skalierung', type: 'bool', default: false, cat: 'stellschraube', checkLabel: 'auf eine Jahresenergie skalieren',
+            sichtbar: function (v) { return !konstant(v); },
+            help: 'Form des eingelesenen Profils behalten, Jahressumme auf den eingegebenen Wert setzen.' },
+        { key: 'jahresenergie', abschnitt: 'Lastprofil', label: 'Jahresenergie', unit: 'kWh/a', type: 'number', step: 1000, min: 0, max: 1e10, default: 100000, cat: 'annahme',
+            sichtbar: function (v) { return !konstant(v) && v.skalieren; } }
+    ]);
+
+    TYPEN.sonstige.kurz = function (v) {
+        if (!konstant(v)) {
+            return 'Eigenes Profil' + (v.profil ? ' „' + v.profil.name + '“ (' + de(v.profil.energieKWh / 1000, 1) + ' MWh/a, Spitze ' + de(v.profil.peakKW) + ' kW)' : ' – noch nicht eingelesen') +
+                (v.skalieren ? ' · skaliert auf ' + de(v.jahresenergie / 1000, 1) + ' MWh/a' : '');
+        }
+        if (v.ganzjaehrig) return de(v.leistung_kw, 1) + ' kW durchgehend';
+        var opt = TAGE_OPT.filter(function (o) { return o.value === v.tage; })[0];
+        var uhr = function (h) { var m = Math.round(h * 60); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); };
+        return de(v.leistung_kw, 1) + ' kW · ' + uhr(v.von) + '–' + uhr(v.bis) + ' Uhr · ' + (opt ? opt.label : v.tage);
+    };
+
     var api = {
         JAHR_START: JAHR_START,
         ALLGEMEIN: ALLGEMEIN,

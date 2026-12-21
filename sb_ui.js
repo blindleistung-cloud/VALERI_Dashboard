@@ -497,6 +497,12 @@
 
     function onInput(e) {
         var t = e.target;
+        var pid = t.getAttribute && t.getAttribute('data-vb-profil');
+        if (pid && t.type === 'file') {
+            if (e.type === 'change' && t.files && t.files[0]) SB.importProfil(pid, t.files[0], UI.importOpt('sb-vbp-' + pid));
+            return;
+        }
+        if (t.closest && t.closest('[data-import-opt]')) return;   // Import-Optionen gehören zu keinem Feld
         var id = t.getAttribute && t.getAttribute('data-vb-id');
         var key = t.getAttribute && t.getAttribute('data-vkey');
         if (!id || !key) return;
@@ -517,6 +523,7 @@
         else if (action === 'sb-vb-loeschen') SB.deleteVerbraucher(id);
         else if (action === 'sb-vb-hoch') SB.moveVerbraucher(id, -1);
         else if (action === 'sb-vb-runter') SB.moveVerbraucher(id, 1);
+        else if (action === 'sb-vb-profil-loeschen') SB.deleteProfil(id);
         else if (action === 'sb-vb-geb-wp') {
             var g = SB.findeVerbraucher(id);
             if (!g) return;
@@ -525,6 +532,19 @@
             renderListe(SB.getState());
         }
     }
+
+    /** Sonstige: Import eines eigenen Profils (#58) – gleicher Leser wie der Lastgang-Import. */
+    V.TYPEN.sonstige.extraHTML = function (v) {
+        if (v.art_sonstige !== 'profil') return '';
+        var p = v.profil;
+        return '<h5>Eigenes Profil</h5>' +
+            (p ? '<p>📄 <b>' + esc(p.name) + '</b> · Jahr ' + p.jahr + ' · ' + fmt(p.energieKWh / 1000, 1) + ' MWh/a · Spitze ' + fmt(p.peakKW, 0) + ' kW · eingelesen ' +
+                esc(new Date(p.importedAt).toLocaleDateString('de-DE')) + ' <button type="button" class="pvc-icon-btn pvc-no-report" data-action="sb-vb-profil-loeschen" data-vb-id="' + esc(v.id) + '" title="Profil löschen">🗑️</button></p>' +
+                (p.hinweise && p.hinweise.length ? UI.hinweis(p.hinweise.map(esc).join('<br>')) : '')
+                : '<p class="pvc-muted">Noch kein Profil eingelesen. Format wie beim Lastgang-Import: Zeitstempel und Leistung (kW) oder Energie (kWh) je ¼ h oder Stunde, CSV oder XLSX.</p>') +
+            '<div class="sb-import-row pvc-no-report" data-import-opt><label class="pvc-file-btn btn-secondary">📂 Profil einlesen …<input type="file" accept=".csv,.txt,.xlsx,text/csv" hidden data-vb-profil="' + esc(v.id) + '"></label>' +
+            UI.importOptHTML('sb-vbp-' + v.id) + '</div>';
+    };
 
     /** Neues Gebäude: Verknüpfung zu einer eigenen Wärmepumpe (#57). */
     V.TYPEN.gebaeude.extraHTML = function (v) {

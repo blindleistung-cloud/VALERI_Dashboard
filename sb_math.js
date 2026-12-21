@@ -672,6 +672,61 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Sonstige Verbraucher (#58): konstante Last oder eigenes Profil      */
+    /* ------------------------------------------------------------------ */
+
+    /** Konstante Last an Betriebstagen von–bis (über Mitternacht bis zum Folgetag). */
+    function konstanteLast(v, tage) {
+        var el = new Float64Array(SLOTS), p = v.leistung_kw;
+        if (v.ganzjaehrig) { el.fill(p); return el; }
+        var a = Math.round(v.von * 4), b = Math.round(v.bis * 4);
+        for (var d = 0; d < tage.length; d++) {
+            if (!einsatztag(tage[d], v.tage)) continue;
+            var start = d * SLOTS_TAG + a, ende = d * SLOTS_TAG + (b > a ? b : b + SLOTS_TAG);
+            for (var i = start; i < ende && i < SLOTS; i++) el[i] = p;
+        }
+        return el;
+    }
+
+    function wochentagJan1(jahr) { return new Date(Date.UTC(jahr, 0, 1)).getUTCDay(); }
+    /**
+     * Profil eines anderen Jahres auf die Wochentage des Bezugsjahres ausrichten:
+     * Verschiebung um höchstens ± 3 Tage, am Jahresrand zyklisch.
+     */
+    function wochentageAusrichten(werte, vonJahr, nachJahr) {
+        var delta = ((wochentagJan1(nachJahr) - wochentagJan1(vonJahr)) % 7 + 7) % 7;
+        if (delta > 3) delta -= 7;
+        if (!delta) return { werte: werte, tage: 0 };
+        var out = new Float64Array(SLOTS), off = delta * SLOTS_TAG;
+        for (var i = 0; i < SLOTS; i++) out[i] = werte[((i + off) % SLOTS + SLOTS) % SLOTS];
+        return { werte: out, tage: delta };
+    }
+
+    /** Lastprofil eines sonstigen Verbrauchers. opt: { tage, jahr, zeitreihen, energieFaktor }. */
+    function sonstige(v, opt) {
+        opt = opt || {};
+        var f = opt.energieFaktor || 1, hinweise = [], el;
+        if (v.art_sonstige === 'konstant') {
+            el = konstanteLast(v, opt.tage);
+            if (f !== 1) for (var i = 0; i < SLOTS; i++) el[i] *= f;
+            return { el: el, hinweise: hinweise, zusatz: v.ganzjaehrig ? '' : fmtDe(statistik(el).energieKWh / Math.max(v.leistung_kw, 1e-9)) + ' Betriebsstunden' };
+        }
+        var z = opt.zeitreihen && opt.zeitreihen['profil:' + v.id];
+        if (!v.profil) return { el: new Float64Array(SLOTS), hinweise: ['Noch kein Profil eingelesen.'], fehlt: true };
+        if (!z || z.id !== v.profil.id || !z.werte || z.werte.length !== SLOTS) {
+            return { el: new Float64Array(SLOTS), hinweise: ['Das Profil „' + v.profil.name + '“ ist in diesem Browser nicht vorhanden – bitte erneut einlesen.'], fehlt: true };
+        }
+        var a = opt.jahr && z.jahr && z.jahr !== opt.jahr ? wochentageAusrichten(z.werte, z.jahr, opt.jahr) : { werte: z.werte, tage: 0 };
+        if (a.tage) hinweise.push('Profil aus ' + z.jahr + ' um ' + fmtDe(Math.abs(a.tage)) + (Math.abs(a.tage) === 1 ? ' Tag' : ' Tage') + ' verschoben, damit die Wochentage zum Bezugskalender ' + opt.jahr + ' passen.');
+        el = Float64Array.from(a.werte);
+        var e = statistik(el).energieKWh;
+        var k = (v.skalieren ? (e > 0 ? v.jahresenergie / e : 0) : 1) * f;
+        if (v.skalieren && !(e > 0)) hinweise.push('Das Profil enthält keine Energie – Skalierung nicht möglich.');
+        if (k !== 1) for (var j = 0; j < SLOTS; j++) el[j] *= k;
+        return { el: el, hinweise: hinweise, zusatz: 'Profil „' + v.profil.name + '“' + (v.skalieren ? ' × ' + fmtDe(k, 3) : '') };
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Lastprofile der Verbraucher                                         */
     /* ------------------------------------------------------------------ */
 
@@ -696,6 +751,9 @@
         },
         gebaeude: function (v, ctx) {
             return gebaeude(v, { tage: ctx.tage, energieFaktor: ctx.opt.energieFaktor });
+        },
+        sonstige: function (v, ctx) {
+            return sonstige(v, { tage: ctx.tage, jahr: ctx.jahr, zeitreihen: ctx.zeitreihen, energieFaktor: ctx.opt.energieFaktor });
         }
     };
 
@@ -708,7 +766,7 @@
         var r = modell(v, ctx);
         var st = statistik(r.el);
         r.energieKWh = st.energieKWh; r.peakKW = st.peakKW; r.peakIndex = st.peakIndex;
-        if (cache) { cache.vb = cache.vb || {}; cache.vb[key] = r; }
+        if (cache && !r.fehlt) { cache.vb = cache.vb || {}; cache.vb[key] = r; }   // fehlende Zeitreihe: nach dem Laden neu rechnen
         return r;
     }
 
@@ -795,6 +853,9 @@
         emobilitaet: emobilitaet,
         jahreszeit: jahreszeit,
         gebaeude: gebaeude,
+        konstanteLast: konstanteLast,
+        wochentageAusrichten: wochentageAusrichten,
+        sonstige: sonstige,
         szenarioFaktoren: szenarioFaktoren,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,
