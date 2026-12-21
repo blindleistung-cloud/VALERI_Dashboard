@@ -243,6 +243,72 @@
             (v.bestand_typ && v.bestand_typ !== 'keiner' ? ' · Bestand: ' + ((bestandTyp(v) || {}).label || v.bestand_typ) : '');
     };
 
+    /* ------------------------------------------------------------------ */
+    /* E-Mobilität (#56)                                                   */
+    /* ------------------------------------------------------------------ */
+
+    var TAGE_OPT = [
+        { value: 'werktage', label: 'Mo–Fr (ohne Feiertage)' },
+        { value: 'mo_sa', label: 'Mo–Sa (ohne Feiertage)' },
+        { value: 'taeglich', label: 'täglich' }
+    ];
+    var STRATEGIEN = {
+        ungesteuert: 'ungesteuert (sofort mit voller Leistung)',
+        lastmanagement: 'Lastmanagement (Leistungsdeckel)',
+        pv: 'PV-geführt (Überschuss bevorzugt)'
+    };
+
+    function gruppenFelder(g, def) {
+        var p = 'g' + g + '_', ab = 'Fahrzeuggruppe ' + g;
+        var vis = g === 1 ? undefined : function (v) { return v.g2; };
+        return [
+            { key: p + 'name', abschnitt: ab, label: 'Bezeichnung der Gruppe', type: 'text', default: def.name, cat: 'stellschraube', sichtbar: vis },
+            { key: p + 'anzahl', abschnitt: ab, label: 'Anzahl Fahrzeuge', unit: 'Stk.', type: 'number', step: 1, min: 0, max: 1e5, default: def.anzahl, cat: 'stellschraube', sichtbar: vis },
+            { key: p + 'km', abschnitt: ab, label: 'Fahrleistung je Einsatztag', unit: 'km/Tag', type: 'number', step: 1, min: 0, max: 2000, default: def.km, cat: 'annahme', sichtbar: vis },
+            { key: p + 'verbrauch', abschnitt: ab, label: 'Verbrauch inkl. Ladeverluste', unit: 'kWh/100 km', type: 'number', step: 0.5, min: 5, max: 200, default: def.verbrauch, cat: 'annahme', sichtbar: vis,
+                quelle: 'Annahme: Pkw 18–22, Transporter 25–35, Lkw 100–130 kWh/100 km' },
+            { key: p + 'quote', abschnitt: ab, label: 'Anwesenheit (Fahrzeug lädt an einem Einsatztag)', unit: '%', type: 'number', step: 1, min: 0, max: 100, default: def.quote, cat: 'annahme', sichtbar: vis,
+                help: 'Urlaub, Außentermine, Werkstatt: Anteil der Einsatztage, an denen ein Fahrzeug tatsächlich am Standort lädt (zufällig je Fahrzeug und Tag).' },
+            { key: p + 'tage', abschnitt: ab, label: 'Einsatztage', type: 'select', options: TAGE_OPT, default: def.tage, cat: 'annahme', sichtbar: vis },
+            { key: p + 'ankunft', abschnitt: ab, label: 'Ankunft am Standort (Mittelwert)', unit: 'Uhr', type: 'number', step: 0.25, min: 0, max: 23.75, default: def.ankunft, cat: 'annahme', sichtbar: vis,
+                help: 'Dezimal: 7,5 = 07:30 Uhr. Liegt die Abfahrt vor der Ankunft, steht das Fahrzeug über Nacht.' },
+            { key: p + 'ankunft_s', abschnitt: ab, label: 'Streuung Ankunft (Standardabweichung)', unit: 'h', type: 'number', step: 0.25, min: 0, max: 6, default: def.streuung, cat: 'annahme', sichtbar: vis },
+            { key: p + 'abfahrt', abschnitt: ab, label: 'Abfahrt (Mittelwert)', unit: 'Uhr', type: 'number', step: 0.25, min: 0, max: 23.75, default: def.abfahrt, cat: 'annahme', sichtbar: vis },
+            { key: p + 'abfahrt_s', abschnitt: ab, label: 'Streuung Abfahrt (Standardabweichung)', unit: 'h', type: 'number', step: 0.25, min: 0, max: 6, default: def.streuung, cat: 'annahme', sichtbar: vis },
+            { key: p + 'kw', abschnitt: ab, label: 'Max. Ladeleistung des Fahrzeugs (AC/DC)', unit: 'kW', type: 'number', step: 1, min: 1, max: 1000, default: def.kw, cat: 'annahme', sichtbar: vis,
+                help: 'Begrenzt zusammen mit der Ladepunktleistung. Viele Pkw laden AC nur mit 11 kW.' }
+        ];
+    }
+
+    felderRegistrieren('emob', gruppenFelder(1, { name: 'Dienstfahrzeuge', anzahl: 20, km: 60, verbrauch: 20, quote: 90, tage: 'werktage', ankunft: 7.5, abfahrt: 16.5, streuung: 1, kw: 11 })
+        .concat([{ key: 'g2', abschnitt: 'Fahrzeuggruppe 2', label: 'Zweite Fahrzeuggruppe', type: 'bool', default: false, cat: 'stellschraube', checkLabel: 'weitere Gruppe am selben Ladepark',
+            help: 'Zum Beispiel Pendler- oder Besucherfahrzeuge neben der Dienstflotte. Beide Gruppen teilen sich Ladepunkte und Leistungsdeckel.' }])
+        .concat(gruppenFelder(2, { name: 'Pendlerfahrzeuge', anzahl: 30, km: 40, verbrauch: 18, quote: 80, tage: 'werktage', ankunft: 8, abfahrt: 16, streuung: 1, kw: 11 }))
+        .concat([
+            { key: 'lp_anzahl', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Anzahl Ladepunkte', unit: 'Stk.', type: 'number', step: 1, min: 1, max: 1e5, default: 20, cat: 'stellschraube',
+                help: 'Sind mehr Fahrzeuge da als Ladepunkte, warten sie, bis ein Ladepunkt frei wird.' },
+            { key: 'lp_kw', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Leistung je Ladepunkt', unit: 'kW', type: 'number', step: 1, min: 1, max: 1000, default: 11, cat: 'stellschraube',
+                help: 'AC 11 oder 22 kW, DC 50–150 kW.' },
+            { key: 'lp_freigabe', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Ladepunkt wird frei', type: 'select', default: 'abfahrt', cat: 'annahme',
+                options: [{ value: 'abfahrt', label: 'erst bei Abfahrt (Fahrzeug bleibt stehen)' }, { value: 'voll', label: 'nach Vollladung (Fahrzeug wird umgeparkt)' }] },
+            { key: 'strategie', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Ladestrategie', type: 'select', default: 'ungesteuert', cat: 'stellschraube',
+                options: Object.keys(STRATEGIEN).map(function (k) { return { value: k, label: STRATEGIEN[k] }; }),
+                help: 'Lastmanagement verteilt den Leistungsdeckel nach frühester Abfahrt. PV-geführt lädt so viel wie nötig, um bis zur Abfahrt voll zu sein, und darüber hinaus nur mit PV-Überschuss aus dem PV-Campus.' },
+            { key: 'lm_deckel_kw', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Leistungsdeckel des Ladeparks', unit: 'kW', type: 'number', step: 1, min: 0, max: 1e6, default: 100, cat: 'stellschraube',
+                sichtbar: function (v) { return v.strategie !== 'ungesteuert'; },
+                help: 'Höchstleistung aller Ladepunkte zusammen. Bei „PV-geführt“ 0 = ohne Deckel.' },
+            { key: 'seed', abschnitt: 'Ladeinfrastruktur und Strategie', label: 'Startwert der Zufallszahlen (Seed)', unit: '', type: 'number', step: 1, min: 1, max: 2147483647, default: 1, cat: 'stellschraube',
+                help: 'Gleicher Seed ergibt exakt dasselbe Ladeprofil. Ein anderer Seed zeigt, wie stark Spitze und Gleichzeitigkeit vom Zufall abhängen.' }
+        ]));
+    TYPEN.emob.STRATEGIEN = STRATEGIEN;
+
+    TYPEN.emob.kurz = function (v) {
+        var n = v.g1_anzahl + (v.g2 ? v.g2_anzahl : 0);
+        var kwh = v.g1_anzahl * v.g1_km * v.g1_verbrauch / 100 + (v.g2 ? v.g2_anzahl * v.g2_km * v.g2_verbrauch / 100 : 0);
+        return de(n) + ' Fahrzeuge · ≈ ' + de(kwh) + ' kWh je Einsatztag · ' + de(v.lp_anzahl) + ' × ' + de(v.lp_kw) + ' kW · ' +
+            (STRATEGIEN[v.strategie] || '').replace(/ \(.*\)$/, '') + (v.strategie !== 'ungesteuert' && v.lm_deckel_kw > 0 ? ' ' + de(v.lm_deckel_kw) + ' kW' : '');
+    };
+
     var api = {
         JAHR_START: JAHR_START,
         ALLGEMEIN: ALLGEMEIN,

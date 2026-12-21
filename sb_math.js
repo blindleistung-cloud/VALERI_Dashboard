@@ -468,6 +468,164 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* E-Mobilität (#56): ¼-h-Ladesimulation mit festem Seed               */
+    /* ------------------------------------------------------------------ */
+
+    function fmtDe(x, d) { return Number(x).toLocaleString('de-DE', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+
+    /** Mulberry32 – kleiner, reproduzierbarer Zufallsgenerator (0 ≤ x < 1). */
+    function mulberry32(seed) {
+        var a = seed >>> 0;
+        return function () {
+            a = (a + 0x6D2B79F5) >>> 0;
+            var t = a;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+    /** Normalverteilte Zufallszahl (Box-Muller). */
+    function normal(rng, mittel, sd) {
+        if (!(sd > 0)) return mittel;
+        var u = 1 - rng(), w = rng();
+        return mittel + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * w);
+    }
+
+    function einsatztag(t, art) {
+        if (art === 'taeglich') return true;
+        if (t.typ === 'sonntag') return false;           // Sonntage und Feiertage
+        return art === 'mo_sa' || t.typ === 'werktag';
+    }
+
+    /**
+     * Ladevorgänge einer Fahrzeuggruppe: je Fahrzeug und Einsatztag mit Wahrscheinlichkeit „Anwesenheit“
+     * eine Standzeit (Ankunft/Abfahrt normalverteilt, auf ¼ h gerundet) mit Energiebedarf km × Verbrauch.
+     */
+    function ladevorgaenge(v, g, tage, rng, energieFaktor) {
+        var p = 'g' + g + '_', out = [];
+        var n = Math.round(v[p + 'anzahl']), kwh = v[p + 'km'] * v[p + 'verbrauch'] / 100 * (energieFaktor || 1);
+        if (!(n > 0) || !(kwh > 0)) return out;
+        var ueberNacht = v[p + 'abfahrt'] <= v[p + 'ankunft'];
+        var pKw = v[p + 'kw'], quote = v[p + 'quote'] / 100;
+        for (var d = 0; d < tage.length; d++) {
+            if (!einsatztag(tage[d], v[p + 'tage'])) continue;
+            for (var f = 0; f < n; f++) {
+                var da = rng() < quote;
+                var an = normal(rng, v[p + 'ankunft'], v[p + 'ankunft_s']);
+                var ab = normal(rng, v[p + 'abfahrt'], v[p + 'abfahrt_s']) + (ueberNacht ? 24 : 0);
+                if (!da) continue;
+                an = Math.min(Math.max(an, 0), 23.75);
+                if (ab < an + 0.25) ab = an + 0.25;
+                var sAn = d * SLOTS_TAG + Math.round(an * 4), sAb = d * SLOTS_TAG + Math.round(ab * 4);
+                if (sAb <= sAn) sAb = sAn + 1;
+                out.push({ an: sAn, ab: sAb, rest: kwh, soll: kwh, pMax: pKw, gruppe: g });
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Simulation des Ladeparks. opt: { tage, pvUeberschuss (kW je ¼ h, optional), energieFaktor }.
+     * Liefert { el, summen, hinweise, zusatz }.
+     */
+    function emobilitaet(v, opt) {
+        opt = opt || {};
+        var tage = opt.tage, dt = 0.25;
+        var rng = mulberry32(Math.round(v.seed) || 1);
+        var ses = ladevorgaenge(v, 1, tage, rng, opt.energieFaktor);
+        if (v.g2) ses = ses.concat(ladevorgaenge(v, 2, tage, rng, opt.energieFaktor));
+        ses.sort(function (a, b) { return a.an - b.an || a.ab - b.ab; });
+        var lpKw = v.lp_kw, nLp = Math.max(1, Math.round(v.lp_anzahl));
+        var strategie = v.strategie, deckel = v.lm_deckel_kw > 0 ? v.lm_deckel_kw : Infinity;
+        var pv = strategie === 'pv' ? opt.pvUeberschuss : null;
+        var hinweise = [];
+        if (strategie === 'pv' && !pv) {
+            hinweise.push('Kein PV-Überschuss aus dem PV-Campus verfügbar – PV-geführt wird wie Lastmanagement gerechnet.');
+            strategie = 'lastmanagement';
+        }
+        if (strategie === 'lastmanagement' && !isFinite(deckel)) deckel = nLp * lpKw;
+
+        var el = new Float64Array(SLOTS), pvKWh = 0;
+        var wartend = [], steckt = [], next = 0;
+        var s = { sollKWh: 0, geladenKWh: 0, unerfuelltKWh: 0, offenKWh: 0, vorgaenge: ses.length, ohneLadepunkt: 0, wartezeitH: 0, unvollstaendig: 0 };
+        ses.forEach(function (x) { if (x.an < SLOTS) s.sollKWh += x.soll; });
+        var i, k, x;
+
+        for (var t = 0; t < SLOTS; t++) {
+            while (next < ses.length && ses[next].an <= t) wartend.push(ses[next++]);
+            // Abfahrten
+            for (i = steckt.length - 1; i >= 0; i--) {
+                x = steckt[i];
+                if (x.ab <= t) { if (x.rest > 1e-6) { s.unerfuelltKWh += x.rest; s.unvollstaendig++; } steckt.splice(i, 1); }
+            }
+            for (i = wartend.length - 1; i >= 0; i--) {
+                x = wartend[i];
+                if (x.ab <= t) { s.unerfuelltKWh += x.rest; s.ohneLadepunkt++; s.unvollstaendig++; wartend.splice(i, 1); }
+            }
+            // freie Ladepunkte in Ankunftsreihenfolge belegen
+            while (steckt.length < nLp && wartend.length) steckt.push(wartend.shift());
+            s.wartezeitH += wartend.length * dt;
+            if (!steckt.length) continue;
+
+            var pMax = steckt.map(function (y) { return Math.min(y.pMax, lpKw, y.rest / dt); });
+            var p = new Float64Array(steckt.length), summe = 0;
+            if (strategie === 'ungesteuert') {
+                for (k = 0; k < steckt.length; k++) { p[k] = pMax[k]; summe += p[k]; }
+            } else {
+                var ord = steckt.map(function (y, j) { return j; }).sort(function (a, b) { return steckt[a].ab - steckt[b].ab || steckt[a].an - steckt[b].an; });
+                var budget;
+                if (strategie === 'pv') {
+                    // Pflichtladung: was nach diesem Viertel mit voller Leistung nicht mehr bis zur Abfahrt passt
+                    // Mit Deckel steht jedem Fahrzeug später im Mittel nur sein Anteil am Deckel zur Verfügung.
+                    var pflicht = 0, anteil = deckel / steckt.length;
+                    for (k = 0; k < steckt.length; k++) {
+                        var rest = steckt[k].rest - Math.min(steckt[k].pMax, lpKw, anteil) * Math.max(0, steckt[k].ab - t - 1) * dt;
+                        p[k] = Math.min(pMax[k], Math.max(0, rest / dt));
+                        pflicht += p[k];
+                    }
+                    budget = Math.min(deckel, Math.max(pflicht, pv ? Math.max(0, pv[t]) : 0));
+                    if (pflicht > deckel) {         // Deckel gilt auch für die Pflichtladung: nach frühester Abfahrt kürzen
+                        var b = deckel;
+                        ord.forEach(function (j) { p[j] = Math.min(p[j], b); b -= p[j]; });
+                        pflicht = deckel;
+                    }
+                    summe = pflicht;
+                    var frei = budget - pflicht;
+                    ord.forEach(function (j) { if (frei <= 1e-12) return; var z = Math.min(pMax[j] - p[j], frei); p[j] += z; frei -= z; summe += z; });
+                    if (pv) pvKWh += Math.min(summe, Math.max(0, pv[t])) * dt;
+                } else {
+                    budget = deckel;
+                    ord.forEach(function (j) { var z = Math.min(pMax[j], budget); p[j] = z; budget -= z; summe += z; });
+                }
+            }
+            el[t] = summe;
+            for (k = steckt.length - 1; k >= 0; k--) {
+                steckt[k].rest -= p[k] * dt;
+                s.geladenKWh += p[k] * dt;
+                if (steckt[k].rest <= 1e-6) { steckt[k].rest = 0; if (v.lp_freigabe === 'voll') steckt.splice(k, 1); }
+            }
+        }
+        steckt.concat(wartend).forEach(function (y) { s.offenKWh += y.rest; });
+
+        var st = statistik(el);
+        s.peakKW = st.peakKW;
+        s.anschlussKW = nLp * lpKw;
+        s.gleichzeitigkeit = s.anschlussKW > 0 ? st.peakKW / s.anschlussKW : 0;
+        s.anteilUnerfuellt = s.sollKWh > 0 ? s.unerfuelltKWh / s.sollKWh : 0;
+        s.pvKWh = pvKWh;
+        s.pvAnteil = s.geladenKWh > 0 ? pvKWh / s.geladenKWh : 0;
+        if (s.anteilUnerfuellt > 0.005) {
+            hinweise.push(fmtDe(s.anteilUnerfuellt * 100, 1) + ' % der Ladeenergie (' + fmtDe(s.unerfuelltKWh / 1000, 1) + ' MWh/a, ' + fmtDe(s.unvollstaendig) +
+                ' Ladevorgänge) bis zur Abfahrt nicht geladen' + (s.ohneLadepunkt ? ', davon ' + fmtDe(s.ohneLadepunkt) + ' ohne freien Ladepunkt' : '') +
+                ' – mehr Ladepunkte, höhere Leistung oder ein höherer Leistungsdeckel nötig.');
+        }
+        var zusatz = 'Gleichzeitigkeit ' + fmtDe(s.gleichzeitigkeit * 100) + ' % von ' + fmtDe(s.anschlussKW) + ' kW' +
+            (s.anteilUnerfuellt > 0.0005 ? ' · ' + fmtDe(s.anteilUnerfuellt * 100, 1) + ' % nicht geladen' : '') +
+            (pv ? ' · PV-Anteil ' + fmtDe(s.pvAnteil * 100) + ' %' : '');
+        return { el: el, summen: s, hinweise: hinweise, zusatz: zusatz };
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Lastprofile der Verbraucher                                         */
     /* ------------------------------------------------------------------ */
 
@@ -486,6 +644,9 @@
             r.elStunden = r.el;
             r.el = stundenZuViertel(r.elStunden);
             return r;
+        },
+        emob: function (v, ctx) {
+            return emobilitaet(v, { tage: ctx.tage, pvUeberschuss: ctx.pvUeberschuss, energieFaktor: ctx.opt.energieFaktor });
         }
     };
 
@@ -580,6 +741,9 @@
         ampel: ampel,
         netzkosten: netzkosten,
         viertelUeber: viertelUeber,
+        mulberry32: mulberry32,
+        ladevorgaenge: ladevorgaenge,
+        emobilitaet: emobilitaet,
         szenarioFaktoren: szenarioFaktoren,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,
