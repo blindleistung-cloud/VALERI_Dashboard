@@ -40,6 +40,7 @@
             basis: null,         // Metadaten eines eigenen Basislastgangs (Werte in IndexedDB)
             verbraucher: [],     // neue Verbraucher (sb_verbraucher.js)
             uebergabe: null,     // Metadaten der letzten Übergabe an den PV-Campus
+            beispiel: null,      // Kennzeichnung, wenn aus dem Beispielprojekt geladen (#62)
             ui: { activeTab: TABS[0], szenario: 'likely', jahr: null }
         };
     }
@@ -52,6 +53,7 @@
         out.sources = isPlainObject(s.sources) ? s.sources : {};
         out.basis = isPlainObject(s.basis) ? s.basis : null;
         out.uebergabe = isPlainObject(s.uebergabe) ? s.uebergabe : null;
+        out.beispiel = isPlainObject(s.beispiel) ? s.beispiel : null;
         var V = root.SBVerbraucher;
         out.verbraucher = Array.isArray(s.verbraucher) ? s.verbraucher.filter(isPlainObject) : [];
         if (V) out.verbraucher = out.verbraucher.map(V.normalize).filter(Boolean);
@@ -619,6 +621,44 @@
         });
     }
 
+    /* ---------- Beispielprojekt (#62) ---------- */
+
+    var BEISPIEL = 'beispiele/strombedarf/beispiel1';
+
+    /** Zustand aus einem Beispiel-Datensatz (data/beispiele/strombedarf/beispiel1.json); rein, in Node testbar. */
+    function beispielZustand(b) {
+        var V = root.SBVerbraucher, z = b && b.zustand;
+        if (!z || !Array.isArray(z.verbraucher)) throw new Error('Beispiel-Datensatz ohne Zustand.');
+        var s = createDefaultState();
+        s.values = clone(z.values || {});
+        s.verbraucher = z.verbraucher.map(function (x) { return V.normalize(Object.assign(V.createVerbraucher(x.typ), clone(x))); }).filter(Boolean);
+        s.ui.activeTab = 'tab-ausbau';
+        s.beispiel = { id: b.id, titel: b.titel, kennzeichnung: b.kennzeichnung, steckbrief: b.steckbrief || null };
+        return normalizeState(s);
+    }
+
+    function ladeBeispiel() {
+        if (!root.PVCData) return Promise.resolve();
+        if (typeof confirm === 'function' && !confirm('Beispielprojekt laden?\n\nDie aktuellen Eingaben und eigene Zeitreihen werden ersetzt. ' +
+            'Wenn Sie sie behalten möchten, sichern Sie sie vorher mit „⬇️ Export“ als JSON.')) return Promise.resolve();
+        return root.PVCData.load(BEISPIEL).then(function (b) {
+            var keys = Object.keys(benoetigteZeitreihen(state));
+            var z = beispielZustand(b);
+            return Promise.all(keys.map(function (k) { return zeitreiheLoeschen(k).catch(function () {}); })).then(function () {
+                state = z;
+                context.cache = {};
+                save();
+                renderAll();
+                openTab(state.ui.activeTab);
+                recalculate();
+                showStatus('„' + b.titel + '“ geladen – ' + b.kennzeichnung + '.', 'info');
+                return z;
+            });
+        }).catch(function (e) {
+            showStatus('Beispielprojekt konnte nicht geladen werden: ' + e.message, 'error');
+        });
+    }
+
     root.SB = {
         STORAGE_KEY: STORAGE_KEY,
         SCHEMA_VERSION: SCHEMA_VERSION,
@@ -681,6 +721,8 @@
         exportJSON: exportJSON,
         importJSON: importJSON,
         resetAll: resetAll,
+        beispielZustand: beispielZustand,
+        ladeBeispiel: ladeBeispiel,
         init: init
     };
 

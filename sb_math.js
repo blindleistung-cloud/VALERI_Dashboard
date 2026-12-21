@@ -744,9 +744,15 @@
     /* Lastprofile der Verbraucher                                         */
     /* ------------------------------------------------------------------ */
 
-    /** Szenario-Faktoren (Likely = Eingaben; Worst/Best ergänzt #62). */
-    function szenarioFaktoren(v, sz) {
-        return { energie: 1, tempK: 0, startVerschiebung: 0 };
+    /**
+     * Szenario-Faktoren (#62): Likely = Eingaben; Worst/Best skalieren Energie bzw. Fahrleistung,
+     * verschieben die Außentemperatur und die Startjahre aller Verbraucher.
+     */
+    function szenarioFaktoren(state, sz) {
+        if (sz !== 'worst' && sz !== 'best') return { energie: 1, tempK: 0, startVerschiebung: 0 };
+        var v = root.PVCParams.getValues(state), p = 'sb_sz_' + sz + '_';
+        var e = Number(v[p + 'energie']), t = Number(v[p + 'temp']), s = Number(v[p + 'start']);
+        return { energie: isFinite(e) && e > 0 ? e / 100 : 1, tempK: isFinite(t) ? t : 0, startVerschiebung: isFinite(s) ? Math.round(s) : 0 };
     }
 
     /**
@@ -1087,6 +1093,7 @@
     }
 
     var SZ_LABEL = { likely: 'Likely', worst: 'Worst', best: 'Best' };
+    var SZENARIEN = ['likely', 'worst', 'best'];
 
     /**
      * Lastgang zur Übergabe an den PV-Campus: Bezugsjahr im gewählten Szenario, ohne PV.
@@ -1125,6 +1132,28 @@
     /* Gesamtrechnung                                                      */
     /* ------------------------------------------------------------------ */
 
+    /** Kurzfassung eines Szenarios für den Vergleich. */
+    function szenarioKurz(sz, faktoren, a) {
+        var b = a.bezug;
+        return {
+            szenario: sz, label: SZ_LABEL[sz], faktoren: faktoren,
+            erstesRot: a.erstesRot, erstesGelb: a.erstesGelb, spaetesteAnfrage: a.spaetesteAnfrage,
+            maxPeakKW: a.maxPeakKW, maxJahr: a.maxJahr, benoetigtKW: a.benoetigtKW, fehlendKW: a.fehlendKW,
+            bezug: { jahr: b.jahr, energieKWh: b.energieKWh, peakKW: b.peakKW, benutzungsdauerH: b.benutzungsdauerH, ampel: b.ampel,
+                netzKostenEUR: b.netz ? b.netz.summeEUR : null, viertelUeber: b.viertelUeber }
+        };
+    }
+
+    /** Likely, Worst und Best nebeneinander (#62); das gewählte Szenario wird nicht doppelt gerechnet. */
+    function szenarioVergleich(state, context, basis, v, out) {
+        return SZENARIEN.map(function (sz) {
+            if (sz === out.szenario) return szenarioKurz(sz, out.profile.faktoren, out.ausbau);
+            var pr = alleProfile(state, context, basis, sz, out.pv);
+            var a = ausbau(basis, pr.liste, v, out.netzgrenze, pr.faktoren.startVerschiebung || 0, {});
+            return szenarioKurz(sz, pr.faktoren, a);
+        });
+    }
+
     function computeAll(state, context) {
         var P = root.PVCParams, v = P.getValues(state);
         var out = { ok: false, hinweise: [] };
@@ -1152,6 +1181,7 @@
         out.ausbau = ausbau(basis, out.profile.liste, v, out.netzgrenze, versch, { mitReihe: [bezugJahr].concat(jahrWahl && jahrWahl !== bezugJahr ? [jahrWahl] : []) });
         out.hebel = hebelVergleich(basis, out.profile.liste, v, out.netzgrenze, versch, out.profile.ctx, cache, out.ausbau);
         out.uebergabe = uebergabeDaten(state, out);
+        out.szenarien = szenarioVergleich(state, context, basis, v, out);
         if (out.pv.ok && v.sb_pv_ueberlagern) out.pvBilanz = { basis: pvBilanz(basis.werte, out.pv.viertel), bezug: pvBilanz(out.ausbau.reihen[out.ausbau.bezug.jahr], out.pv.viertel) };
         if (out.ausbau.jahre.some(function (x) { return x.gekapptKWh > 1; })) out.hinweise.push('In einzelnen Viertelstunden ist die Summe rechnerisch negativ (wegfallende Last) – dort mit 0 kW Netzbezug gerechnet.');
         if (cache && cache.used && cache.vb) {      // Cache auf die in dieser Rechnung genutzten Profile begrenzen
@@ -1212,6 +1242,8 @@
         uebergabeDaten: uebergabeDaten,
         lastgangCSV: lastgangCSV,
         szenarioFaktoren: szenarioFaktoren,
+        szenarioVergleich: szenarioVergleich,
+        SZENARIEN: SZENARIEN,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,
         rechenKontext: rechenKontext,

@@ -139,5 +139,6 @@ test('Hebel bivalente Wärmepumpe: Bestand übernimmt unter dem Bivalenzpunkt, S
 test('Profil-Cache bleibt begrenzt, auch nach vielen Eingabeänderungen', () => {
     const { r, state, context } = setup({}, [['waermepumpe', { startjahr: 2028 }], dauer(10, 2029)]);
     for (let i = 0; i < 8; i++) { state.verbraucher[0].waerme_jahr = 300000 + i * 1000; r(); }
-    assert.ok(Object.keys(context.cache.vb).length <= 4, String(Object.keys(context.cache.vb).length));
+    // 2 Verbraucher × 3 Szenarien (#62) + Hebelvariante der WP
+    assert.ok(Object.keys(context.cache.vb).length <= 7, String(Object.keys(context.cache.vb).length));
 });

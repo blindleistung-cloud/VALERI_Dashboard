@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "beispiel1",
+  "titel": "Beispiel – Liegenschaft mit Ladepark, Wärmepumpe und neuem Bürogebäude",
+  "kurz": "Dienstfahrzeuge ab 2028, Luft/Wasser-WP bivalent mit dem Gaskessel ab 2029, Mitarbeiterladen ab 2031, neues Bürogebäude ab 2033",
+  "kennzeichnung": "Beispielprojekt – fiktive Liegenschaft, keine reale Planung",
+  "stand": "2026-12-21",
+  "steckbrief": {
+    "ausgangslage": "Liegenschaft mit Dienstbetrieb und Unterkunft, 2,2 GWh/a Strombezug und 690 kW Höchstleistung. Netzanschluss am Mittelspannungsnetz mit 1.000 kW vereinbarter Anschlussleistung, zwei Transformatoren mit zusammen 1.260 kVA.",
+    "vorhaben": "Die Dienstflotte wird ab 2028 elektrisch, ab 2029 deckt eine Luft/Wasser-Wärmepumpe (300 kW) die Wärme der Heizzentrale bivalent-parallel mit dem vorhandenen Gaskessel, ab 2031 dürfen Beschäftigte am Standort laden, 2033 geht ein neues Bürogebäude in Betrieb.",
+    "frage": "In welchem Ausbaujahr reicht der Netzanschluss nicht mehr, wann muss die Anschlussanfrage gestellt sein, und was bringen Lastmanagement und bivalenter Betrieb?"
+  },
+  "zustand": {
+    "values": {
+      "sb_basis_quelle": "synthetisch",
+      "lg_verbrauch": 2200000,
+      "lg_peak": 690,
+      "lg_grundlast": 140,
+      "lg_profiltyp": "kaserne",
+      "lg_anschlussleistung": 1000,
+      "sb_trafo_kva": 1260,
+      "sb_jahr_start": 2027,
+      "sb_jahr_ende": 2040
+    },
+    "verbraucher": [
+      {
+        "typ": "emob",
+        "name": "Ladepark Dienstfahrzeuge",
+        "startjahr": 2028,
+        "g1_name": "Dienstfahrzeuge",
+        "g1_anzahl": 25,
+        "g1_km": 70,
+        "lp_anzahl": 25,
+        "lp_kw": 11,
+        "strategie": "ungesteuert",
+        "lm_deckel_kw": 100
+      },
+      {
+        "typ": "waermepumpe",
+        "name": "Luft/Wasser-WP Heizzentrale",
+        "startjahr": 2029,
+        "art": "luft",
+        "bedarf_modus": "jahr",
+        "waerme_jahr": 900000,
+        "leistung_kw": 300,
+        "vl_norm": 60,
+        "vl_hg": 40,
+        "heizstab_kw": 0,
+        "bestand_typ": "gas",
+        "verbrauch": 1050000,
+        "bestand_kw": 800,
+        "betriebsweise": "parallel",
+        "bestand_rnd": 15
+      },
+      {
+        "typ": "emob",
+        "name": "Mitarbeiterladen",
+        "startjahr": 2031,
+        "g1_name": "Pendlerfahrzeuge",
+        "g1_anzahl": 60,
+        "g1_km": 45,
+        "g1_verbrauch": 18,
+        "g1_quote": 80,
+        "g1_ankunft": 7.5,
+        "g1_abfahrt": 16,
+        "lp_anzahl": 40,
+        "lp_kw": 11,
+        "lp_freigabe": "voll",
+        "strategie": "ungesteuert",
+        "lm_deckel_kw": 120
+      },
+      {
+        "typ": "gebaeude",
+        "name": "Neues Bürogebäude",
+        "startjahr": 2033,
+        "gebaeudetyp": "buero",
+        "verbrauch_modus": "kennwert",
+        "bgf": 5000
+      }
+    ]
+  }
+}

@@ -718,6 +718,8 @@
         return '<p>' + s.join(' ') + '</p>';
     }
 
+    UI.ausbauNarrativ = narrativ; UI.ausbauKpis = kpis; UI.ampelPunkt = punkt; UI.anfrageText = anfrageText; UI.DURCHSCHNITT = DURCHSCHNITT;
+
     function tabelle(state, r) {
         var a = r.ausbau, gew = state.ui && state.ui.jahr ? Number(state.ui.jahr) : a.bezug.jahr;
         var name = {};
@@ -856,10 +858,11 @@
         if (isFinite(d.netzgrenze.grenzeKW)) yMax = Math.max(yMax, d.netzgrenze.grenzeKW);
         yMax = Math.ceil(yMax * 1.08 / 50) * 50;
         d.typtage.forEach(function (t) {
-            var ds = t.serien.map(function (s) {
+            var ds = t.serien.map(function (s, i) {
                 var f = farbe(s.index);
+                // gestapelt: jede Fläche nur bis zur darunterliegenden Serie füllen, sonst überlagern sich die Flächen zu Mischfarben
                 return { label: s.name, data: Array.prototype.map.call(s.werte, function (x) { return Math.round(x * 10) / 10; }), borderColor: f, backgroundColor: alpha(f, 0.55),
-                    borderWidth: 1, pointRadius: 0, fill: true, stack: 'last' };
+                    borderWidth: 1, pointRadius: 0, fill: i === 0 ? 'origin' : '-1', stack: 'last' };
             });
             var g = grenzeDS(d.netzgrenze, 96);
             if (g) ds.push(g);
@@ -1133,4 +1136,166 @@
         else if (action === 'sb-csv') SB.exportLastgangCSV();
     }
     UI.teile.push({ render: render, onClick: onClick });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Szenarien im Vergleich, Report, Grenzen des Modells (#62)              */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams, V = root.SBVerbraucher;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    function vz(x, d) { return (x > 0 ? '+' : x < 0 ? '−' : '±') + fmt(Math.abs(x), d || 0); }
+    function faktorText(f) {
+        return fmt(f.energie * 100, 0) + ' % Energie · ' + vz(f.tempK, 1) + ' K · Start ' + vz(f.startVerschiebung) + ' J.';
+    }
+
+    /** Tabelle Worst / Likely / Best (Tab 4 und Report). */
+    function szenarienHTML(state, r) {
+        var sz = r.szenarien || [];
+        if (!sz.length) return '';
+        var ord = ['worst', 'likely', 'best'].map(function (k) { return sz.filter(function (x) { return x.szenario === k; })[0]; }).filter(Boolean);
+        function zeile(label, f, title) {
+            return '<tr' + (title ? ' title="' + esc(title) + '"' : '') + '><td>' + label + '</td>' + ord.map(function (x) {
+                return '<td class="num' + (x.szenario === r.szenario ? ' sb-gewaehlt' : '') + '">' + f(x) + '</td>';
+            }).join('') + '</tr>';
+        }
+        var jahr = function (j) { return j === null ? 'keins' : String(j); };
+        var html = '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table sb-tabelle sb-szenario-tabelle"><thead><tr><th></th>' +
+            ord.map(function (x) { return '<th class="num' + (x.szenario === r.szenario ? ' sb-gewaehlt' : '') + '">' + esc(x.label) + (x.szenario === r.szenario ? ' <span class="pvc-badge">gewählt</span>' : '') + '</th>'; }).join('') +
+            '</tr></thead><tbody>' +
+            zeile('Annahmen', function (x) { return x.szenario === 'likely' ? 'Eingaben' : esc(faktorText(x.faktoren)); }, 'Energie bzw. Fahrleistung, Temperaturverschiebung, Verschiebung der Startjahre') +
+            zeile('Erstes Jahr über der Grenze', function (x) { return '<b>' + jahr(x.erstesRot) + '</b>'; }) +
+            zeile('Erstes Jahr knapp (gelb)', function (x) { return jahr(x.erstesGelb); }) +
+            zeile('Späteste Anschlussanfrage', function (x) { return esc(UI.anfrageText({ erstesRot: x.erstesRot, spaetesteAnfrage: x.spaetesteAnfrage, vorlauf: r.ausbau.vorlauf }).text); }) +
+            zeile('Höchste Jahreshöchstleistung', function (x) { return fmt(x.maxPeakKW, 0) + ' kW <span class="pvc-muted">(' + x.maxJahr + ')</span>'; }) +
+            zeile('Benötigte Anschlussleistung', function (x) { return '<b>' + fmt(x.benoetigtKW, 0) + ' kW</b>' + (x.fehlendKW > 0 ? ' <span class="pvc-muted">(+' + fmt(x.fehlendKW, 0) + ')</span>' : ''); }) +
+            zeile('Bezugsjahr: Energie', function (x) { return fmt(x.bezug.energieKWh / 1000, 0) + ' MWh/a'; }) +
+            zeile('Bezugsjahr: Höchstlast', function (x) { return UI.ampelPunkt(x.bezug.ampel) + fmt(x.bezug.peakKW, 0) + ' kW'; }) +
+            zeile('Bezugsjahr: Netzkosten', function (x) { return x.bezug.netzKostenEUR === null ? '–' : fmt(x.bezug.netzKostenEUR, 0) + ' €/a'; }) +
+            '</tbody></table></div>' +
+            '<p class="pvc-muted">Worst und Best sind Annahmen für die Planungsunsicherheit (Faktoren unten, im Report-Anhang mit Quelle). Sie verändern alle Verbraucher gleichartig: ' +
+            'Wärmebedarf, Fahrleistung und Verbrauch neuer Gebäude bzw. sonstiger Verbraucher, die Außentemperatur der Wärmepumpen und die Startjahre. Die Basislast bleibt in allen Szenarien gleich. ' +
+            'Über die Auswahl „Szenario“ oben wird ein Szenario für alle Tabs, Diagramme und die Übergabe gewählt.</p>';
+        return html;
+    }
+
+    var GRENZEN = [
+        'Ein typisches Wetterjahr (Hannover, PVGIS-TMY) für alle Ausbaujahre; ein kälteres Jahr nur über die Temperaturverschiebung bzw. das Szenario Worst.',
+        'Zeitbasis 365 Tage in MEZ ohne Sommerzeit (29. Februar entfällt), Viertelstunden in kW; Wärmepumpen werden stündlich gerechnet und auf Viertelstunden verteilt.',
+        'Die Basislast bleibt über alle Ausbaujahre unverändert. Effizienzgewinne oder Wachstum im Bestand bitte als sonstigen Verbraucher (auch mit negativer Wirkung über ein Profil) abbilden.',
+        'Neue Verbraucher wirken ab ihrem Startjahr mit dem vollen Jahresprofil – kein Hochlauf innerhalb des Jahres, kein Abbau.',
+        'Gebäudeprofile sind Modellprofile in Anlehnung an die Standardlastprofile (G1, G3, H0) mit Jahreszeit und Tagtyp, keine amtlichen BDEW-Werte, ohne Monatskalibrierung.',
+        'E-Mobilität ist eine stochastische Simulation mit festem Startwert (Seed): gleiche Eingaben ergeben immer dasselbe Ergebnis; ein anderer Seed zeigt die Streuung.',
+        'Wärmepumpen: COP aus Carnot-Gütegrad, Vorlauf- und Quellentemperatur; Speicher, Taktung und Regelverhalten werden nicht abgebildet.',
+        'Gleichzeitigkeit ergibt sich allein aus den Zeitreihen. Blindleistung wird nur über den Leistungsfaktor bei der Trafogrenze berücksichtigt; Oberschwingungen und Spannungshaltung nicht.',
+        'Netzentgelte nach dem Preisblatt des gewählten Preisjahres ohne Preissteigerung über die Ausbaujahre.',
+        'Hebel sind vereinfachte Steuerungen (Leistungsdeckel des Ladeparks, bivalenter Betrieb). Batteriespeicher und Wirtschaftlichkeit rechnet der PV-Campus mit dem übergebenen Lastgang.',
+        'Die PV-Überlagerung rechnet ohne Speicher mit dem Ertrag des ersten Betriebsjahres; Ampel und Anschlussleistung bleiben ohne PV (sichere Seite).',
+        'Szenarien Worst und Best sind Bandbreiten ohne Eintrittswahrscheinlichkeit.'
+    ];
+
+    function grenzen() {
+        var ul = el('sb-rep-grenzen');
+        if (ul && !ul.children.length) ul.innerHTML = GRENZEN.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('');
+    }
+
+    function datumDe(d) { return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+
+    /** Zahl eines Verbraucherfelds: Jahreszahlen ohne Tausenderpunkt, Nachkommastellen nach Schrittweite (höchstens). */
+    function zahl(f, w) {
+        if (typeof w !== 'number' || !isFinite(w)) return '–';
+        if (f.key === 'startjahr' || (!f.unit && f.step === 1 && w >= 1900 && w <= 2200)) return String(w);
+        var d = f.step && f.step < 1 ? (String(f.step).split('.')[1] || '').length : 0;
+        return w.toLocaleString('de-DE', { maximumFractionDigits: d });
+    }
+
+    /** Eingaben der Verbraucher mit Kategorie und Quelle (Report-Anhang). */
+    function verbraucherAnhang(state) {
+        if (!state.verbraucher.length) return '';
+        var html = '<h4>Eingaben der Verbraucher</h4>';
+        state.verbraucher.forEach(function (v) {
+            var T = V.TYPEN[v.typ];
+            html += '<h5>' + esc((T ? T.icon + ' ' : '') + v.name) + ' <span class="pvc-muted">(' + esc(T ? T.label : v.typ) + ', ab ' + v.startjahr + (v.aktiv ? '' : ', inaktiv') + ')</span></h5>' +
+                '<table class="comparison-table pvc-param-table"><thead><tr><th>Eingabe</th><th>Wert</th><th>Kategorie</th><th>Quelle / Hinweis</th></tr></thead><tbody>';
+            var abschnitt = null;
+            V.felder(v.typ).forEach(function (f) {
+                if (f.key === 'name' || f.key === 'aktiv' || !V.sichtbar(v, f)) return;
+                if (f.abschnitt && f.abschnitt !== abschnitt) { abschnitt = f.abschnitt; html += '<tr class="pvc-group-row"><td colspan="4">' + esc(abschnitt) + '</td></tr>'; }
+                var w = v[f.key], txt;
+                if (f.type === 'bool') txt = w ? 'ja' : 'nein';
+                else if (f.type === 'select') { var o = (typeof f.options === 'function' ? f.options(v) : f.options || []).filter(function (x) { return String(x.value) === String(w); })[0]; txt = o ? o.label : String(w); }
+                else if (f.type === 'number') txt = zahl(f, w) + (f.unit ? ' ' + f.unit : '');
+                else txt = String(w === undefined || w === null ? '' : w);
+                var c = P.CATEGORIES[f.cat || 'annahme'];
+                html += '<tr><td>' + esc(f.label) + '</td><td class="num">' + esc(txt) + '</td>' +
+                    '<td><span class="pvc-chip" style="--cat-color:' + c.color + '">' + esc(c.label) + '</span></td>' +
+                    '<td class="pvc-src">' + esc(f.quelle || '') + '</td></tr>';
+            });
+            html += '</tbody></table>';
+            if (v.typ === 'sonstige' && v.profil) html += '<p class="pvc-muted">Eigenes Profil „' + esc(v.profil.name) + '“ (Werte in IndexedDB dieses Browsers).</p>';
+        });
+        return html;
+    }
+
+    function paramAnhang(state) {
+        var ids = root.SBParams.alleIds(), set = {};
+        ids.forEach(function (id) { set[id] = true; });
+        var rows = P.reportRows(state, function (p) { return set[p.id]; });
+        var html = '<table class="comparison-table pvc-param-table"><thead><tr><th>Parameter</th><th>Wert</th><th>Kategorie</th><th>Quelle</th><th>Stand</th><th>Status</th></tr></thead><tbody>';
+        var g0 = null;
+        rows.forEach(function (x) {
+            if (x.group !== g0) { g0 = x.group; var g = P.GROUPS[x.group]; html += '<tr class="pvc-group-row"><td colspan="6">' + esc(g ? g.label : x.group) + '</td></tr>'; }
+            var c = P.CATEGORIES[x.category];
+            html += '<tr class="st-' + x.status + '"><td>' + esc(x.label) + '</td><td class="num">' + esc(x.display) + (x.unit ? ' ' + esc(x.unit) : '') + '</td>' +
+                '<td><span class="pvc-chip" style="--cat-color:' + c.color + '">' + esc(x.categoryLabel) + '</span></td>' +
+                '<td class="pvc-src">' + esc(x.source) + '</td><td>' + esc(x.asOfDisplay) + '</td>' +
+                '<td>' + esc(x.statusLabel) + (x.defaultDisplay ? ' <span class="pvc-muted">(Vorgabe ' + esc(x.defaultDisplay) + ')</span>' : '') + '</td></tr>';
+        });
+        return html + '</tbody></table>' + verbraucherAnhang(state);
+    }
+
+    function zusammenfassung(state, r) {
+        var s = '';
+        if (state.beispiel) s += UI.hinweis('<b>' + esc(state.beispiel.kennzeichnung || 'Beispielprojekt') + '.</b> ' + esc(state.beispiel.titel || ''));
+        var st = state.beispiel && state.beispiel.steckbrief;
+        if (st) s += '<p>' + esc(st.ausgangslage || '') + ' ' + esc(st.vorhaben || '') + '</p>' + (st.frage ? '<p><i>' + esc(st.frage) + '</i></p>' : '');
+        s += UI.ausbauNarrativ(state, r);
+        var sz = r.szenarien || [], w = sz.filter(function (x) { return x.szenario === 'worst'; })[0], b = sz.filter(function (x) { return x.szenario === 'best'; })[0];
+        if (w && b && isFinite(r.ausbau.netzgrenze.grenzeKW)) {
+            var j = function (x) { return x.erstesRot === null ? 'keins bis ' + r.ausbau.bis : x.erstesRot; };
+            s += '<p>Bandbreite der Szenarien: erstes Jahr über der Grenze Worst ' + j(w) + ' · Best ' + j(b) + ', benötigte Anschlussleistung ' +
+                fmt(Math.min(w.benoetigtKW, b.benoetigtKW), 0) + '–' + fmt(Math.max(w.benoetigtKW, b.benoetigtKW), 0) + ' kW.</p>';
+        }
+        if (!P.getValue(state, 'netz_vnb_werte')) s += UI.hinweis('<b>' + UI.DURCHSCHNITT + '</b>');
+        return s;
+    }
+
+    function render(state, r) {
+        grenzen();
+        var box = el('sb-szenarien');
+        if (box) box.innerHTML = r && r.ok ? szenarienHTML(state, r) : '';
+        var report = typeof document !== 'undefined' && document.body.classList.contains('report-mode');
+        if (!report) return;
+        var meta = el('sb-rep-meta');
+        if (meta) meta.textContent = 'Zukünftiger Strombedarf · Stand ' + datumDe(new Date()) + ' · Szenario ' + (r && r.szenario ? ({ likely: 'Likely', worst: 'Worst', best: 'Best' })[r.szenario] : '–') +
+            (state.beispiel ? ' · ' + (state.beispiel.kennzeichnung || 'Beispielprojekt') : '');
+        var z = el('sb-rep-zusammenfassung'), k = el('sb-rep-kpis');
+        if (r && r.ok) {
+            if (z) z.innerHTML = zusammenfassung(state, r);
+            if (k) k.innerHTML = UI.ausbauKpis(r);
+        } else {
+            if (z) z.innerHTML = '<p>' + esc(r && r.fehler || 'Keine Berechnung.') + '</p>';
+            if (k) k.innerHTML = '';
+        }
+        var pa = el('sb-report-params');
+        if (pa) pa.innerHTML = paramAnhang(state);
+    }
+
+    UI.szenarienHTML = szenarienHTML;
+    UI.paramAnhang = paramAnhang;
+    UI.GRENZEN = GRENZEN;
+    UI.teile.push({ render: render });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
