@@ -973,6 +973,73 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Daten für die Diagramme (#60)                                       */
+    /* ------------------------------------------------------------------ */
+
+    /** Mittlerer Tagesgang (96 Werte) über eine Liste von Tagen. */
+    function tagesmittel(werte, tage) {
+        var out = new Float64Array(SLOTS_TAG);
+        if (!tage.length) return out;
+        tage.forEach(function (d) { for (var q = 0; q < SLOTS_TAG; q++) out[q] += werte[d * SLOTS_TAG + q]; });
+        for (var q = 0; q < SLOTS_TAG; q++) out[q] /= tage.length;
+        return out;
+    }
+
+    /** Typtage: kältester Tag, Tag der Höchstlast, Winter- und Sommerwerktag, Wochenende (Mittel). */
+    function typtagAuswahl(tage, temp, peakIndex) {
+        var out = [], d, i;
+        var datum = function (t) { return (t.tag < 10 ? '0' : '') + t.tag + '.' + (t.monat < 10 ? '0' : '') + t.monat + '.'; };
+        if (temp && temp.length === STUNDEN) {
+            var kalt = 0, tMin = Infinity;
+            for (d = 0; d < tage.length; d++) {
+                var s = 0;
+                for (i = 0; i < 24; i++) s += temp[d * 24 + i];
+                if (s / 24 < tMin) { tMin = s / 24; kalt = d; }
+            }
+            out.push({ key: 'kalt', label: 'Kältester Tag', info: datum(tage[kalt]) + ', Tagesmittel ' + fmtDe(tMin, 1) + ' °C', tage: [kalt] });
+        }
+        var pd = Math.floor(peakIndex / SLOTS_TAG);
+        out.push({ key: 'spitze', label: 'Tag der Jahreshöchstleistung', info: datum(tage[pd]), tage: [pd] });
+        var wahl = function (f) { var l = []; tage.forEach(function (t, k) { if (f(t)) l.push(k); }); return l; };
+        var winter = wahl(function (t) { return t.typ === 'werktag' && (t.monat === 12 || t.monat <= 2); });
+        var sommer = wahl(function (t) { return t.typ === 'werktag' && t.monat >= 6 && t.monat <= 8; });
+        var we = wahl(function (t) { return t.wochentag === 0 || t.wochentag === 6; });
+        out.push({ key: 'winter', label: 'Winterwerktag', info: 'Mittel aus ' + winter.length + ' Werktagen Dez–Feb', tage: winter });
+        out.push({ key: 'sommer', label: 'Sommerwerktag', info: 'Mittel aus ' + sommer.length + ' Werktagen Jun–Aug', tage: sommer });
+        out.push({ key: 'wochenende', label: 'Wochenende', info: 'Mittel aus ' + we.length + ' Samstagen und Sonntagen', tage: we });
+        return out;
+    }
+
+    /** Absteigend sortierte Dauerlinie, ausgedünnt auf Punkte { h, kW } (erster und letzter Wert exakt). */
+    function dauerlinie(werte, schritt) {
+        var s = Float64Array.from(werte).sort().reverse(), out = [];
+        schritt = schritt || 24;
+        for (var i = 0; i < s.length; i += schritt) out.push({ h: i / 4, kW: s[i] });
+        out.push({ h: s.length / 4, kW: s[s.length - 1] });
+        return out;
+    }
+
+    /** Alles, was die Diagramme für ein Ausbaujahr brauchen (aus dem Ergebnis von computeAll). */
+    function diagrammDaten(r, jahr) {
+        var V = root.SBVerbraucher, liste = r.profile.liste, ctx = r.profile.ctx;
+        var versch = r.profile.faktoren.startVerschiebung || 0;
+        var reihe = r.ausbau.reihen[jahr] || jahresreihe(r.basis, liste, jahr, versch).werte;
+        var st = statistik(reihe);
+        var komp = [{ id: 'basis', name: 'Basislast', typ: 'basis', index: -1, werte: r.basis.werte }];
+        liste.forEach(function (x, k) {
+            if (V.aktivImJahr(x.v, jahr, versch)) komp.push({ id: x.v.id, name: x.v.name, typ: x.v.typ, index: k, werte: x.r.el });
+        });
+        var typtage = typtagAuswahl(ctx.tage, ctx.temp, st.peakIndex).map(function (t) {
+            return Object.assign({}, t, {
+                serien: komp.map(function (k) { return { id: k.id, name: k.name, index: k.index, werte: tagesmittel(k.werte, t.tage) }; }),
+                summe: tagesmittel(reihe, t.tage)
+            });
+        });
+        return { jahr: jahr, reihe: reihe, stat: st, komponenten: komp, typtage: typtage,
+            dauer: { vorher: dauerlinie(r.basis.werte), nachher: dauerlinie(reihe) }, netzgrenze: r.netzgrenze, temp: ctx.temp };
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Gesamtrechnung                                                      */
     /* ------------------------------------------------------------------ */
 
@@ -1049,6 +1116,10 @@
         emobMindestDeckel: emobMindestDeckel,
         HEBEL: HEBEL,
         hebelVergleich: hebelVergleich,
+        tagesmittel: tagesmittel,
+        typtagAuswahl: typtagAuswahl,
+        dauerlinie: dauerlinie,
+        diagrammDaten: diagrammDaten,
         szenarioFaktoren: szenarioFaktoren,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,

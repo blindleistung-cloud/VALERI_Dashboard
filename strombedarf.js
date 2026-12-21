@@ -600,6 +600,7 @@
         openTab: openTab,
         toggleReportMode: toggleReportMode,
         drucken: drucken,
+        exportDiagramme: function () { if (root.SBUI && root.SBUI.exportDiagramme) root.SBUI.exportDiagramme(); },
         downloadText: downloadText,
         datum: datum,
         renderAll: renderAll,

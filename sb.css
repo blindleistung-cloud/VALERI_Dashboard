@@ -31,7 +31,7 @@ body.report-mode .sb-vb-knoepfe, body.report-mode .sb-vb details > summary { dis
 .sb-typtage { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; }
 .sb-typtage .pvc-chart-box { height: 260px; }
 .sb-heatmap-box { overflow-x: auto; }
-.sb-heatmap-box canvas { width: 100%; max-width: 1460px; height: auto; image-rendering: pixelated; border-radius: 6px; }
+.sb-heatmap-box canvas { width: 100%; max-width: 1510px; height: auto; image-rendering: pixelated; border-radius: 6px; }
 
 .sb-hinweis { border-left: 4px solid var(--warning, #facc15); background: rgba(250, 204, 21, 0.08); padding: 0.6rem 0.9rem; border-radius: 4px; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
 .sb-hinweis.info { border-left-color: #38bdf8; background: rgba(56, 189, 248, 0.08); }
@@ -44,3 +44,5 @@ body.report-mode .sb-hinweis { color: #000; background: #f6f6f6; }
 
 .sb-tabelle th, .sb-tabelle td { padding: 0.45rem 0.6rem; }
 .sb-tabelle .sb-nowrap { white-space: nowrap; }
+.sb-typtag { margin: 0; }
+.sb-typtag figcaption { font-size: 0.85rem; margin-bottom: 0.25rem; }
