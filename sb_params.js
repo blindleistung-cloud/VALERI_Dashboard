@@ -97,6 +97,31 @@
         }
     ]);
 
+    /* ---------- Ausbaupfad (#52) ---------- */
+    P.registerGroups({ 'sb.ausbau': { label: 'Ausbaupfad', tab: 'tab-verbraucher' } });
+    registriere([
+        {
+            id: 'sb_jahr_start', group: 'sb.ausbau', label: 'Ausbaupfad von', unit: '', type: 'number', step: 1, min: 2020, max: 2080,
+            category: 'stellschraube', default: 2027, source: 'Betrachtungszeitraum der Untersuchung', asOf: STAND,
+            help: 'Erstes Ausbaujahr der Auswertung. Verbraucher mit früherem Startjahr sind ab diesem Jahr enthalten.'
+        },
+        {
+            id: 'sb_jahr_ende', group: 'sb.ausbau', label: 'Ausbaupfad bis', unit: '', type: 'number', step: 1, min: 2020, max: 2100,
+            category: 'stellschraube', default: 2040, source: 'Betrachtungszeitraum der Untersuchung', asOf: STAND,
+            help: 'Letztes Ausbaujahr der Auswertung (höchstens 40 Jahre nach dem Startjahr).'
+        },
+        {
+            id: 'sb_bezugsjahr', group: 'sb.ausbau', label: 'Bezugsjahr für die Übergabe', unit: '', type: 'number', step: 1, min: 2020, max: 2100,
+            category: 'stellschraube',
+            default: function (s) {
+                var V = root.SBVerbraucher;
+                return V ? V.bezugsjahrAuto(s && s.verbraucher, v(s, 'sb_jahr_start')) : 2027;
+            },
+            source: 'Vorgabe: erstes Jahr, in dem alle aktiven Verbraucher in Betrieb sind (entschieden 10.12.2026)', asOf: '2026-12-10',
+            help: 'Der Lastgang dieses Ausbaujahres wird an den PV-Campus übergeben und gilt dort für den gesamten Betrachtungszeitraum.'
+        }
+    ]);
+
     /** Alle Parameter-IDs der Seite: geteilte PV-Campus-Parameter und eigene. */
     function alleIds() { return PVC_IDS.concat(SB_PARAMS).filter(function (id) { return !!P.BY_ID[id]; }); }
 

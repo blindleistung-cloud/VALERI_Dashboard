@@ -398,3 +398,126 @@
         }
     });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2: Verbraucher-Verwaltung (#52)                                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams, V = root.SBVerbraucher;
+    if (!UI || !SB || !V) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    function optionen(f, v) { return typeof f.options === 'function' ? f.options(v) : f.options || []; }
+
+    function feldHTML(v, f) {
+        var cat = P.CATEGORIES[f.cat || 'annahme'];
+        var x = v[f.key];
+        var attrs = ' data-vb-id="' + esc(v.id) + '" data-vkey="' + f.key + '"';
+        var input;
+        if (f.type === 'select') {
+            input = '<select' + attrs + '>' + optionen(f, v).map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(x) ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'bool') {
+            input = '<label class="pvc-check"><input type="checkbox"' + attrs + (x ? ' checked' : '') + '> ' + esc(f.checkLabel || 'ja') + '</label>';
+        } else if (f.type === 'number') {
+            input = '<input type="number" inputmode="decimal" step="' + (f.step || 'any') + '"' + (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '') + ' value="' + esc(x === null || x === undefined ? '' : x) + '"' + attrs + '>';
+        } else {
+            input = '<input type="text" value="' + esc(x) + '"' + attrs + '>';
+        }
+        var meta = (f.quelle ? esc(f.quelle) : '') + (f.vorgabeText ? (f.quelle ? ' · ' : '') + 'Vorgabe ' + esc(f.vorgabeText) : '');
+        return '<div class="pvc-field cat-' + (f.cat || 'annahme') + (f.wide ? ' pvc-wide' : '') + '" data-vfeld="' + f.key + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + (V.sichtbar(v, f) ? '' : ' hidden') + '>' +
+            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
+            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-vmeta="' + f.key + '">' + meta + '</div></div>';
+    }
+
+    function karteHTML(v, i, n) {
+        var t = V.TYPEN[v.typ];
+        var abschnitte = [], nachAbschnitt = {};
+        t.felder.forEach(function (f) {
+            var a = f.abschnitt || 'Eingaben';
+            if (!nachAbschnitt[a]) { nachAbschnitt[a] = []; abschnitte.push(a); }
+            nachAbschnitt[a].push(f);
+        });
+        var felderHTML = abschnitte.map(function (a) {
+            return '<h5>' + esc(a) + '</h5><div class="pvc-fields">' + nachAbschnitt[a].map(function (f) { return feldHTML(v, f); }).join('') + '</div>';
+        }).join('');
+        var extra = t.extraHTML ? t.extraHTML(v) : '';
+        return '<div class="sb-vb' + (v.aktiv ? '' : ' inaktiv') + '" data-vb="' + esc(v.id) + '">' +
+            '<div class="sb-vb-kopf"><span class="sb-vb-typ" title="' + esc(t.label) + '">' + t.icon + '</span>' +
+            '<input type="text" class="sb-vb-name" value="' + esc(v.name) + '" data-vb-id="' + esc(v.id) + '" data-vkey="name" aria-label="Bezeichnung">' +
+            '<span class="pvc-badge">' + esc(t.label) + '</span>' +
+            '<label class="pvc-check">ab <input type="number" step="1" min="2000" max="2100" value="' + v.startjahr + '" data-vb-id="' + esc(v.id) + '" data-vkey="startjahr" style="width:6rem" aria-label="Startjahr"></label>' +
+            '<label class="pvc-check"><input type="checkbox"' + (v.aktiv ? ' checked' : '') + ' data-vb-id="' + esc(v.id) + '" data-vkey="aktiv"> aktiv</label>' +
+            '<span class="sb-vb-knoepfe pvc-no-report">' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-hoch" data-vb-id="' + esc(v.id) + '" title="nach oben"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-runter" data-vb-id="' + esc(v.id) + '" title="nach unten"' + (i === n - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-kopie" data-vb-id="' + esc(v.id) + '" title="Duplizieren">⧉</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-loeschen" data-vb-id="' + esc(v.id) + '" title="Löschen">🗑️</button></span></div>' +
+            '<p class="sb-vb-kurz" data-vkurz="' + esc(v.id) + '">' + esc(V.kurz(v)) + '</p>' +
+            '<div class="sb-vb-ergebnis" data-verg="' + esc(v.id) + '"></div>' +
+            (felderHTML || extra ? '<details' + (offen[v.id] ? ' open' : '') + ' data-vdetails="' + esc(v.id) + '"><summary>Eingaben</summary>' + felderHTML + extra + '</details>' : '') +
+            '</div>';
+    }
+
+    var offen = {};
+
+    function renderListe(state) {
+        var add = el('sb-vb-add');
+        if (add && !add.innerHTML) {
+            add.innerHTML = V.TYP_ORDER.map(function (k) {
+                return '<button type="button" class="btn-secondary" data-action="sb-vb-neu" data-typ="' + k + '">' + V.TYPEN[k].icon + ' + ' + esc(V.TYPEN[k].label) + '</button>';
+            }).join('');
+        }
+        var box = el('sb-vb-liste');
+        if (!box) return;
+        var n = state.verbraucher.length;
+        box.innerHTML = n ? state.verbraucher.map(function (v, i) { return karteHTML(v, i, n); }).join('')
+            : '<p class="pvc-muted">Noch keine neuen Verbraucher. Mit den Knöpfen oben anlegen – oder das Beispielprojekt laden.</p>';
+        box.querySelectorAll('details[data-vdetails]').forEach(function (d) {
+            d.addEventListener('toggle', function () { offen[d.getAttribute('data-vdetails')] = d.open; });
+        });
+        UI.teile.forEach(function (t) { if (t.nachListe) t.nachListe(state); });
+    }
+
+    /** Sichtbarkeit und Kurzbeschreibung nach einer Eingabe ohne Neuaufbau aktualisieren. */
+    function refreshKarte(v) {
+        var karte = document.querySelector('.sb-vb[data-vb="' + v.id + '"]');
+        if (!karte) return;
+        karte.classList.toggle('inaktiv', !v.aktiv);
+        V.felder(v.typ).forEach(function (f) {
+            var fe = karte.querySelector('[data-vfeld="' + f.key + '"]');
+            if (fe) fe.hidden = !V.sichtbar(v, f);
+        });
+        var k = karte.querySelector('[data-vkurz]');
+        if (k) k.textContent = V.kurz(v);
+    }
+
+    function onInput(e) {
+        var t = e.target;
+        var id = t.getAttribute && t.getAttribute('data-vb-id');
+        var key = t.getAttribute && t.getAttribute('data-vkey');
+        if (!id || !key) return;
+        if (t.tagName === 'INPUT' && t.type === 'text' && e.type === 'change') return;
+        if (t.type === 'number' && t.value === '') return;
+        if (t.tagName === 'SELECT' && e.type === 'input') return;
+        var res = SB.updateVerbraucher(id, key, t.type === 'checkbox' ? t.checked : t.value);
+        t.classList.toggle('is-invalid', !!(res && res.error));
+        t.title = res && res.error || '';
+        var v = SB.findeVerbraucher(id);
+        if (v) refreshKarte(v);
+    }
+
+    function onClick(action, b) {
+        var id = b.getAttribute('data-vb-id');
+        if (action === 'sb-vb-neu') { var neu = SB.addVerbraucher(b.getAttribute('data-typ')); offen[neu.id] = true; renderListe(SB.getState()); }
+        else if (action === 'sb-vb-kopie') SB.duplicateVerbraucher(id);
+        else if (action === 'sb-vb-loeschen') SB.deleteVerbraucher(id);
+        else if (action === 'sb-vb-hoch') SB.moveVerbraucher(id, -1);
+        else if (action === 'sb-vb-runter') SB.moveVerbraucher(id, 1);
+    }
+
+    UI.teile.push({ renderInputs: renderListe, onInput: onInput, onClick: onClick });
+    UI.vbFeldHTML = feldHTML;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

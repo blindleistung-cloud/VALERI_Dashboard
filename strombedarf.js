@@ -245,6 +245,52 @@
         listeners.forEach(function (fn) { fn(state, results); });
     }
 
+    /* ---------- Verbraucher (#52) ---------- */
+
+    function findeVerbraucher(id) { return state.verbraucher.filter(function (x) { return x.id === id; })[0] || null; }
+
+    function addVerbraucher(typ) {
+        var V = root.SBVerbraucher;
+        var neu = V.createVerbraucher(typ, { startjahr: root.PVCParams.getValue(state, 'sb_jahr_start') });
+        state.verbraucher.push(neu);
+        afterChange(true);
+        return neu;
+    }
+    function duplicateVerbraucher(id) {
+        var v = findeVerbraucher(id);
+        if (!v) return null;
+        var c = root.SBVerbraucher.duplicate(v);
+        state.verbraucher.splice(state.verbraucher.indexOf(v) + 1, 0, c);
+        afterChange(true);
+        return c;
+    }
+    function deleteVerbraucher(id) {
+        var v = findeVerbraucher(id);
+        if (!v) return;
+        if (typeof confirm === 'function' && !confirm('Verbraucher „' + v.name + '“ löschen?')) return;
+        state.verbraucher.splice(state.verbraucher.indexOf(v), 1);
+        if (v.profil) zeitreiheLoeschen('profil:' + v.id);
+        afterChange(true);
+    }
+    function moveVerbraucher(id, richtung) {
+        var v = findeVerbraucher(id);
+        if (!v) return;
+        var i = state.verbraucher.indexOf(v), j = i + richtung;
+        if (j < 0 || j >= state.verbraucher.length) return;
+        state.verbraucher.splice(i, 1);
+        state.verbraucher.splice(j, 0, v);
+        afterChange(true);
+    }
+    /** Feld eines Verbrauchers setzen; neuAufbauen, wenn sich die sichtbaren Felder ändern können. */
+    function updateVerbraucher(id, key, raw) {
+        var v = findeVerbraucher(id);
+        if (!v) return { ok: false };
+        var f = root.SBVerbraucher.feld(v.typ, key);
+        var res = root.SBVerbraucher.setFeld(v, key, raw);
+        afterChange(!!(f && (f.type === 'select' || f.type === 'bool' || f.neuAufbauen)));
+        return res;
+    }
+
     /* ---------- IndexedDB ---------- */
 
     function openDB(name) {
@@ -534,6 +580,12 @@
         updateSource: updateSource,
         setSzenario: setSzenario,
         setJahr: setJahr,
+        findeVerbraucher: findeVerbraucher,
+        addVerbraucher: addVerbraucher,
+        duplicateVerbraucher: duplicateVerbraucher,
+        deleteVerbraucher: deleteVerbraucher,
+        moveVerbraucher: moveVerbraucher,
+        updateVerbraucher: updateVerbraucher,
         idb: idb,
         packen: packen,
         entpacken: entpacken,
