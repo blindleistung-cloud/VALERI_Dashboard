@@ -201,6 +201,12 @@
         opt = opt || {};
         var fE = opt.energieFaktor || 1;
         var hinweise = [];
+        // Heizkennlinie und Heizkurve teilen durch (T_HG − T_N): mindestens 1 K Abstand, sonst Division durch null
+        if (!(v.t_hg - v.t_norm >= 1)) {
+            hinweise.push('Die Heizgrenztemperatur (' + fmtDe(v.t_hg, 1) + ' °C) muss mindestens 1 K über der Norm-Außentemperatur (' + fmtDe(v.t_norm, 1) +
+                ' °C) liegen – gerechnet wird mit einer Norm-Außentemperatur von ' + fmtDe(v.t_hg - 1, 1) + ' °C.');
+            v = Object.assign({}, v, { t_norm: v.t_hg - 1 });
+        }
         var ww = Math.max(0, Math.min(0.9, v.ww_anteil / 100));
         // Jahreswärme am Erzeuger (Raumwärme + Warmwasser)
         var S = 0;
@@ -363,23 +369,28 @@
         }
         var strom = (opt.strompreis || 0) / 100, co2s = opt.co2strom || 0;
         var keiner = B.typ === 'keiner';
+        // BHKW: Brennstoff (Hi) je kWh Wärme = (Wärme + Strom) / Gesamtnutzungsgrad; gleicher Brennstoff wie der Bestandserzeuger.
+        // Entfällt seine Stromerzeugung, wird sie nachher aus dem Netz bezogen.
+        var bhkwHiJeTh = v.bhkw && v.bhkw_th > 0 ? (1 + v.bhkw_el / v.bhkw_th) / (Math.max(1, Number(v.bhkw_eta) || 88) / 100) : 0;
+        var hiCt = B.ctBrennstoffJeKWhWaerme * B.eta, hiCO2ct = B.ctCO2JeKWhWaerme * B.eta, hiKg = B.kgJeKWhWaerme * B.eta;
+        var bhkwHiVor = sBhkwVor * bhkwHiJeTh, bhkwHiNach = sBhkwNach * bhkwHiJeTh, bhkwStromWeg = Math.max(0, sBhkwElVor - sBhkwElNach);
         var fw = B.typ === 'fernwaerme';
         var fwAnschlussVor = fw ? (v.fw_anschluss > 0 ? v.fw_anschluss : Math.ceil(maxBestVor / 10) * 10) : 0;
         var fwAnschlussNach = fw && maxBest > 0 ? Math.min(fwAnschlussVor, Math.ceil(maxBest / 10) * 10) : 0;
         var bestandWeiter = !keiner && s.bestandKWh > 0.5;
         var vor = {
-            brennstoffEUR: keiner ? 0 : sBestVor * B.ctBrennstoffJeKWhWaerme / 100,
-            co2PreisEUR: keiner ? 0 : sBestVor * B.ctCO2JeKWhWaerme / 100,
+            brennstoffEUR: keiner ? 0 : (sBestVor * B.ctBrennstoffJeKWhWaerme + bhkwHiVor * hiCt) / 100,
+            co2PreisEUR: keiner ? 0 : (sBestVor * B.ctCO2JeKWhWaerme + bhkwHiVor * hiCO2ct) / 100,
             fixEUR: keiner ? 0 : v.bestand_wartung + (fw ? fwAnschlussVor * v.fw_lp + v.fw_mess : 0),
             stromEUR: 0,
-            co2t: keiner ? 0 : sBestVor * B.kgJeKWhWaerme / 1000
+            co2t: keiner ? 0 : (sBestVor * B.kgJeKWhWaerme + bhkwHiVor * hiKg) / 1000
         };
         var nach = {
-            brennstoffEUR: s.bestandKWh * B.ctBrennstoffJeKWhWaerme / 100,
-            co2PreisEUR: s.bestandKWh * B.ctCO2JeKWhWaerme / 100,
+            brennstoffEUR: (s.bestandKWh * B.ctBrennstoffJeKWhWaerme + bhkwHiNach * hiCt) / 100,
+            co2PreisEUR: (s.bestandKWh * B.ctCO2JeKWhWaerme + bhkwHiNach * hiCO2ct) / 100,
             fixEUR: bestandWeiter ? v.bestand_wartung + (fw ? fwAnschlussNach * v.fw_lp + v.fw_mess : 0) : 0,
-            stromEUR: (s.wpElKWh + s.heizstabKWh) * strom,
-            co2t: (s.bestandKWh * B.kgJeKWhWaerme + (s.wpElKWh + s.heizstabKWh) * co2s) / 1000
+            stromEUR: (s.wpElKWh + s.heizstabKWh + bhkwStromWeg) * strom,
+            co2t: (s.bestandKWh * B.kgJeKWhWaerme + bhkwHiNach * hiKg + (s.wpElKWh + s.heizstabKWh + bhkwStromWeg) * co2s) / 1000
         };
         // Direktheizung: der Bestand ist selbst Strom (bereits im Basislastgang)
         if (B.typ === 'direkt') { vor.stromEUR = vor.brennstoffEUR; vor.brennstoffEUR = 0; nach.stromEUR += nach.brennstoffEUR; nach.brennstoffEUR = 0; }
@@ -398,7 +409,8 @@
             brennstoffVorEinheiten: keiner ? 0 : sBestVor / B.eta / B.kwhJeEinheit, brennstoffNachEinheiten: keiner ? 0 : s.bestandKWh / B.eta / B.kwhJeEinheit,
             maxBestandKW: maxBest, maxBestandVorKW: maxBestVor,
             fwAnschlussVorKW: fwAnschlussVor, fwAnschlussNachKW: fwAnschlussNach,
-            bhkw: v.bhkw ? { waermeVorKWh: sBhkwVor, waermeNachKWh: sBhkwNach, stromVorKWh: sBhkwElVor, stromNachKWh: sBhkwElNach, erzeugungsleistungKW: v.bhkw_bleibt ? v.bhkw_el : 0 } : null,
+            bhkw: v.bhkw ? { waermeVorKWh: sBhkwVor, waermeNachKWh: sBhkwNach, stromVorKWh: sBhkwElVor, stromNachKWh: sBhkwElNach, erzeugungsleistungKW: v.bhkw_bleibt ? v.bhkw_el : 0,
+                brennstoffVorKWhHi: bhkwHiVor, brennstoffNachKWhHi: bhkwHiNach, stromZukaufKWh: bhkwStromWeg } : null,
             hinweise: hinweise
         };
     }

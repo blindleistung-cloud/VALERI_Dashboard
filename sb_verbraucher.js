@@ -232,6 +232,9 @@
         { key: 'bhkw_el', abschnitt: 'BHKW im Bestand', label: 'BHKW elektrische Leistung', unit: 'kW', type: 'number', step: 1, min: 0, max: 1e5, default: 50, cat: 'standort', sichtbar: function (v) { return v.bhkw; } },
         { key: 'bhkw_th', abschnitt: 'BHKW im Bestand', label: 'BHKW thermische Leistung', unit: 'kW', type: 'number', step: 1, min: 0, max: 1e5, default: 100, cat: 'standort', sichtbar: function (v) { return v.bhkw; } },
         { key: 'bhkw_min', abschnitt: 'BHKW im Bestand', label: 'BHKW Mindestlast', unit: '%', type: 'number', step: 5, min: 0, max: 100, default: 50, cat: 'annahme', sichtbar: function (v) { return v.bhkw; } },
+        { key: 'bhkw_eta', abschnitt: 'BHKW im Bestand', label: 'BHKW Gesamtnutzungsgrad (bezogen auf Hi)', unit: '%', type: 'number', step: 1, min: 50, max: 110, default: 88, cat: 'annahme',
+            sichtbar: function (v) { return v.bhkw; }, quelle: 'Annahme: typische Erdgas-BHKW 85–90 % (Strom + Wärme), Datenblatt prüfen',
+            help: 'Brennstoff des BHKW = (Wärme + Strom) / Gesamtnutzungsgrad, bewertet mit dem Brennstoffpreis und CO₂-Faktor des Bestandserzeugers.' },
         { key: 'bhkw_bleibt', abschnitt: 'BHKW im Bestand', label: 'BHKW bleibt in Betrieb', type: 'bool', default: true, cat: 'stellschraube', checkLabel: 'BHKW deckt weiter die Grundlast',
             sichtbar: function (v) { return v.bhkw; },
             help: 'Bleibt das BHKW, erzeugt es weiter Strom und hat Vorrang vor der WP. Fällt es weg, steigt der Netzbezug doppelt: WP-Last plus entfallene Eigenerzeugung.' }
