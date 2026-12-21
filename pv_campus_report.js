@@ -152,13 +152,15 @@
         var lg = res.liegenschaft, w = res.wirtschaft, se = res.sensitivitaet, akt = (anlagen || []).filter(function (a) { return a.aktiv; });
         var name = v.lg_name ? '„' + v.lg_name + '“' : 'Die Liegenschaft';
         var lastgang = res.lastprofil && res.lastprofil.quelle === 'lastgang';
+        var kuenftig = lastgang && res.lastprofil.herkunft === 'sb' ? (res.lastprofil.sb || {}) : null;
         var durchschnitt = !v.netz_vnb_werte;
 
-        out.ausgangslage = name + ' bezieht heute ' + mwh(lg.verbrauchKWh) + ' im Jahr bei einer Jahreshöchstleistung von ' + nf(lg.peakKW) + ' kW über einen eigenen Mittelspannungsanschluss ' +
+        out.ausgangslage = name + (kuenftig ? ' bezieht im Bezugsjahr ' + kuenftig.bezugsjahr + ' voraussichtlich ' : ' bezieht heute ') + mwh(lg.verbrauchKWh) + ' im Jahr bei einer Jahreshöchstleistung von ' + nf(lg.peakKW) + ' kW über einen eigenen Mittelspannungsanschluss ' +
             '(Benutzungsdauer ' + nf(lg.benutzungsdauerH) + ' h, ' + (lg.benutzungsdauerH >= 2500 ? 'Tarif ab' : 'Tarif unter') + ' 2.500 h). ' +
-            'Grundlage ist ' + (beispiel ? 'ein synthetischer ¼-h-Lastgang (Beispielprojekt, fiktive Liegenschaft)' : lastgang ? 'der gemessene Lastgang' : 'ein synthetisches Lastprofil') + '; die Netzentgelte stammen ' +
+            'Grundlage ist ' + (beispiel ? 'ein synthetischer ¼-h-Lastgang (Beispielprojekt, fiktive Liegenschaft)' : kuenftig ? 'der künftige Lastgang aus „Zukünftiger Strombedarf“ (Bezugsjahr ' + kuenftig.bezugsjahr + ', Szenario ' + (kuenftig.szenarioLabel || kuenftig.szenario) + ', übergeben am ' + String(kuenftig.uebergebenAm || '').slice(0, 10).split('-').reverse().join('.') + ')' : lastgang ? 'der gemessene Lastgang' : 'ein synthetisches Lastprofil') + '; die Netzentgelte stammen ' +
             (durchschnitt ? 'aus regionalen Durchschnittswerten der Regelzone ' + regelzone(v) : 'aus dem Preisblatt des Verteilnetzbetreibers' + (v.netz_vnb ? ' ' + v.netz_vnb : '')) + '.';
 
+        if (kuenftig) out.risiken.push('Der Lastgang ist eine Prognose aus „Zukünftiger Strombedarf“ (Basislast plus neue Verbraucher) – Annahmen zu Wärmepumpen, E-Mobilität und Neubauten bestimmen Eigenverbrauch und Netzspitze.' + (res.lastprofil.veraltet ? ' Er ist veraltet, weil sich die PV-Teilanlagen seit der Übergabe geändert haben.' : ''));
         if (res.erzeugung && akt.length) {
             out.varianten = 'Untersucht werden ' + nf(akt.length) + ' PV-Teilanlage' + (akt.length > 1 ? 'n' : '') + ' mit zusammen ' + nf(res.erzeugung.kWp) + ' kWp (' +
                 nf(res.erzeugung.spezKWhkWp) + ' kWh/kWp im ersten Jahr)' + (res.speicher ? ' sowie ein Batteriespeicher mit ' + nf(res.speicher.sim.kapazitaetKWh) + ' kWh' : '') +

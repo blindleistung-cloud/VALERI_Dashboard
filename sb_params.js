@@ -151,6 +151,35 @@
         }
     ]);
 
+    /* ---------- Übergabe und PV-Überlagerung (#61) ---------- */
+    P.registerGroups({ 'sb.uebergabe': { label: 'Übergabe an den PV-Campus', tab: 'tab-uebergabe' } });
+    registriere([
+        {
+            id: 'sb_pv_ueberlagern', group: 'sb.uebergabe', label: 'PV-Anlagen des PV-Campus überlagern', type: 'bool', category: 'stellschraube', default: true, wide: true,
+            source: 'Teilanlagen aus dem PV-Campus (nur gelesen), PV-Profile Hannover', asOf: STAND,
+            help: 'Zeigt Eigenverbrauch, Überschuss und Netzbezug mit den PV-Teilanlagen des PV-Campus und den neuen Verbrauchern. Übergeben wird immer der Lastgang ohne PV – die PV rechnet der PV-Campus selbst.'
+        }
+    ]);
+
+    /* ---------- Szenarien Worst / Best (#62) ---------- */
+    P.registerGroups({ 'sb.szenarien': { label: 'Szenario-Faktoren', tab: 'tab-ausbau' } });
+    var SZ_QUELLE = 'Annahme: Bandbreite für die Planungsunsicherheit, keine statistische Herleitung';
+    function szParams(sz, energie, temp, start) {
+        var n = sz === 'worst' ? 'Worst' : 'Best';
+        return [
+            { id: 'sb_sz_' + sz + '_energie', group: 'sb.szenarien', label: n + ': Energie bzw. Fahrleistung', unit: '%', type: 'number', step: 1, min: 10, max: 300,
+                category: 'annahme', default: energie, source: SZ_QUELLE, asOf: STAND,
+                help: 'Skaliert Wärmebedarf der Wärmepumpen, Fahrleistung der E-Fahrzeuge sowie den Verbrauch neuer Gebäude und sonstiger Verbraucher. 100 % = Eingaben wie im Szenario Likely.' },
+            { id: 'sb_sz_' + sz + '_temp', group: 'sb.szenarien', label: n + ': Temperaturverschiebung', unit: 'K', type: 'number', step: 0.5, min: -15, max: 15,
+                category: 'annahme', default: temp, source: SZ_QUELLE, asOf: STAND,
+                help: 'Zusätzlich zur Temperaturverschiebung in Tab 3. Negativ = kälteres Jahr, höhere Spitze der Wärmepumpen.' },
+            { id: 'sb_sz_' + sz + '_start', group: 'sb.szenarien', label: n + ': Startjahre verschieben', unit: 'Jahre', type: 'number', step: 1, min: -10, max: 10,
+                category: 'annahme', default: start, source: SZ_QUELLE, asOf: STAND,
+                help: 'Verschiebt das Startjahr aller Verbraucher: −1 = ein Jahr früher in Betrieb, +1 = ein Jahr später.' }
+        ];
+    }
+    registriere(szParams('worst', 110, -2, -1).concat(szParams('best', 90, 1, 1)));
+
     /** Alle Parameter-IDs der Seite: geteilte PV-Campus-Parameter und eigene. */
     function alleIds() { return PVC_IDS.concat(SB_PARAMS).filter(function (id) { return !!P.BY_ID[id]; }); }
 

@@ -256,21 +256,32 @@
         var P = root.PVCParams;
         var v = P.getValues(state);
         var cache = context && context.cache;
-        var lg = context && context.lastgang;
-        if (v.lg_lastquelle === 'lastgang' && lg && lg.werte) {
+        var sb = v.lg_lastquelle === 'sb';
+        var lg = context && (sb ? context.lastgangSB : context.lastgang);
+        if ((v.lg_lastquelle === 'lastgang' || sb) && lg && lg.werte) {
             var f = (Number(v.lg_lastgang_faktor) || 0) / 100, z = Number(v.lg_lastgang_zusatz) || 0;
-            var lkey = [lg.id, f, z].join('|');
+            var fp = '';
+            if (sb && lg.meta && lg.meta.pvAbhaengig && root.PVCPV && root.PVCPV.fingerabdruck) fp = root.PVCPV.fingerabdruck(state.anlagen, v.erz_standortfaktor);
+            var lkey = [v.lg_lastquelle, lg.id, f, z, fp].join('|');
             if (cache && cache.lgKey === lkey) return cache.lg;
             var werte = new Float64Array(lg.werte.length);
             for (var i = 0; i < werte.length; i++) werte[i] = lg.werte[i] * f + z;
-            var prof = { werte: werte, schrittH: 0.25, quelle: 'lastgang', ok: true, hinweise: [], tage: kalender(lg.jahr), jahr: lg.jahr, skaliert: f !== 1 || z !== 0 };
+            // Der künftige Lastgang (#61) ist wie der gemessene ein ¼-h-Lastgang; herkunft unterscheidet beide.
+            var prof = { werte: werte, schrittH: 0.25, quelle: 'lastgang', herkunft: sb ? 'sb' : 'messung', ok: true, hinweise: [], tage: kalender(lg.jahr), jahr: lg.jahr, skaliert: f !== 1 || z !== 0 };
+            if (sb) {
+                prof.sb = lg.meta || {};
+                if (prof.skaliert) prof.hinweise.push('Doppelzählung prüfen: Der künftige Lastgang enthält die neuen Verbraucher bereits. Skalierung (' + (f * 100).toLocaleString('de-DE') + ' %) und Zusatzlast (' + z.toLocaleString('de-DE') + ' kW) nur für darüber hinausgehenden Mehrverbrauch verwenden.');
+                prof.veraltet = !!(fp && prof.sb.pvFingerabdruck && fp !== prof.sb.pvFingerabdruck);
+                if (prof.veraltet) prof.hinweise.push('Der künftige Lastgang ist veraltet: Er enthält PV-geführtes Laden, und die PV-Teilanlagen haben sich seit der Übergabe geändert. Bitte in „Zukünftiger Strombedarf“ erneut übergeben.');
+            }
             if (cache) { cache.lgKey = lkey; cache.lg = prof; }
             return prof;
         }
-        var key = [v.lg_verbrauch, v.lg_peak, v.lg_grundlast, v.lg_profiltyp, v.preisjahr].join('|');
+        var key = [v.lg_verbrauch, v.lg_peak, v.lg_grundlast, v.lg_profiltyp, v.preisjahr, v.lg_lastquelle].join('|');
         if (cache && cache.synthKey === key) return cache.synth;
         var syn = synthLastprofil({ verbrauchKWh: v.lg_verbrauch, peakKW: v.lg_peak, grundlastKW: v.lg_grundlast, typ: v.lg_profiltyp, jahr: Number(v.preisjahr) });
         if (v.lg_lastquelle === 'lastgang') syn.hinweise.unshift('Gespeicherter Lastgang nicht verfügbar – es wird mit dem synthetischen Profil gerechnet.');
+        if (v.lg_lastquelle === 'sb') syn.hinweise.unshift('Künftiger Lastgang aus „Zukünftiger Strombedarf“ in diesem Browser nicht verfügbar – es wird mit dem synthetischen Profil gerechnet.');
         if (cache) { cache.synthKey = key; cache.synth = syn; }
         return syn;
     }

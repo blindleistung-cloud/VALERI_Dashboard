@@ -264,6 +264,7 @@ body.report-mode .pvc-chart-box { background: #fff; border: 1px solid #ddd; page
 .pvc-top10 td, .pvc-top10 th { padding: 0.35rem 0.5rem !important; }
 .pvc-btn-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
 .pvc-btn-row .btn-secondary { flex: none; font-size: 0.85rem; padding: 0.5rem 0.9rem; }
+.pvc-btn-row a.btn-secondary { display: inline-flex; align-items: center; border-radius: 8px; font-weight: 600; text-decoration: none; }
 .pvc-hinweise { margin: 0.25rem 0 0 1.2rem; }
 .pvc-hinweise li { margin: 0.15rem 0; }
 body.report-mode .pvc-heatmap-box { background: #fff; border: 1px solid #ddd; page-break-inside: avoid; }

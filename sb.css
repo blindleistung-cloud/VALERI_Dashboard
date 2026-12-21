@@ -31,7 +31,7 @@ body.report-mode .sb-vb-knoepfe, body.report-mode .sb-vb details > summary { dis
 .sb-typtage { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; }
 .sb-typtage .pvc-chart-box { height: 260px; }
 .sb-heatmap-box { overflow-x: auto; }
-.sb-heatmap-box canvas { width: 100%; max-width: 1460px; height: auto; image-rendering: pixelated; border-radius: 6px; }
+.sb-heatmap-box canvas { width: 100%; max-width: 1510px; height: auto; image-rendering: pixelated; border-radius: 6px; }
 
 .sb-hinweis { border-left: 4px solid var(--warning, #facc15); background: rgba(250, 204, 21, 0.08); padding: 0.6rem 0.9rem; border-radius: 4px; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
 .sb-hinweis.info { border-left-color: #38bdf8; background: rgba(56, 189, 248, 0.08); }
@@ -41,3 +41,19 @@ body.report-mode .sb-hinweis { color: #000; background: #f6f6f6; }
 .sb-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.5rem 0 1rem; }
 .sb-import-row select { width: auto; }
 .sb-knoepfe { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.sb-knoepfe > button, .sb-knoepfe > a { flex: 0 0 auto; padding: 0.6rem 1rem; }
+.sb-knoepfe > a { display: inline-flex; align-items: center; border-radius: 8px; font-weight: 600; font-size: 0.85rem; text-decoration: none; }
+
+.sb-tabelle th, .sb-tabelle td { padding: 0.45rem 0.6rem; }
+.sb-tabelle .sb-nowrap { white-space: nowrap; }
+.sb-typtag { margin: 0; }
+.sb-typtag figcaption { font-size: 0.85rem; margin-bottom: 0.25rem; }
+
+/* Report-Druck (#62): breite Tabellen vollständig auf A4 */
+@media print {
+    .sb-tabelle th, .sb-tabelle td { padding: 0.25rem 0.35rem; font-size: 0.72rem; }
+    .pvc-table-scroll { overflow: visible !important; }
+    .sb-tabelle { page-break-inside: auto; }
+    .sb-tabelle tr { page-break-inside: avoid; }
+    h4, h5 { page-break-after: avoid; break-after: avoid; }
+}

@@ -536,17 +536,25 @@
         return out;
     }
 
+    /** Alle Ladevorgänge eines Ladeparks (beide Gruppen, nach Ankunft sortiert) – hängt nur vom Seed ab, nicht von der Strategie. */
+    function emobVorgaenge(v, tage, energieFaktor) {
+        var rng = mulberry32(Math.round(v.seed) || 1);
+        var ses = ladevorgaenge(v, 1, tage, rng, energieFaktor);
+        if (v.g2) ses = ses.concat(ladevorgaenge(v, 2, tage, rng, energieFaktor));
+        ses.sort(function (a, b) { return a.an - b.an || a.ab - b.ab; });
+        return ses;
+    }
+
     /**
-     * Simulation des Ladeparks. opt: { tage, pvUeberschuss (kW je ¼ h, optional), energieFaktor }.
+     * Simulation des Ladeparks. opt: { tage, pvUeberschuss (kW je ¼ h, optional), energieFaktor, vorgaenge (optional, aus emobVorgaenge) }.
      * Liefert { el, summen, hinweise, zusatz }.
      */
     function emobilitaet(v, opt) {
         opt = opt || {};
         var tage = opt.tage, dt = 0.25;
-        var rng = mulberry32(Math.round(v.seed) || 1);
-        var ses = ladevorgaenge(v, 1, tage, rng, opt.energieFaktor);
-        if (v.g2) ses = ses.concat(ladevorgaenge(v, 2, tage, rng, opt.energieFaktor));
-        ses.sort(function (a, b) { return a.an - b.an || a.ab - b.ab; });
+        var ses = (opt.vorgaenge || emobVorgaenge(v, tage, opt.energieFaktor)).map(function (x) {
+            return { an: x.an, ab: x.ab, soll: x.soll, rest: x.soll, pMax: x.pMax, gruppe: x.gruppe };
+        });
         var lpKw = v.lp_kw, nLp = Math.max(1, Math.round(v.lp_anzahl));
         var strategie = v.strategie, deckel = v.lm_deckel_kw > 0 ? v.lm_deckel_kw : Infinity;
         var pv = strategie === 'pv' ? opt.pvUeberschuss : null;
@@ -558,10 +566,17 @@
         if (strategie === 'lastmanagement' && !isFinite(deckel)) deckel = nLp * lpKw;
 
         var el = new Float64Array(SLOTS), pvKWh = 0;
-        var wartend = [], steckt = [], next = 0;
+        var wartend = [], steckt = [], next = 0, wKopf = 0;
         var s = { sollKWh: 0, geladenKWh: 0, unerfuelltKWh: 0, offenKWh: 0, vorgaenge: ses.length, ohneLadepunkt: 0, wartezeitH: 0, unvollstaendig: 0 };
         ses.forEach(function (x) { if (x.an < SLOTS) s.sollKWh += x.soll; });
+        var pMax = new Float64Array(nLp), p = new Float64Array(nLp);
         var i, k, x;
+        // steckt bleibt nach Abfahrt (dann Ankunft) sortiert – Lastmanagement bedient so die früheste Abfahrt zuerst
+        function einstecken(y) {
+            var j = steckt.length;
+            while (j > 0 && (steckt[j - 1].ab > y.ab || (steckt[j - 1].ab === y.ab && steckt[j - 1].an > y.an))) j--;
+            steckt.splice(j, 0, y);
+        }
 
         for (var t = 0; t < SLOTS; t++) {
             while (next < ses.length && ses[next].an <= t) wartend.push(ses[next++]);
@@ -570,54 +585,53 @@
                 x = steckt[i];
                 if (x.ab <= t) { if (x.rest > 1e-6) { s.unerfuelltKWh += x.rest; s.unvollstaendig++; } steckt.splice(i, 1); }
             }
-            for (i = wartend.length - 1; i >= 0; i--) {
-                x = wartend[i];
-                if (x.ab <= t) { s.unerfuelltKWh += x.rest; s.ohneLadepunkt++; s.unvollstaendig++; wartend.splice(i, 1); }
-            }
-            // freie Ladepunkte in Ankunftsreihenfolge belegen
-            while (steckt.length < nLp && wartend.length) steckt.push(wartend.shift());
-            s.wartezeitH += wartend.length * dt;
-            if (!steckt.length) continue;
-
-            var pMax = steckt.map(function (y) { return Math.min(y.pMax, lpKw, y.rest / dt); });
-            var p = new Float64Array(steckt.length), summe = 0;
-            if (strategie === 'ungesteuert') {
-                for (k = 0; k < steckt.length; k++) { p[k] = pMax[k]; summe += p[k]; }
-            } else {
-                var ord = steckt.map(function (y, j) { return j; }).sort(function (a, b) { return steckt[a].ab - steckt[b].ab || steckt[a].an - steckt[b].an; });
-                var budget;
-                if (strategie === 'pv') {
-                    // Pflichtladung: was nach diesem Viertel mit voller Leistung nicht mehr bis zur Abfahrt passt
-                    // Mit Deckel steht jedem Fahrzeug später im Mittel nur sein Anteil am Deckel zur Verfügung.
-                    var pflicht = 0, anteil = deckel / steckt.length;
-                    for (k = 0; k < steckt.length; k++) {
-                        var rest = steckt[k].rest - Math.min(steckt[k].pMax, lpKw, anteil) * Math.max(0, steckt[k].ab - t - 1) * dt;
-                        p[k] = Math.min(pMax[k], Math.max(0, rest / dt));
-                        pflicht += p[k];
-                    }
-                    budget = Math.min(deckel, Math.max(pflicht, pv ? Math.max(0, pv[t]) : 0));
-                    if (pflicht > deckel) {         // Deckel gilt auch für die Pflichtladung: nach frühester Abfahrt kürzen
-                        var b = deckel;
-                        ord.forEach(function (j) { p[j] = Math.min(p[j], b); b -= p[j]; });
-                        pflicht = deckel;
-                    }
-                    summe = pflicht;
-                    var frei = budget - pflicht;
-                    ord.forEach(function (j) { if (frei <= 1e-12) return; var z = Math.min(pMax[j] - p[j], frei); p[j] += z; frei -= z; summe += z; });
-                    if (pv) pvKWh += Math.min(summe, Math.max(0, pv[t])) * dt;
-                } else {
-                    budget = deckel;
-                    ord.forEach(function (j) { var z = Math.min(pMax[j], budget); p[j] = z; budget -= z; summe += z; });
+            if (wartend.length > wKopf) {
+                for (i = wartend.length - 1; i >= wKopf; i--) {
+                    x = wartend[i];
+                    if (x.ab <= t) { s.unerfuelltKWh += x.rest; s.ohneLadepunkt++; s.unvollstaendig++; wartend.splice(i, 1); }
                 }
+                // freie Ladepunkte in Ankunftsreihenfolge belegen
+                while (steckt.length < nLp && wartend.length > wKopf) einstecken(wartend[wKopf++]);
+                if (wKopf > 256) { wartend = wartend.slice(wKopf); wKopf = 0; }
+                s.wartezeitH += (wartend.length - wKopf) * dt;
+            }
+            var n = steckt.length;
+            if (!n) continue;
+
+            var summe = 0;
+            for (k = 0; k < n; k++) { var y = steckt[k]; pMax[k] = Math.min(y.pMax, lpKw, y.rest / dt); p[k] = 0; }
+            if (strategie === 'ungesteuert') {
+                for (k = 0; k < n; k++) { p[k] = pMax[k]; summe += p[k]; }
+            } else if (strategie === 'pv') {
+                // Pflichtladung: was nach diesem Viertel nicht mehr bis zur Abfahrt passt.
+                // Mit Deckel steht jedem Fahrzeug später im Mittel nur sein Anteil am Deckel zur Verfügung.
+                var pflicht = 0, anteil = deckel / n;
+                for (k = 0; k < n; k++) {
+                    var rest = steckt[k].rest - Math.min(steckt[k].pMax, lpKw, anteil) * Math.max(0, steckt[k].ab - t - 1) * dt;
+                    p[k] = Math.min(pMax[k], Math.max(0, rest / dt));
+                    pflicht += p[k];
+                }
+                if (pflicht > deckel) {             // Deckel gilt auch für die Pflichtladung: nach frühester Abfahrt kürzen
+                    var bud = deckel;
+                    for (k = 0; k < n; k++) { p[k] = Math.min(p[k], bud); bud -= p[k]; }
+                    pflicht = deckel;
+                }
+                summe = pflicht;
+                var frei = Math.min(deckel, Math.max(pflicht, Math.max(0, pv[t]))) - pflicht;
+                for (k = 0; k < n && frei > 1e-12; k++) { var z = Math.min(pMax[k] - p[k], frei); p[k] += z; frei -= z; summe += z; }
+                pvKWh += Math.min(summe, Math.max(0, pv[t])) * dt;
+            } else {
+                var budget = deckel;
+                for (k = 0; k < n; k++) { var zz = Math.min(pMax[k], budget); p[k] = zz; budget -= zz; summe += zz; }
             }
             el[t] = summe;
-            for (k = steckt.length - 1; k >= 0; k--) {
+            for (k = n - 1; k >= 0; k--) {
                 steckt[k].rest -= p[k] * dt;
                 s.geladenKWh += p[k] * dt;
                 if (steckt[k].rest <= 1e-6) { steckt[k].rest = 0; if (v.lp_freigabe === 'voll') steckt.splice(k, 1); }
             }
         }
-        steckt.concat(wartend).forEach(function (y) { s.offenKWh += y.rest; });
+        steckt.concat(wartend.slice(wKopf)).forEach(function (y) { s.offenKWh += y.rest; });
 
         var st = statistik(el);
         s.peakKW = st.peakKW;
@@ -742,9 +756,15 @@
     /* Lastprofile der Verbraucher                                         */
     /* ------------------------------------------------------------------ */
 
-    /** Szenario-Faktoren (Likely = Eingaben; Worst/Best ergänzt #62). */
-    function szenarioFaktoren(v, sz) {
-        return { energie: 1, tempK: 0, startVerschiebung: 0 };
+    /**
+     * Szenario-Faktoren (#62): Likely = Eingaben; Worst/Best skalieren Energie bzw. Fahrleistung,
+     * verschieben die Außentemperatur und die Startjahre aller Verbraucher.
+     */
+    function szenarioFaktoren(state, sz) {
+        if (sz !== 'worst' && sz !== 'best') return { energie: 1, tempK: 0, startVerschiebung: 0 };
+        var v = root.PVCParams.getValues(state), p = 'sb_sz_' + sz + '_';
+        var e = Number(v[p + 'energie']), t = Number(v[p + 'temp']), s = Number(v[p + 'start']);
+        return { energie: isFinite(e) && e > 0 ? e / 100 : 1, tempK: isFinite(t) ? t : 0, startVerschiebung: isFinite(s) ? Math.round(s) : 0 };
     }
 
     /**
@@ -774,6 +794,7 @@
         var modell = MODELLE[v.typ];
         if (!modell) return { el: new Float64Array(SLOTS), hinweise: ['Modell für „' + v.typ + '“ fehlt.'], fehlt: true };
         var key = JSON.stringify([v, ctx.key]);
+        if (cache && cache.used) cache.used[key] = true;
         if (cache && cache.vb && cache.vb[key]) return cache.vb[key];
         var r = modell(v, ctx);
         var st = statistik(r.el);
@@ -783,24 +804,25 @@
     }
 
     /** Rechenkontext eines Szenarios: Kalender, Temperatur (mit Verschiebung), Preise. */
-    function rechenKontext(state, context, basis, sz, faktoren) {
+    function rechenKontext(state, context, basis, sz, faktoren, pv) {
         var v = root.PVCParams.getValues(state);
         var w0 = temperatur(0), wSz = temperatur((Number(v.sb_temp_verschiebung) || 0) + (faktoren ? faktoren.tempK : 0));
+        var pvUe = pv && pv.ok && basis.werte ? ueberschuss(pv.viertel, basis.werte) : (context && context.pvUeberschuss || null);
         return {
-            key: [basis.jahr, v.sb_feiertage, v.sb_temp_verschiebung, sz, faktoren ? faktoren.tempK : 0, faktoren ? faktoren.energie : 1, v.sb_strompreis_wp, v.sb_co2_preis, v.sb_co2_strom, v.sb_jahr_ende].join('|'),
+            key: [basis.jahr, v.sb_feiertage, v.sb_temp_verschiebung, sz, faktoren ? faktoren.tempK : 0, faktoren ? faktoren.energie : 1, v.sb_strompreis_wp, v.sb_co2_preis, v.sb_co2_strom, v.sb_jahr_ende, pv && pv.ok ? pv.fingerabdruck + '/' + basis.quelle + '/' + basis.name : ''].join('|'),
             jahr: basis.jahr,
             tage: kalender(basis.jahr, v.sb_feiertage),
             temp0: w0.ok ? w0.werte : null, temp: wSz.ok ? wSz.werte : null, wetterOk: w0.ok,
             basis: basis, zeitreihen: context && context.zeitreihen || {},
-            pvUeberschuss: context && context.pvUeberschuss || null,
+            pvUeberschuss: pvUe,
             opt: { energieFaktor: faktoren ? faktoren.energie : 1, strompreis: v.sb_strompreis_wp, co2preis: v.sb_co2_preis, co2strom: v.sb_co2_strom, heute: 2026, jahrEnde: v.sb_jahr_ende }
         };
     }
 
     /** Profile aller Verbraucher eines Szenarios. */
-    function alleProfile(state, context, basis, sz) {
+    function alleProfile(state, context, basis, sz, pv) {
         var faktoren = szenarioFaktoren(state, sz);
-        var ctx = rechenKontext(state, context, basis, sz, faktoren);
+        var ctx = rechenKontext(state, context, basis, sz, faktoren, pv);
         var cache = context && context.cache;
         var liste = (state.verbraucher || []).map(function (v) {
             if (v.typ === 'waermepumpe' && !ctx.wetterOk) return { v: v, r: { el: new Float64Array(SLOTS), hinweise: ['Ohne Temperaturdaten keine Wärmepumpe.'], energieKWh: 0, peakKW: 0, peakIndex: 0 } };
@@ -810,12 +832,353 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Überlagerung je Ausbaujahr, Ampel, Hebel (#59)                      */
+    /* ------------------------------------------------------------------ */
+
+    /** Lastgang eines Ausbaujahres: Basis + alle in diesem Jahr aktiven Verbraucher (kW je ¼ h). */
+    function jahresreihe(basis, liste, jahr, verschiebung) {
+        var V = root.SBVerbraucher;
+        var werte = Float64Array.from(basis.werte), aktiv = [], rueck = 0, i;
+        liste.forEach(function (x) {
+            if (!V.aktivImJahr(x.v, jahr, verschiebung)) return;
+            aktiv.push(x);
+            var e = x.r.el;
+            for (i = 0; i < SLOTS; i++) werte[i] += e[i];
+        });
+        // Entfällt Last (z. B. Elektro-Direktheizung), kann die Summe rechnerisch < 0 werden – Netzbezug ist nie negativ.
+        for (i = 0; i < SLOTS; i++) if (werte[i] < 0) { rueck -= werte[i] * 0.25; werte[i] = 0; }
+        return { jahr: jahr, werte: werte, aktiv: aktiv, gekapptKWh: rueck };
+    }
+
+    /** Eckwerte eines Ausbaujahres. */
+    function jahresEckwerte(reihe, basis, ng, v) {
+        var st = statistik(reihe.werte), p = st.peakIndex;
+        var anteile = [{ id: 'basis', name: 'Basislast', energieKWh: basis.stat.energieKWh, spitzeKW: basis.werte[p] }];
+        reihe.aktiv.forEach(function (x) {
+            anteile.push({ id: x.v.id, name: x.v.name, typ: x.v.typ, energieKWh: x.r.energieKWh, spitzeKW: x.r.el[p] });
+        });
+        anteile.forEach(function (a) {
+            a.anteilEnergie = st.energieKWh > 0 ? a.energieKWh / st.energieKWh : 0;
+            a.anteilSpitze = st.peakKW > 0 ? a.spitzeKW / st.peakKW : 0;
+        });
+        return {
+            jahr: reihe.jahr,
+            aktivIds: reihe.aktiv.map(function (x) { return x.v.id; }),
+            energieKWh: st.energieKWh, peakKW: st.peakKW, peakIndex: p, benutzungsdauerH: st.benutzungsdauerH,
+            unter2500: st.benutzungsdauerH < 2500,
+            netz: netzkosten(st.energieKWh, st.peakKW, v),
+            ampel: ampel(st.peakKW, ng),
+            auslastung: isFinite(ng.grenzeKW) && ng.grenzeKW > 0 ? st.peakKW / ng.grenzeKW : 0,
+            viertelUeber: viertelUeber(reihe.werte, ng.grenzeKW),
+            viertelGelb: isFinite(ng.grenzeKW) ? viertelUeber(reihe.werte, ng.grenzeKW * ng.gelbAnteil) : 0,
+            gekapptKWh: reihe.gekapptKWh,
+            anteile: anteile
+        };
+    }
+
+    /**
+     * Bezugsjahr im Szenario: Verschiebt ein Szenario die Startjahre aller Verbraucher, wandert das Bezugsjahr mit,
+     * damit es denselben Ausbaustand beschreibt (sonst fiele z. B. im Best-Szenario der zuletzt startende Verbraucher heraus).
+     */
+    function bezugsjahrSzenario(v, verschiebung) {
+        return Math.round(Number(v.sb_bezugsjahr) || Number(v.sb_jahr_start) || 2027) + Math.round(verschiebung || 0);
+    }
+
+    function jahresbereich(v) {
+        var von = Math.round(Number(v.sb_jahr_start) || 2027), bis = Math.round(Number(v.sb_jahr_ende) || von);
+        if (bis < von) bis = von;
+        if (bis - von > 60) bis = von + 60;
+        return { von: von, bis: bis };
+    }
+
+    /**
+     * Auswertung des Ausbaupfads: Eckwerte je Jahr (gleicher Verbraucherbestand → einmal gerechnet),
+     * erstes Jahr mit Überschreitung, späteste Anschlussanfrage, benötigte Anschlussleistung.
+     * opt: { mitReihe: Jahr, dessen Lastgang mitgeliefert wird }
+     */
+    function ausbau(basis, liste, v, ng, verschiebung, opt) {
+        opt = opt || {};
+        var b = jahresbereich(v), memo = {}, jahre = [], reihen = {};
+        function rechne(j) {
+            var V = root.SBVerbraucher;
+            var sig = liste.filter(function (x) { return V.aktivImJahr(x.v, j, verschiebung); }).map(function (x) { return x.v.id; }).join(',');
+            var brauchtReihe = opt.mitReihe && opt.mitReihe.indexOf(j) >= 0;
+            if (memo[sig] && !(brauchtReihe && !memo[sig].reihe)) return Object.assign({}, memo[sig].e, { jahr: j });
+            var r = jahresreihe(basis, liste, j, verschiebung);
+            var e = jahresEckwerte(r, basis, ng, v);
+            memo[sig] = { e: e, reihe: brauchtReihe ? r.werte : null };
+            return Object.assign({}, e, { jahr: j });
+        }
+        for (var j = b.von; j <= b.bis; j++) jahre.push(rechne(j));
+        var bezugJahr = bezugsjahrSzenario(v, verschiebung);
+        var bezug = rechne(bezugJahr);
+        (opt.mitReihe || []).forEach(function (jr) {
+            var V = root.SBVerbraucher;
+            var sig = liste.filter(function (x) { return V.aktivImJahr(x.v, jr, verschiebung); }).map(function (x) { return x.v.id; }).join(',');
+            if (!memo[sig] || !memo[sig].reihe) rechne(jr);
+            reihen[jr] = memo[sig].reihe || jahresreihe(basis, liste, jr, verschiebung).werte;
+        });
+        var erstesRot = null, erstesGelb = null, max = jahre[0];
+        jahre.forEach(function (x) {
+            if (erstesRot === null && x.ampel === 'rot') erstesRot = x.jahr;
+            if (erstesGelb === null && x.ampel !== 'gruen') erstesGelb = x.jahr;
+            if (x.peakKW > max.peakKW) max = x;
+        });
+        var reserve = (Number(v.sb_reserve) || 0) / 100, vorlauf = Math.round(Number(v.sb_vorlauf) || 0);
+        var benoetigt = Math.max(max.peakKW, bezug.peakKW) * (1 + reserve);
+        return {
+            von: b.von, bis: b.bis, jahre: jahre, bezug: bezug, reihen: reihen,
+            erstesRot: erstesRot, erstesGelb: erstesGelb,
+            spaetesteAnfrage: erstesRot === null ? null : erstesRot - vorlauf,
+            vorlauf: vorlauf, reserve: reserve,
+            maxPeakKW: max.peakKW, maxJahr: max.jahr,
+            benoetigtKW: benoetigt,
+            fehlendKW: isFinite(ng.grenzeKW) ? Math.max(0, benoetigt - ng.grenzeKW) : 0,
+            netzgrenze: ng
+        };
+    }
+
+    /** Kleinster Leistungsdeckel, mit dem höchstens 0,5 % der Ladeenergie offen bleiben (Bisektion). */
+    function emobMindestDeckel(v, ctx, cache) {
+        var key = JSON.stringify(['deckel', v, ctx.key]);
+        if (cache && cache.vb && cache.vb[key]) { if (cache.used) cache.used[key] = true; return cache.vb[key].deckel; }
+        var opt = { tage: ctx.tage, energieFaktor: ctx.opt.energieFaktor };
+        opt.vorgaenge = emobVorgaenge(v, opt.tage, opt.energieFaktor);
+        var frei = emobilitaet(Object.assign({}, v, { strategie: 'ungesteuert' }), opt);
+        var hi = Math.max(1, Math.ceil(frei.summen.peakKW)), lo = 0;
+        var grenze = Math.max(0.005, frei.summen.anteilUnerfuellt + 0.001);
+        for (var n = 0; n < 7 && hi - lo > Math.max(1, hi * 0.02); n++) {
+            var mitte = (lo + hi) / 2;
+            var r = emobilitaet(Object.assign({}, v, { strategie: 'lastmanagement', lm_deckel_kw: mitte }), opt);
+            if (r.summen.anteilUnerfuellt <= grenze) hi = mitte; else lo = mitte;
+        }
+        var deckel = Math.ceil(hi);
+        if (cache) { cache.vb = cache.vb || {}; cache.vb[key] = { deckel: deckel }; if (cache.used) cache.used[key] = true; }
+        return deckel;
+    }
+
+    /** Hebel: Varianten der Verbraucherliste mit Lastmanagement E-Mobilität bzw. bivalenter Wärmepumpe. */
+    var HEBEL = [
+        { key: 'emob_lm', label: 'Lastmanagement E-Mobilität',
+            text: 'Ungesteuerte Ladeparks mit dem kleinsten Leistungsdeckel, bei dem die Fahrzeuge bis zur Abfahrt geladen sind.',
+            passt: function (v) { return v.typ === 'emob' && v.strategie === 'ungesteuert'; },
+            aendern: function (v, ctx, cache) { return Object.assign({}, v, { strategie: 'lastmanagement', lm_deckel_kw: emobMindestDeckel(v, ctx, cache) }); } },
+        { key: 'wp_biv', label: 'Wärmepumpe bivalent-alternativ',
+            text: 'Monovalente Wärmepumpen mit Bestandserzeuger: Unterhalb des Bivalenzpunkts übernimmt der Bestand die Wärme.',
+            passt: function (v) { return v.typ === 'waermepumpe' && v.betriebsweise === 'monovalent' && v.bestand_typ !== 'keiner'; },
+            aendern: function (v) { return Object.assign({}, v, { betriebsweise: 'alternativ' }); } }
+    ];
+    HEBEL.push({ key: 'beide', label: 'Beide Hebel', text: 'Lastmanagement E-Mobilität und bivalente Wärmepumpe zusammen.', kombi: ['emob_lm', 'wp_biv'] });
+
+    function hebelVergleich(basis, liste, v, ng, verschiebung, ctx, cache, ohne) {
+        var nachKey = {};
+        HEBEL.forEach(function (h) { nachKey[h.key] = h; });
+        return HEBEL.map(function (h) {
+            var teile = h.kombi ? h.kombi.map(function (k) { return nachKey[k]; }) : [h];
+            var betroffen = [];
+            var neu = liste.map(function (x) {
+                var vv = x.v, geaendert = false;
+                teile.forEach(function (t) { if (t.passt(vv)) { vv = t.aendern(vv, ctx, cache); geaendert = true; } });
+                if (!geaendert) return x;
+                betroffen.push({ id: x.v.id, name: x.v.name, deckelKW: vv.typ === 'emob' ? vv.lm_deckel_kw : null, tBiv: vv.typ === 'waermepumpe' ? vv.t_biv : null });
+                return { v: vv, r: verbraucherProfil(vv, ctx, cache) };
+            });
+            var out = { key: h.key, label: h.label, text: h.text, betroffen: betroffen, anwendbar: betroffen.length > 0 };
+            if (!out.anwendbar) return out;
+            var a = ausbau(basis, neu, v, ng, verschiebung);
+            out.ausbau = a;
+            out.bezugPeakKW = a.bezug.peakKW;
+            out.einsparungBezugKW = ohne.bezug.peakKW - a.bezug.peakKW;
+            out.maxPeakKW = a.maxPeakKW;
+            out.einsparungMaxKW = ohne.maxPeakKW - a.maxPeakKW;
+            out.erstesRot = a.erstesRot;
+            out.gewinnJahre = ohne.erstesRot === null ? 0 : (a.erstesRot === null ? null : a.erstesRot - ohne.erstesRot);   // null = keine Überschreitung mehr im Zeitraum
+            out.benoetigtKW = a.benoetigtKW;
+            out.netzBezugEUR = a.bezug.netz ? a.bezug.netz.summeEUR : null;
+            return out;
+        });
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Daten für die Diagramme (#60)                                       */
+    /* ------------------------------------------------------------------ */
+
+    /** Mittlerer Tagesgang (96 Werte) über eine Liste von Tagen. */
+    function tagesmittel(werte, tage) {
+        var out = new Float64Array(SLOTS_TAG);
+        if (!tage.length) return out;
+        tage.forEach(function (d) { for (var q = 0; q < SLOTS_TAG; q++) out[q] += werte[d * SLOTS_TAG + q]; });
+        for (var q = 0; q < SLOTS_TAG; q++) out[q] /= tage.length;
+        return out;
+    }
+
+    /** Typtage: kältester Tag, Tag der Höchstlast, Winter- und Sommerwerktag, Wochenende (Mittel). */
+    function typtagAuswahl(tage, temp, peakIndex) {
+        var out = [], d, i;
+        var datum = function (t) { return (t.tag < 10 ? '0' : '') + t.tag + '.' + (t.monat < 10 ? '0' : '') + t.monat + '.'; };
+        if (temp && temp.length === STUNDEN) {
+            var kalt = 0, tMin = Infinity;
+            for (d = 0; d < tage.length; d++) {
+                var s = 0;
+                for (i = 0; i < 24; i++) s += temp[d * 24 + i];
+                if (s / 24 < tMin) { tMin = s / 24; kalt = d; }
+            }
+            out.push({ key: 'kalt', label: 'Kältester Tag', info: datum(tage[kalt]) + ', Tagesmittel ' + fmtDe(tMin, 1) + ' °C', tage: [kalt] });
+        }
+        var pd = Math.floor(peakIndex / SLOTS_TAG);
+        out.push({ key: 'spitze', label: 'Tag der Jahreshöchstleistung', info: datum(tage[pd]), tage: [pd] });
+        var wahl = function (f) { var l = []; tage.forEach(function (t, k) { if (f(t)) l.push(k); }); return l; };
+        var winter = wahl(function (t) { return t.typ === 'werktag' && (t.monat === 12 || t.monat <= 2); });
+        var sommer = wahl(function (t) { return t.typ === 'werktag' && t.monat >= 6 && t.monat <= 8; });
+        var we = wahl(function (t) { return t.wochentag === 0 || t.wochentag === 6; });
+        out.push({ key: 'winter', label: 'Winterwerktag', info: 'Mittel aus ' + winter.length + ' Werktagen Dez–Feb', tage: winter });
+        out.push({ key: 'sommer', label: 'Sommerwerktag', info: 'Mittel aus ' + sommer.length + ' Werktagen Jun–Aug', tage: sommer });
+        out.push({ key: 'wochenende', label: 'Wochenende', info: 'Mittel aus ' + we.length + ' Samstagen und Sonntagen', tage: we });
+        return out;
+    }
+
+    /** Absteigend sortierte Dauerlinie, ausgedünnt auf Punkte { h, kW } (erster und letzter Wert exakt). */
+    function dauerlinie(werte, schritt) {
+        var s = Float64Array.from(werte).sort().reverse(), out = [];
+        schritt = schritt || 24;
+        for (var i = 0; i < s.length; i += schritt) out.push({ h: i / 4, kW: s[i] });
+        out.push({ h: s.length / 4, kW: s[s.length - 1] });
+        return out;
+    }
+
+    /** Alles, was die Diagramme für ein Ausbaujahr brauchen (aus dem Ergebnis von computeAll). */
+    function diagrammDaten(r, jahr) {
+        var V = root.SBVerbraucher, liste = r.profile.liste, ctx = r.profile.ctx;
+        var versch = r.profile.faktoren.startVerschiebung || 0;
+        var reihe = r.ausbau.reihen[jahr] || jahresreihe(r.basis, liste, jahr, versch).werte;
+        var st = statistik(reihe);
+        var komp = [{ id: 'basis', name: 'Basislast', typ: 'basis', index: -1, werte: r.basis.werte }];
+        liste.forEach(function (x, k) {
+            if (V.aktivImJahr(x.v, jahr, versch)) komp.push({ id: x.v.id, name: x.v.name, typ: x.v.typ, index: k, werte: x.r.el });
+        });
+        var typtage = typtagAuswahl(ctx.tage, ctx.temp, st.peakIndex).map(function (t) {
+            return Object.assign({}, t, {
+                serien: komp.map(function (k) { return { id: k.id, name: k.name, index: k.index, werte: tagesmittel(k.werte, t.tage) }; }),
+                summe: tagesmittel(reihe, t.tage)
+            });
+        });
+        return { jahr: jahr, reihe: reihe, stat: st, komponenten: komp, typtage: typtage,
+            dauer: { vorher: dauerlinie(r.basis.werte), nachher: dauerlinie(reihe) }, netzgrenze: r.netzgrenze, temp: ctx.temp };
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* PV aus dem PV-Campus, Übergabe (#61)                                */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * PV-Erzeugung der Teilanlagen des PV-Campus (Zustand aus valeri_pvc_inputs, nur gelesen), Betriebsjahr 1,
+     * als Viertelstundenwerte (kW). Ohne Teilanlagen: { ok: false }.
+     */
+    function pvProfil(pvcZustand, getter) {
+        var PV = root.PVCPV;
+        if (!PV || !pvcZustand || !Array.isArray(pvcZustand.anlagen)) return { ok: false, grund: 'Kein PV-Campus-Zustand in diesem Browser.' };
+        var anlagen = pvcZustand.anlagen.filter(function (a) { return a && typeof a === 'object'; }).map(PV.normalizeAnlage).filter(function (a) { return a.aktiv && a.kWp > 0; });
+        if (!anlagen.length) return { ok: false, grund: 'Im PV-Campus ist keine aktive PV-Teilanlage angelegt.' };
+        var sf = root.PVCParams.getValue({ values: pvcZustand.values || {}, overrides: pvcZustand.overrides || {}, sources: {} }, 'erz_standortfaktor');
+        var erz = PV.erzeugung(anlagen, { standortfaktor: Number(sf) || 1, getter: getter });
+        return {
+            ok: true, viertel: stundenZuViertel(erz.stunden), ertragKWh: erz.ertragKWh, kWp: erz.kWp, spitzeKW: erz.spitzeKW,
+            anzahl: anlagen.length, quelle: PV.quelltext(erz), fingerabdruck: PV.fingerabdruck(anlagen, Number(sf) || 1)
+        };
+    }
+
+    /** Überschuss der PV über einer Last (kW je ¼ h). */
+    function ueberschuss(pv, last) {
+        var out = new Float64Array(SLOTS);
+        for (var i = 0; i < SLOTS; i++) out[i] = Math.max(0, pv[i] - last[i]);
+        return out;
+    }
+
+    /** Bilanz Last × PV je ¼ h: Eigenverbrauch, Überschuss, Netzbezug, Höchstleistung des Netzbezugs. */
+    function pvBilanz(last, pv) {
+        var ev = 0, ue = 0, nb = 0, peak = 0, peakIdx = 0, eL = 0, eP = 0;
+        for (var i = 0; i < SLOTS; i++) {
+            var l = last[i], p = pv[i], e = Math.min(l, p), n = l - e;
+            ev += e; ue += p - e; nb += n; eL += l; eP += p;
+            if (n > peak) { peak = n; peakIdx = i; }
+        }
+        ev *= 0.25; ue *= 0.25; nb *= 0.25; eL *= 0.25; eP *= 0.25;
+        return { lastKWh: eL, pvKWh: eP, eigenverbrauchKWh: ev, ueberschussKWh: ue, netzbezugKWh: nb,
+            evQuote: eP > 0 ? ev / eP : 0, autarkie: eL > 0 ? ev / eL : 0, netzPeakKW: peak, netzPeakIndex: peakIdx };
+    }
+
+    /** Hängt ein Verbraucher im Jahr vom PV-Profil ab (PV-geführtes Laden)? */
+    function pvAbhaengig(liste, jahr, verschiebung) {
+        return liste.some(function (x) { return x.v.typ === 'emob' && x.v.strategie === 'pv' && root.SBVerbraucher.aktivImJahr(x.v, jahr, verschiebung); });
+    }
+
+    var SZ_LABEL = { likely: 'Likely', worst: 'Worst', best: 'Best' };
+    var SZENARIEN = ['likely', 'worst', 'best'];
+
+    /**
+     * Lastgang zur Übergabe an den PV-Campus: Bezugsjahr im gewählten Szenario, ohne PV.
+     * jahr = Kalenderjahr der Zeitbasis (Basislastgang), meta = Herkunft für UI und Report des PV-Campus.
+     */
+    function uebergabeDaten(state, out) {
+        var a = out.ausbau, j = a.bezug.jahr, versch = out.profile.faktoren.startVerschiebung || 0;
+        var reihe = a.reihen[j];
+        var aktiv = out.profile.liste.filter(function (x) { return root.SBVerbraucher.aktivImJahr(x.v, j, versch); });
+        var abh = pvAbhaengig(out.profile.liste, j, versch);
+        var meta = {
+            quelle: 'Zukünftiger Strombedarf', bezugsjahr: j, szenario: out.szenario, szenarioLabel: SZ_LABEL[out.szenario] || out.szenario,
+            basisLabel: out.basis.label + (out.basis.name ? ' „' + out.basis.name + '“' : ''), basisJahr: out.basis.jahr,
+            verbraucher: aktiv.map(function (x) { return { id: x.v.id, name: x.v.name, typ: x.v.typ, startjahr: x.v.startjahr }; }),
+            energieKWh: a.bezug.energieKWh, peakKW: a.bezug.peakKW, peakIndex: a.bezug.peakIndex,
+            pvAbhaengig: abh, pvFingerabdruck: abh && out.pv && out.pv.ok ? out.pv.fingerabdruck : null
+        };
+        meta.signatur = [j, out.szenario, Math.round(meta.energieKWh), Math.round(meta.peakKW * 10), out.basis.jahr, meta.pvFingerabdruck || ''].join('|');
+        return { jahr: out.basis.jahr, werte: reihe, meta: meta };
+    }
+
+    /** CSV des Lastgangs (¼ h, kW, MEZ ohne Sommerzeit, Intervallbeginn) – liest der Lastgang-Import (#6) wieder ein. */
+    function lastgangCSV(jahr, werte, meta) {
+        var L = root.PVCLastgang, p = function (x) { return (x < 10 ? '0' : '') + x; };
+        var zeilen = [];
+        if (meta) zeilen.push('Zukünftiger Strombedarf – Bezugsjahr ' + meta.bezugsjahr + ', Szenario ' + (meta.szenarioLabel || meta.szenario) + '; Zeitbasis ' + jahr + ', MEZ ohne Sommerzeit, Intervallbeginn', '');
+        zeilen.push('Datum;Uhrzeit von;Leistung [kW]');
+        for (var i = 0; i < werte.length; i++) {
+            var d = L.slotDatum(jahr, i);
+            zeilen.push(p(d.getUTCDate()) + '.' + p(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear() + ';' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ';' + werte[i].toFixed(3).replace('.', ','));
+        }
+        return zeilen.join('\r\n') + '\r\n';
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Gesamtrechnung                                                      */
     /* ------------------------------------------------------------------ */
+
+    /** Kurzfassung eines Szenarios für den Vergleich. */
+    function szenarioKurz(sz, faktoren, a) {
+        var b = a.bezug;
+        return {
+            szenario: sz, label: SZ_LABEL[sz], faktoren: faktoren,
+            erstesRot: a.erstesRot, erstesGelb: a.erstesGelb, spaetesteAnfrage: a.spaetesteAnfrage,
+            maxPeakKW: a.maxPeakKW, maxJahr: a.maxJahr, benoetigtKW: a.benoetigtKW, fehlendKW: a.fehlendKW,
+            bezug: { jahr: b.jahr, energieKWh: b.energieKWh, peakKW: b.peakKW, benutzungsdauerH: b.benutzungsdauerH, ampel: b.ampel,
+                netzKostenEUR: b.netz ? b.netz.summeEUR : null, viertelUeber: b.viertelUeber }
+        };
+    }
+
+    /** Likely, Worst und Best nebeneinander (#62); das gewählte Szenario wird nicht doppelt gerechnet. */
+    function szenarioVergleich(state, context, basis, v, out) {
+        return SZENARIEN.map(function (sz) {
+            if (sz === out.szenario) return szenarioKurz(sz, out.profile.faktoren, out.ausbau);
+            var pr = alleProfile(state, context, basis, sz, out.pv);
+            var a = ausbau(basis, pr.liste, v, out.netzgrenze, pr.faktoren.startVerschiebung || 0, {});
+            return szenarioKurz(sz, pr.faktoren, a);
+        });
+    }
 
     function computeAll(state, context) {
         var P = root.PVCParams, v = P.getValues(state);
         var out = { ok: false, hinweise: [] };
+        var cache = context && context.cache;
+        if (cache) cache.used = {};
         var basis = basisProfil(state, context);
         out.basis = basis;
         out.hinweise = out.hinweise.concat(basis.hinweise);
@@ -827,10 +1190,25 @@
         out.basisAmpel = ampel(basis.stat.peakKW, out.netzgrenze);
         out.basisViertelUeber = viertelUeber(basis.werte, out.netzgrenze.grenzeKW);
         out.szenario = state.ui && state.ui.szenario || 'likely';
-        out.profile = alleProfile(state, context, basis, out.szenario);
+        out.pv = pvProfil(context && context.pvc && context.pvc.zustand);
+        out.profile = alleProfile(state, context, basis, out.szenario, out.pv);
         out.profile.liste.forEach(function (x) {
             (x.r.hinweise || []).forEach(function (h) { out.hinweise.push(x.v.name + ': ' + h); });
         });
+        var versch = out.profile.faktoren.startVerschiebung || 0;
+        var jahrWahl = state.ui && state.ui.jahr ? Number(state.ui.jahr) : null;
+        var bezugJahr = bezugsjahrSzenario(v, versch);
+        if (versch) out.hinweise.push('Das Szenario verschiebt alle Startjahre um ' + (versch > 0 ? '+' : '−') + Math.abs(versch) + (Math.abs(versch) === 1 ? ' Jahr' : ' Jahre') +
+            ' – das Bezugsjahr wandert mit (' + bezugJahr + ' statt ' + (bezugJahr - versch) + '), damit derselbe Ausbaustand übergeben wird.');
+        out.ausbau = ausbau(basis, out.profile.liste, v, out.netzgrenze, versch, { mitReihe: [bezugJahr].concat(jahrWahl && jahrWahl !== bezugJahr ? [jahrWahl] : []) });
+        out.hebel = hebelVergleich(basis, out.profile.liste, v, out.netzgrenze, versch, out.profile.ctx, cache, out.ausbau);
+        out.uebergabe = uebergabeDaten(state, out);
+        out.szenarien = szenarioVergleich(state, context, basis, v, out);
+        if (out.pv.ok && v.sb_pv_ueberlagern) out.pvBilanz = { basis: pvBilanz(basis.werte, out.pv.viertel), bezug: pvBilanz(out.ausbau.reihen[out.ausbau.bezug.jahr], out.pv.viertel) };
+        if (out.ausbau.jahre.some(function (x) { return x.gekapptKWh > 1; })) out.hinweise.push('In einzelnen Viertelstunden ist die Summe rechnerisch negativ (wegfallende Last) – dort mit 0 kW Netzbezug gerechnet.');
+        if (cache && cache.used && cache.vb) {      // Cache auf die in dieser Rechnung genutzten Profile begrenzen
+            Object.keys(cache.vb).forEach(function (k) { if (!cache.used[k]) delete cache.vb[k]; });
+        }
         out.ok = true;
         return out;
     }
@@ -862,13 +1240,33 @@
         viertelUeber: viertelUeber,
         mulberry32: mulberry32,
         ladevorgaenge: ladevorgaenge,
+        emobVorgaenge: emobVorgaenge,
         emobilitaet: emobilitaet,
         jahreszeit: jahreszeit,
         gebaeude: gebaeude,
         konstanteLast: konstanteLast,
         wochentageAusrichten: wochentageAusrichten,
         sonstige: sonstige,
+        jahresreihe: jahresreihe,
+        jahresEckwerte: jahresEckwerte,
+        ausbau: ausbau,
+        bezugsjahrSzenario: bezugsjahrSzenario,
+        emobMindestDeckel: emobMindestDeckel,
+        HEBEL: HEBEL,
+        hebelVergleich: hebelVergleich,
+        tagesmittel: tagesmittel,
+        typtagAuswahl: typtagAuswahl,
+        dauerlinie: dauerlinie,
+        diagrammDaten: diagrammDaten,
+        pvProfil: pvProfil,
+        ueberschuss: ueberschuss,
+        pvBilanz: pvBilanz,
+        pvAbhaengig: pvAbhaengig,
+        uebergabeDaten: uebergabeDaten,
+        lastgangCSV: lastgangCSV,
         szenarioFaktoren: szenarioFaktoren,
+        szenarioVergleich: szenarioVergleich,
+        SZENARIEN: SZENARIEN,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,
         rechenKontext: rechenKontext,
