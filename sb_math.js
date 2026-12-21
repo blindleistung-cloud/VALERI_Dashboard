@@ -626,6 +626,52 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Neues Gebäude (#57): Modell-SLP im BDEW-Aufbau, exakt skaliert      */
+    /* ------------------------------------------------------------------ */
+
+    var SLP = 'slp/gebaeude';
+
+    function mmtt(t) { return (t.monat < 10 ? '0' : '') + t.monat + '-' + (t.tag < 10 ? '0' : '') + t.tag; }
+    /** Jahreszeit eines Kalendertags nach den Grenzen der Profildatei (Winter über den Jahreswechsel). */
+    function jahreszeit(t, jz) {
+        var md = mmtt(t);
+        var w = jz && jz.winter || { von: '11-01', bis: '03-20' }, s = jz && jz.sommer || { von: '05-15', bis: '09-14' };
+        if (md >= w.von || md <= w.bis) return 'winter';
+        if (md >= s.von && md <= s.bis) return 'sommer';
+        return 'uebergang';
+    }
+
+    /** Lastprofil eines neuen Gebäudes. opt: { tage, energieFaktor, getter }. */
+    function gebaeude(v, opt) {
+        opt = opt || {};
+        var d = (opt.getter || standardGetter)(SLP);
+        var el = new Float64Array(SLOTS);
+        if (!d || !d.profile) return { el: el, hinweise: ['Gebäudeprofile (data/slp/gebaeude) nicht geladen.'], fehlt: true };
+        var p = d.profile[v.gebaeudetyp];
+        if (!p) return { el: el, hinweise: ['Kein Profil für Gebäudetyp „' + v.gebaeudetyp + '“.'], fehlt: true };
+        var ziel = (v.verbrauch_modus === 'jahr' ? v.jahresverbrauch : (v.kennwert > 0 ? v.kennwert : p.kennwertKWhM2a) * v.bgf) * (opt.energieFaktor || 1);
+        var sonder = {};
+        (d.wieSonntag || []).forEach(function (x) { sonder[x] = true; });
+        var tage = opt.tage, roh = 0, i = 0, zaehler = { winter: 0, uebergang: 0, sommer: 0 };
+        for (var dd = 0; dd < tage.length; dd++) {
+            var t = tage[dd], jz = jahreszeit(t, d.jahreszeiten);
+            var typ = sonder[mmtt(t)] ? 'sonntag' : t.typ;
+            var kurve = p.werte[jz][typ];
+            zaehler[jz]++;
+            for (var q = 0; q < SLOTS_TAG; q++, i++) { el[i] = kurve[q]; roh += kurve[q]; }
+        }
+        roh *= 0.25;
+        var f = roh > 0 ? ziel / roh : 0;
+        for (i = 0; i < SLOTS; i++) el[i] *= f;
+        return {
+            el: el, hinweise: [],
+            summen: { jahresverbrauchKWh: ziel, kennwert: v.verbrauch_modus === 'jahr' ? null : (v.kennwert > 0 ? v.kennwert : p.kennwertKWhM2a), tageJeJahreszeit: zaehler, bdew: p.bdew },
+            profil: { label: p.label, bdew: p.bdew, bdewHinweis: p.bdewHinweis, quelle: p.quelle, stand: p.stand, datei: d.quelle },
+            zusatz: 'Profil ' + p.label + ' (≈ BDEW ' + p.bdew + ')'
+        };
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Lastprofile der Verbraucher                                         */
     /* ------------------------------------------------------------------ */
 
@@ -647,6 +693,9 @@
         },
         emob: function (v, ctx) {
             return emobilitaet(v, { tage: ctx.tage, pvUeberschuss: ctx.pvUeberschuss, energieFaktor: ctx.opt.energieFaktor });
+        },
+        gebaeude: function (v, ctx) {
+            return gebaeude(v, { tage: ctx.tage, energieFaktor: ctx.opt.energieFaktor });
         }
     };
 
@@ -744,6 +793,8 @@
         mulberry32: mulberry32,
         ladevorgaenge: ladevorgaenge,
         emobilitaet: emobilitaet,
+        jahreszeit: jahreszeit,
+        gebaeude: gebaeude,
         szenarioFaktoren: szenarioFaktoren,
         MODELLE: MODELLE,
         verbraucherProfil: verbraucherProfil,

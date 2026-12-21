@@ -21,7 +21,7 @@
     var RECALC_MS = 120;
 
     /** Statische Datensätze (data/…), per fetch bzw. .js-Spiegel geladen. */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen', 'wetter/hannover/temperatur'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen', 'wetter/hannover/temperatur', 'slp/gebaeude'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /* ------------------------------------------------------------------ */
@@ -249,9 +249,9 @@
 
     function findeVerbraucher(id) { return state.verbraucher.filter(function (x) { return x.id === id; })[0] || null; }
 
-    function addVerbraucher(typ) {
+    function addVerbraucher(typ, werte) {
         var V = root.SBVerbraucher;
-        var neu = V.createVerbraucher(typ, { startjahr: root.PVCParams.getValue(state, 'sb_jahr_start') });
+        var neu = V.createVerbraucher(typ, Object.assign({ startjahr: root.PVCParams.getValue(state, 'sb_jahr_start') }, werte || {}));
         state.verbraucher.push(neu);
         afterChange(true);
         return neu;

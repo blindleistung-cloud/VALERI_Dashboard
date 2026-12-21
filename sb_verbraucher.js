@@ -309,6 +309,68 @@
             (STRATEGIEN[v.strategie] || '').replace(/ \(.*\)$/, '') + (v.strategie !== 'ungesteuert' && v.lm_deckel_kw > 0 ? ' ' + de(v.lm_deckel_kw) + ' kW' : '');
     };
 
+    /* ------------------------------------------------------------------ */
+    /* Neues Gebäude (#57)                                                 */
+    /* ------------------------------------------------------------------ */
+
+    /** Gebäudetypen (Profile und Kennwerte in data/slp/gebaeude.json). */
+    var GEBAEUDETYPEN = [
+        { value: 'buero', label: 'Büro/Verwaltung' },
+        { value: 'werkstatt', label: 'Werkstatt' },
+        { value: 'unterkunft', label: 'Unterkunft/Wohnheim' },
+        { value: 'kantine', label: 'Kantine/Küche' },
+        { value: 'rechenzentrum', label: 'Rechenzentrum/Serverraum' },
+        { value: 'lager', label: 'Lager/Halle' }
+    ];
+    function slpProfil(typ) {
+        var d = root.PVCData ? root.PVCData.get('slp/gebaeude') : null;
+        return d && d.profile ? d.profile[typ] || null : null;
+    }
+
+    felderRegistrieren('gebaeude', [
+        { key: 'gebaeudetyp', abschnitt: 'Gebäude', label: 'Gebäudetyp', type: 'select', options: GEBAEUDETYPEN, default: 'buero', cat: 'standort',
+            help: 'Bestimmt den Tagesgang (Modellprofil im Aufbau der BDEW-Standardlastprofile). Die nächstgelegene BDEW-Profilklasse steht im Ergebnis.' },
+        { key: 'verbrauch_modus', abschnitt: 'Gebäude', label: 'Jahresverbrauch aus', type: 'select', default: 'kennwert', cat: 'stellschraube',
+            options: [{ value: 'kennwert', label: 'Kennwert × Fläche' }, { value: 'jahr', label: 'Jahresverbrauch direkt' }] },
+        { key: 'bgf', abschnitt: 'Gebäude', label: 'Brutto-Grundfläche (BGF)', unit: 'm²', type: 'number', step: 10, min: 0, max: 1e7, default: 3000, cat: 'standort',
+            sichtbar: function (v) { return v.verbrauch_modus === 'kennwert'; } },
+        { key: 'kennwert', abschnitt: 'Gebäude', label: 'Stromkennwert', unit: 'kWh/(m²·a)', type: 'number', step: 1, min: 0, max: 1e5, default: 0, cat: 'annahme',
+            sichtbar: function (v) { return v.verbrauch_modus === 'kennwert'; },
+            help: '0 = Orientierungswert des Gebäudetyps. Ohne Wärmepumpe und Ladepunkte – diese als eigene Verbraucher anlegen.' },
+        { key: 'jahresverbrauch', abschnitt: 'Gebäude', label: 'Jahresstromverbrauch', unit: 'kWh/a', type: 'number', step: 1000, min: 0, max: 1e10, default: 150000, cat: 'standort',
+            sichtbar: function (v) { return v.verbrauch_modus === 'jahr'; } }
+    ]);
+    TYPEN.gebaeude.GEBAEUDETYPEN = GEBAEUDETYPEN;
+    TYPEN.gebaeude.slpProfil = slpProfil;
+
+    /** Kennwert des Gebäudes (0 = Orientierungswert des Typs). */
+    function gebaeudeKennwert(v) {
+        if (v.kennwert > 0) return v.kennwert;
+        var p = slpProfil(v.gebaeudetyp);
+        return p ? p.kennwertKWhM2a : 0;
+    }
+    function gebaeudeJahresverbrauch(v) {
+        return v.verbrauch_modus === 'jahr' ? v.jahresverbrauch : gebaeudeKennwert(v) * v.bgf;
+    }
+    /**
+     * Vorgaben für die Wärmepumpe eines neuen Gebäudes: kein Bestand, Flächenheizung,
+     * Wärmebedarf aus der BGF mit einem Neubau-Kennwert (Annahme, im Verbraucher anpassbar).
+     */
+    var NEUBAU_WAERME_KWH_M2 = 45;
+    TYPEN.gebaeude.wpVorgabe = function (v) {
+        var bgf = v.verbrauch_modus === 'kennwert' && v.bgf > 0 ? v.bgf : 2000;
+        return { name: 'Wärmepumpe ' + (v.name || 'Neubau'), startjahr: v.startjahr, gebaeudeId: v.id, bedarf_modus: 'jahr',
+            waerme_jahr: Math.round(bgf * NEUBAU_WAERME_KWH_M2 / 1000) * 1000, vl_norm: 35, vl_hg: 28, bestand_typ: 'keiner', betriebsweise: 'monovalent' };
+    };
+    TYPEN.gebaeude.kennwert = gebaeudeKennwert;
+    TYPEN.gebaeude.jahresverbrauch = gebaeudeJahresverbrauch;
+
+    TYPEN.gebaeude.kurz = function (v) {
+        var t = GEBAEUDETYPEN.filter(function (o) { return o.value === v.gebaeudetyp; })[0];
+        return (t ? t.label : v.gebaeudetyp) + ' · ' + (v.verbrauch_modus === 'jahr' ? de(v.jahresverbrauch / 1000, 1) + ' MWh/a' :
+            de(v.bgf) + ' m² BGF × ' + de(gebaeudeKennwert(v)) + ' kWh/(m²·a) = ' + de(gebaeudeJahresverbrauch(v) / 1000, 1) + ' MWh/a');
+    };
+
     var api = {
         JAHR_START: JAHR_START,
         ALLGEMEIN: ALLGEMEIN,

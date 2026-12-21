@@ -517,7 +517,22 @@
         else if (action === 'sb-vb-loeschen') SB.deleteVerbraucher(id);
         else if (action === 'sb-vb-hoch') SB.moveVerbraucher(id, -1);
         else if (action === 'sb-vb-runter') SB.moveVerbraucher(id, 1);
+        else if (action === 'sb-vb-geb-wp') {
+            var g = SB.findeVerbraucher(id);
+            if (!g) return;
+            var wp = SB.addVerbraucher('waermepumpe', V.TYPEN.gebaeude.wpVorgabe(g));
+            offen[wp.id] = true;
+            renderListe(SB.getState());
+        }
     }
+
+    /** Neues Gebäude: Verknüpfung zu einer eigenen Wärmepumpe (#57). */
+    V.TYPEN.gebaeude.extraHTML = function (v) {
+        var wps = SB.getState().verbraucher.filter(function (x) { return x.typ === 'waermepumpe' && x.gebaeudeId === v.id; });
+        return '<h5>Wärmeversorgung</h5><p class="pvc-muted">Der Stromkennwert enthält keine Wärmepumpe. Wird das Gebäude mit einer Wärmepumpe beheizt, diese als eigenen Verbraucher anlegen – mit Startjahr und Wärmebedarf des Gebäudes.</p>' +
+            (wps.length ? '<p>Verknüpft: ' + wps.map(function (x) { return '🔥 ' + esc(x.name); }).join(', ') + '</p>' : '') +
+            '<button type="button" class="btn-secondary pvc-no-report" data-action="sb-vb-geb-wp" data-vb-id="' + esc(v.id) + '">🔥 + Wärmepumpe für dieses Gebäude</button>';
+    };
 
     UI.teile.push({ renderInputs: renderListe, onInput: onInput, onClick: onClick });
     UI.vbFeldHTML = feldHTML;
