@@ -134,3 +134,34 @@ test('Fernwärme: reduzierter Anschlusswert bei bivalentem Betrieb', () => {
     assert.ok(r.waerme.fwAnschlussNachKW > 0 && r.waerme.fwAnschlussNachKW < r.waerme.fwAnschlussVorKW);
     assert.ok(r.waerme.nachher.co2t < r.waerme.vorher.co2t);
 });
+
+test('BHKW in der Wärmekostenbilanz: Brennstoff vorher/nachher, entfallener Strom wird nachher zugekauft', () => {
+    const { ctx, wp, rechne } = setup();
+    const ohne = rechne(wp({ bhkw: false }));
+    const bleibt = rechne(wp({ bhkw: true, bhkw_el: 50, bhkw_th: 100, bhkw_eta: 90, bhkw_bleibt: true }));
+    const weg = rechne(wp({ bhkw: true, bhkw_el: 50, bhkw_th: 100, bhkw_eta: 90, bhkw_bleibt: false }));
+    const B = ctx.SBMath.bestandDaten(wp({}), OPT);
+    const hiCt = B.ctBrennstoffJeKWhWaerme * B.eta;           // ct je kWh Hi
+    // Brennstoff des BHKW: (Wärme + Strom) / 90 %
+    const bhkwHi = bleibt.waerme.bhkw.waermeVorKWh * 1.5 / 0.9;
+    nearRel(bleibt.waerme.bhkw.brennstoffVorKWhHi, bhkwHi, 1e-9);
+    const bestVor = bleibt.waerme.vorher.brennstoffEUR - bhkwHi * hiCt / 100;
+    assert.ok(bestVor > 0 && bestVor < ohne.waerme.vorher.brennstoffEUR, 'Kessel liefert weniger, wenn das BHKW mitläuft');
+    // Vorher kostet das BHKW mehr Brennstoff als der Kessel für dieselbe Wärme (es erzeugt zusätzlich Strom)
+    assert.ok(bleibt.waerme.vorher.brennstoffEUR > ohne.waerme.vorher.brennstoffEUR);
+    // Fällt das BHKW weg: kein BHKW-Brennstoff mehr, dafür Strom für die entfallene Eigenerzeugung
+    near(weg.waerme.bhkw.brennstoffNachKWhHi, 0, 1e-9);
+    nearRel(weg.waerme.bhkw.stromZukaufKWh, weg.waerme.bhkw.stromVorKWh, 1e-12);
+    nearRel(weg.waerme.nachher.stromEUR, (weg.summen.wpElKWh + weg.summen.heizstabKWh + weg.waerme.bhkw.stromVorKWh) * OPT.strompreis / 100, 1e-9);
+    near(bleibt.waerme.bhkw.stromZukaufKWh, 0, 1e-6);
+});
+
+test('Heizgrenze nicht über der Norm-Außentemperatur: kein NaN, sondern Hinweis und 1 K Abstand', () => {
+    const { wp, rechne } = setup();
+    const r = rechne(wp({ t_hg: 5, t_norm: 5 }));
+    assert.ok(isFinite(r.summen.elKWh) && r.summen.elKWh > 0, 'Strom: ' + r.summen.elKWh);
+    assert.ok(isFinite(r.summen.peakElKW));
+    assert.ok(r.hinweise.some(h => /Heizgrenztemperatur/.test(h)), JSON.stringify(r.hinweise));
+    const ref = rechne(wp({ t_hg: 5, t_norm: 4 }));
+    nearRel(r.summen.elKWh, ref.summen.elKWh, 1e-12);
+});

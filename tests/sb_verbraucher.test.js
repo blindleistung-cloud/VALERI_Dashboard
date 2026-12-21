@@ -36,6 +36,20 @@ test('Normalisieren: unbekannte Typen fallen weg, ungültige Werte werden Vorgab
     assert.ok(v.id);
     const r = V.setFeld(v, 'startjahr', '1800');
     assert.ok(!r.ok && /Mindestens/.test(r.error));
+    assert.strictEqual(v.startjahr, V.JAHR_START, 'ungültiges Startjahr wird nicht übernommen');
+});
+
+test('Werte außerhalb von min/max werden nicht übernommen, Rechnung bleibt beim letzten gültigen Wert', () => {
+    const { SBVerbraucher: V } = loadSB();
+    const v = V.createVerbraucher('sonstige', { startjahr: 2030 });
+    const r = V.setFeld(v, 'startjahr', '2300');
+    assert.ok(!r.ok && /Höchstens/.test(r.error));
+    assert.strictEqual(v.startjahr, 2030);
+    assert.strictEqual(r.value, 2030);
+    const ok = V.setFeld(v, 'startjahr', '2031,4');
+    assert.ok(ok.ok && ok.error === null);
+    assert.strictEqual(v.startjahr, 2031);
+    assert.deepStrictEqual(V.normalize(JSON.parse(JSON.stringify(v))).startjahr, 2031);
 });
 
 test('Inaktive Verbraucher zählen in keinem Ausbaujahr; Startjahr mit Szenario-Verschiebung', () => {
