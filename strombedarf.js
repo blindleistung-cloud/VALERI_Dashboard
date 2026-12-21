@@ -21,7 +21,7 @@
     var RECALC_MS = 120;
 
     /** Statische Datensätze (data/…), per fetch bzw. .js-Spiegel geladen. */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen', 'wetter/hannover/temperatur', 'slp/gebaeude'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /* ------------------------------------------------------------------ */
@@ -249,9 +249,9 @@
 
     function findeVerbraucher(id) { return state.verbraucher.filter(function (x) { return x.id === id; })[0] || null; }
 
-    function addVerbraucher(typ) {
+    function addVerbraucher(typ, werte) {
         var V = root.SBVerbraucher;
-        var neu = V.createVerbraucher(typ, { startjahr: root.PVCParams.getValue(state, 'sb_jahr_start') });
+        var neu = V.createVerbraucher(typ, Object.assign({ startjahr: root.PVCParams.getValue(state, 'sb_jahr_start') }, werte || {}));
         state.verbraucher.push(neu);
         afterChange(true);
         return neu;
@@ -510,6 +510,36 @@
         });
     }
 
+    /** Eigenes Profil eines sonstigen Verbrauchers einlesen (#58). */
+    function importProfil(vbId, file, opt) {
+        var v = findeVerbraucher(vbId);
+        if (!v) return Promise.resolve();
+        showStatus('Profil „' + file.name + '“ wird eingelesen …', 'info');
+        return zeitreiheEinlesen(file, opt).then(function (res) {
+            var id = 'sb-profil-' + Date.now().toString(36);
+            return zeitreiheSpeichern('profil:' + v.id, id, res.jahr, res.werte).catch(function (e) {
+                res.hinweise.push('Speichern in IndexedDB fehlgeschlagen (' + e.message + ') – das Profil gilt nur bis zum Neuladen der Seite.');
+            }).then(function () {
+                v.profil = { id: id, name: file.name, importedAt: new Date().toISOString(), jahr: res.jahr, energieKWh: res.stats.energieKWh, peakKW: res.stats.peakKW, hinweise: res.hinweise };
+                v.art_sonstige = 'profil';
+                afterChange(true);
+                showStatus('Profil eingelesen: ' + res.info.messwerte.toLocaleString('de-DE') + ' Werte, ' + (res.stats.energieKWh / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MWh/a.' +
+                    (res.hinweise.length ? ' ' + res.hinweise.join(' ') : ''), 'info');
+            });
+        }).catch(function (e) {
+            showStatus('Profil konnte nicht eingelesen werden: ' + e.message, 'error');
+        });
+    }
+    function deleteProfil(vbId) {
+        var v = findeVerbraucher(vbId);
+        if (!v || !v.profil) return;
+        if (typeof confirm === 'function' && !confirm('Profil „' + v.profil.name + '“ löschen?')) return;
+        zeitreiheLoeschen('profil:' + v.id).then(function () {
+            delete v.profil;
+            afterChange(true);
+        });
+    }
+
     function deleteBasis() {
         if (!state.basis) return;
         if (typeof confirm === 'function' && !confirm('Eigenen Lastgang „' + state.basis.name + '“ löschen?')) return;
@@ -596,6 +626,8 @@
         ladePVC: ladePVC,
         zeitreiheEinlesen: zeitreiheEinlesen,
         importBasis: importBasis,
+        importProfil: importProfil,
+        deleteProfil: deleteProfil,
         deleteBasis: deleteBasis,
         exportJSON: exportJSON,
         importJSON: importJSON,
