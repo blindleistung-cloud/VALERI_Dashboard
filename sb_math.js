@@ -105,6 +105,42 @@
     }
 
     /* ------------------------------------------------------------------ */
+    /* Außentemperatur Hannover (#53)                                      */
+    /* ------------------------------------------------------------------ */
+
+    var WETTER = 'wetter/hannover/temperatur';
+    function standardGetter(n) { return root.PVCData ? root.PVCData.get(n) : null; }
+
+    /**
+     * Stündliche Außentemperatur (8.760 Werte, °C) aus demselben PVGIS-Wetterjahr
+     * wie die PV-Profile, optional verschoben (kaltes Jahr / Auslegungsfall).
+     * Prüft, ob die TMY-Monate mit denen der PV-Profile übereinstimmen.
+     */
+    function temperatur(verschiebungK, getter) {
+        getter = getter || standardGetter;
+        var d = getter(WETTER);
+        if (!d || !Array.isArray(d.werte) || d.werte.length !== STUNDEN) return { ok: false, hinweise: ['Temperaturdaten (data/wetter/hannover) nicht geladen – tools/build_wetter.py ausführen.'] };
+        var dK = Number(verschiebungK) || 0;
+        var werte = new Float64Array(STUNDEN);
+        for (var h = 0; h < STUNDEN; h++) werte[h] = d.werte[h] + dK;
+        var hinweise = [];
+        var pvIdx = getter('pv/hannover/index');
+        var tmyGleich = null;
+        if (pvIdx && pvIdx.pvgis && pvIdx.pvgis.tmy_monate && d.pvgis && d.pvgis.tmy_monate) {
+            tmyGleich = JSON.stringify(pvIdx.pvgis.tmy_monate) === JSON.stringify(d.pvgis.tmy_monate);
+            if (!tmyGleich) hinweise.push('Die TMY-Monate der Temperaturdaten weichen von denen der PV-Profile ab – Wetterjahr nicht deckungsgleich. tools/build_wetter.py erneut ausführen.');
+        }
+        return { ok: true, werte: werte, verschiebungK: dK, meta: d, kennwerte: d.kennwerte, tmyGleich: tmyGleich, hinweise: hinweise };
+    }
+
+    /** Heizgradstunden (Kh) unterhalb einer Heizgrenze. */
+    function heizgradstunden(temp, heizgrenze) {
+        var s = 0;
+        for (var h = 0; h < temp.length; h++) if (temp[h] < heizgrenze) s += heizgrenze - temp[h];
+        return s;
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Netzanschluss und Netzkosten                                        */
     /* ------------------------------------------------------------------ */
 
@@ -156,6 +192,8 @@
         out.hinweise = out.hinweise.concat(basis.hinweise);
         out.netzgrenze = netzgrenze(v);
         if (!basis.ok) { out.fehler = 'Basislastgang ungültig' + (basis.hinweise.length ? ' – ' + basis.hinweise[basis.hinweise.length - 1] : ''); return out; }
+        out.wetter = temperatur(v.sb_temp_verschiebung);
+        out.hinweise = out.hinweise.concat(out.wetter.hinweise);
         out.basisNetz = netzkosten(basis.stat.energieKWh, basis.stat.peakKW, v);
         out.basisAmpel = ampel(basis.stat.peakKW, out.netzgrenze);
         out.basisViertelUeber = viertelUeber(basis.werte, out.netzgrenze.grenzeKW);
@@ -171,6 +209,9 @@
         stundenZuViertel: stundenZuViertel,
         statistik: statistik,
         basisProfil: basisProfil,
+        WETTER: WETTER,
+        temperatur: temperatur,
+        heizgradstunden: heizgradstunden,
         netzgrenze: netzgrenze,
         ampel: ampel,
         netzkosten: netzkosten,

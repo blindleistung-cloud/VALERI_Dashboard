@@ -21,7 +21,7 @@
     var RECALC_MS = 120;
 
     /** Statische Datensätze (data/…), per fetch bzw. .js-Spiegel geladen. */
-    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen'];
+    var DATENSAETZE = ['netzentgelte/2026', 'netzentgelte/2027', 'pv/flaechen', 'wetter/hannover/temperatur'];
     var PV_PROFIL_INDEX = 'pv/hannover/index';
 
     /* ------------------------------------------------------------------ */

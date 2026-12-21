@@ -521,3 +521,37 @@
     UI.teile.push({ renderInputs: renderListe, onInput: onInput, onClick: onClick });
     UI.vbFeldHTML = feldHTML;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3: Wärme – Wetterdaten (#53)                                       */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    /** „Stunde h des typischen Jahres“ als Datum (ohne Jahr). */
+    UI.stundeText = function (h) {
+        var d = new Date(Date.UTC(2027, 0, 1) + Math.floor(h / 24) * 86400000);
+        var p = function (x) { return (x < 10 ? '0' : '') + x; };
+        return p(d.getUTCDate()) + '.' + p(d.getUTCMonth() + 1) + '. ' + p(h % 24) + ':00';
+    };
+
+    function render(state, r) {
+        var box = el('sb-wetter-info');
+        if (!box || !r) return;
+        var w = r.wetter;
+        if (!w || !w.ok) { box.innerHTML = UI.hinweis(esc(w && w.hinweise[0] || 'Temperaturdaten fehlen.'), 'fehler'); return; }
+        var k = w.kennwerte, m = w.meta;
+        var monate = m.pvgis && m.pvgis.tmy_monate ? Object.keys(m.pvgis.tmy_monate).map(function (x) { return x + '/' + m.pvgis.tmy_monate[x]; }).join(', ') : '';
+        box.innerHTML = '<div class="pvc-kpis">' +
+            UI.kpi('Jahresmittel', fmt(k.mittelC + w.verschiebungK, 1), '°C', 'typisches Jahr Hannover' + (w.verschiebungK ? ', verschoben um ' + fmt(w.verschiebungK, 1) + ' K' : '')) +
+            UI.kpi('Kälteste Stunde', fmt(k.minC + w.verschiebungK, 1), '°C', UI.stundeText(k.minStunde) + ' (MEZ)') +
+            UI.kpi('Heizgradstunden unter 15 °C', fmt(root.SBMath.heizgradstunden(w.werte, 15) / 1000, 1), 'kKh/a', 'ohne Verschiebung ' + fmt(k.heizgradstundenKh / 1000, 1) + ' kKh') +
+            UI.kpi('Gleiches Wetterjahr wie PV', w.tmyGleich === null ? '–' : w.tmyGleich ? 'ja' : 'nein', '', w.tmyGleich === false ? 'TMY-Monate weichen ab' : 'TMY-Monate identisch', w.tmyGleich === false ? 'bad' : 'good') +
+            '</div><p class="pvc-muted">Quelle: ' + esc(m.quelle) + ' (' + esc(m.pvgis && m.pvgis.raddatabase || '') + ', erzeugt ' + esc(m.erzeugt) + '). TMY-Monate: ' + esc(monate) + '.</p>';
+    }
+
+    UI.teile.push({ render: render });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

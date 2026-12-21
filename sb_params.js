@@ -122,6 +122,17 @@
         }
     ]);
 
+    /* ---------- Wetter (#53) ---------- */
+    P.registerGroups({ 'sb.waerme': { label: 'Wärme – gemeinsame Annahmen', tab: 'tab-waerme' } });
+    registriere([
+        {
+            id: 'sb_temp_verschiebung', group: 'sb.waerme', label: 'Temperaturverschiebung (Auslegungsfall)', unit: 'K', type: 'number',
+            step: 0.5, min: -15, max: 10, category: 'stellschraube', default: 0,
+            source: 'Referenz: typisches Jahr Hannover (PVGIS-TMY) ohne Verschiebung', asOf: STAND,
+            help: 'Verschiebt die Außentemperatur jeder Stunde. −3 K bilden ein deutlich kälteres Jahr bzw. eine Kältewoche ab, damit die Spitze der Wärmepumpen nicht unterschätzt wird. Der Jahreswärmebedarf wird gegen das unverschobene Jahr kalibriert und steigt im kalten Jahr entsprechend.'
+        }
+    ]);
+
     /** Alle Parameter-IDs der Seite: geteilte PV-Campus-Parameter und eigene. */
     function alleIds() { return PVC_IDS.concat(SB_PARAMS).filter(function (id) { return !!P.BY_ID[id]; }); }
 
