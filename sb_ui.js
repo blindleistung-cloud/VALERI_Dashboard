@@ -282,3 +282,119 @@
 
     SB.onUpdate(render);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 1: Basislastgang und Netzanschluss (#51)                           */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    /** Auswahl Einheit/Zeitstempel/Zeitangaben wie beim Lastgang-Import des PV-Campus. */
+    UI.importOptHTML = function (prefix) {
+        return '<label>Einheit <select id="' + prefix + '-unit"><option value="auto">automatisch</option><option value="kW">kW (Leistungsmittelwert)</option><option value="kWh">kWh je Intervall</option></select></label>' +
+            '<label>Zeitstempel kennzeichnet <select id="' + prefix + '-stamp"><option value="auto">automatisch</option><option value="start">Beginn des Intervalls</option><option value="end">Ende des Intervalls</option></select></label>' +
+            '<label>Zeitangaben <select id="' + prefix + '-zone"><option value="auto">automatisch</option><option value="lokal">Ortszeit mit Sommerzeit</option><option value="mez">MEZ ohne Umstellung</option><option value="utc">UTC</option></select></label>';
+    };
+    UI.importOpt = function (prefix) {
+        var g = function (k) { var x = el(prefix + '-' + k); return x ? x.value : 'auto'; };
+        return { unit: g('unit'), stamp: g('stamp'), zone: g('zone') };
+    };
+
+    function quelleBox(state) {
+        var box = el('sb-basis-quelle-box');
+        if (!box) return;
+        var q = P.getValue(state, 'sb_basis_quelle');
+        var html = '';
+        if (q === 'pvc') {
+            var lg = SB.context.pvc && SB.context.pvc.lastgang;
+            html = lg
+                ? UI.hinweis('Gelesen aus dem PV-Campus: <b>' + esc(lg.name) + '</b> (Bezugsjahr ' + lg.jahr + (lg.importedAt ? ', eingelesen am ' + esc(P.formatDate(lg.importedAt.slice(0, 10))) : '') + '). Skalierung und Zusatzlast des PV-Campus bleiben hier unberücksichtigt.', 'info')
+                : UI.hinweis('Im PV-Campus ist in diesem Browser kein gemessener Lastgang gespeichert. Bitte dort in Tab 1 einlesen oder hier einen eigenen Lastgang wählen.');
+            html += '<div class="sb-knoepfe pvc-no-report"><button type="button" class="btn-secondary" data-action="sb-pvc-neu">⟳ Erneut aus dem PV-Campus lesen</button></div>';
+        } else if (q === 'import') {
+            html = '<div class="sb-import-row pvc-no-report"><label class="pvc-file-btn btn-secondary">📂 Lastgang einlesen …<input type="file" id="sb-basis-file" accept=".csv,.txt,.xlsx,text/csv" hidden></label>' + UI.importOptHTML('sb-basis-opt') + '</div>';
+            if (state.basis) {
+                html += UI.hinweis('Eigener Lastgang: <b>' + esc(state.basis.name) + '</b> (Bezugsjahr ' + state.basis.jahr + ', eingelesen am ' + esc(P.formatDate(state.basis.importedAt.slice(0, 10))) + ')' +
+                    (state.basis.hinweise && state.basis.hinweise.length ? '<ul class="pvc-hinweise">' + state.basis.hinweise.map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' : '') +
+                    ' <button type="button" class="pvc-icon-btn pvc-no-report" data-action="sb-basis-loeschen" title="Eigenen Lastgang löschen">🗑️</button>', 'info');
+            } else {
+                html += '<p class="pvc-muted">CSV- oder XLSX-Export des Netzbetreibers bzw. Energiemanagements (¼-h-Werte). Die Datei wird nur lokal im Browser verarbeitet und in IndexedDB gespeichert.</p>';
+            }
+        }
+        if (box._html !== html) { box.innerHTML = html; box._html = html; }
+        var syn = document.querySelector('[data-param-ids^="lg_verbrauch"]');
+        if (syn) syn.hidden = q !== 'synthetisch' && !(SB.getResults() && SB.getResults().basis && SB.getResults().basis.quelle === 'synthetisch');
+        var f = el('sb-basis-file');
+        if (f && !f._gebunden) {
+            f._gebunden = true;
+            f.addEventListener('change', function () {
+                if (f.files && f.files[0]) SB.importBasis(f.files[0], UI.importOpt('sb-basis-opt'));
+                f.value = '';
+            });
+        }
+    }
+
+    function netzHinweis(state) {
+        var box = el('sb-netz-hinweis');
+        if (!box) return;
+        box.innerHTML = P.getValue(state, 'netz_vnb_werte') ? '' :
+            UI.hinweis('<b>Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.</b> Die Netzentgelte gelten im Jahresleistungspreissystem: unter 2.500 Benutzungsstunden der Tarif mit hohem Arbeits- und niedrigem Leistungspreis, darüber umgekehrt. Bei 2.500 h hat die Kostenkurve einen Knick, keinen Sprung.');
+    }
+
+    /** Woche (Mo–So) um einen Viertelstundenindex. */
+    function wocheUm(idx, tage) {
+        var tag = Math.floor(idx / 96);
+        var start = tag;
+        while (start > 0 && tage[start].wochentag !== 1) start--;
+        return Math.min(start, 365 - 7);
+    }
+
+    function render(state, r) {
+        quelleBox(state);
+        netzHinweis(state);
+        var k = el('sb-basis-kpis');
+        if (!r || !r.basis || !r.basis.ok) {
+            if (k) k.innerHTML = UI.hinweis(esc(r && r.fehler || 'Basislastgang nicht verfügbar.'), 'fehler');
+            return;
+        }
+        var b = r.basis, st = b.stat, g = r.netzgrenze, n = r.basisNetz;
+        var L = root.PVCLastgang;
+        if (k) {
+            k.innerHTML = UI.kpi('Jahresenergie', fmt(st.energieKWh / 1000, 0), 'MWh/a', esc(b.label)) +
+                UI.kpi('Jahreshöchstleistung', fmt(st.peakKW, 0), 'kW', esc(L.formatSlot(b.jahr, st.peakIndex))) +
+                UI.kpi('Benutzungsdauer', fmt(st.benutzungsdauerH, 0), 'h/a', st.benutzungsdauerH >= 2500 ? 'ab 2.500 h: Tarif mit hohem Leistungspreis' : 'unter 2.500 h: Tarif mit hohem Arbeitspreis') +
+                UI.kpi('Maßgebliche Anschlussgrenze', isFinite(g.grenzeKW) ? fmt(g.grenzeKW, 0) : '–', 'kW', g.massgeblich === 'trafo' ? 'Trafo (' + fmt(g.trafoKW, 0) + ' kW Wirkleistung)' : 'vereinbarte Netzanschlussleistung', r.basisAmpel === 'rot' ? 'bad' : r.basisAmpel === 'gelb' ? 'warn' : 'good') +
+                UI.kpi('Auslastung heute', isFinite(g.grenzeKW) ? fmt(st.peakKW / g.grenzeKW * 100, 0) : '–', '%', '<span class="sb-ampel ' + r.basisAmpel + '"></span>' + fmt(r.basisViertelUeber) + ' Viertelstunden über der Grenze') +
+                (n ? UI.kpi('Netzentgelte, Umlagen, Messung', fmt(n.summeEUR, 0), '€/a', 'davon Netzentgelt ' + fmt(n.netzentgelt.summeEUR, 0) + ' € (' + (n.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h)') : '');
+        }
+        // Woche mit der Jahreshöchstleistung
+        var tage = root.SBMath.kalender(b.jahr, P.getValue(state, 'sb_feiertage'));
+        var w0 = wocheUm(st.peakIndex, tage);
+        var labels = [], daten = [];
+        for (var i = w0 * 96; i < (w0 + 7) * 96; i++) { labels.push(L.formatSlot(b.jahr, i).slice(0, 15)); daten.push(Math.round(b.werte[i] * 10) / 10); }
+        var ds = [{ label: 'Basislast [kW]', data: daten, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.15)', fill: true, pointRadius: 0, borderWidth: 1.2, stepped: true }];
+        if (isFinite(g.grenzeKW)) ds.push({ label: 'Anschlussgrenze [kW]', data: daten.map(function () { return g.grenzeKW; }), borderColor: '#ef4444', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, fill: false });
+        UI.chart('sb-basis-chart', {
+            type: 'line', data: { labels: labels, datasets: ds },
+            options: { scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true, title: { display: true, text: 'kW' } } }, plugins: { tooltip: { mode: 'index', intersect: false } } }
+        });
+        var cap = el('sb-basis-caption');
+        if (cap) cap.textContent = 'Woche mit der Jahreshöchstleistung (' + L.formatSlot(b.jahr, st.peakIndex) + ', ' + fmt(st.peakKW, 0) + ' kW), Viertelstundenwerte. Rote Linie: maßgebliche Anschlussgrenze.';
+    }
+
+    UI.teile.push({
+        renderInputs: function (state) { quelleBox(state); netzHinweis(state); },
+        refreshInputs: function (state) { quelleBox(state); netzHinweis(state); },
+        render: render,
+        onClick: function (action) {
+            if (action === 'sb-basis-loeschen') SB.deleteBasis();
+            else if (action === 'sb-pvc-neu') SB.ladePVC().then(function (lg) {
+                SB.showStatus(lg ? 'Lastgang aus dem PV-Campus gelesen.' : 'Im PV-Campus ist kein gemessener Lastgang gespeichert.', lg ? 'info' : 'warn');
+                SB.renderAll(); SB.recalculate();
+            });
+        }
+    });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

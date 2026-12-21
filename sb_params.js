@@ -21,8 +21,11 @@
 
     var GRUPPEN = {};
 
-    /** Parameter, die die Seite im Report und in der Parametertabelle ausweist (Reihenfolge = Anzeige). */
-    var PVC_IDS = [];
+    /** Geteilte PV-Campus-Parameter, die die Seite verwendet (Reihenfolge = Anzeige im Report). */
+    var PVC_IDS = ['lg_verbrauch', 'lg_peak', 'lg_grundlast', 'lg_profiltyp', 'lg_spannungsebene', 'lg_anschlussleistung',
+        'netz_regelzone', 'netz_vnb', 'netz_vnb_werte', 'netz_vnb_quelle', 'netz_vnb_stand',
+        'netz_lp_unter', 'netz_ap_unter', 'netz_lp_ab', 'netz_ap_ab', 'netz_msb',
+        'preisjahr', 'ul_stromsteuer', 'ul_kwkg', 'ul_offshore', 'ul_aufschlag_a', 'ul_aufschlag_b', 'ul_staffelgrenze', 'ul_ka_sonder'];
     var SB_PARAMS = [];
 
     function registriere(liste) {
@@ -30,6 +33,69 @@
         P.register(neu);
         neu.forEach(function (p) { SB_PARAMS.push(p.id); });
     }
+
+    function v(s, id) { return P.getValue(s, id); }
+
+    P.registerGroups({
+        'sb.basis': { label: 'Basislastgang', tab: 'tab-basis' },
+        'sb.anschluss': { label: 'Netzanschluss', tab: 'tab-basis' },
+        'sb.standort': { label: 'Standort', tab: 'tab-basis' }
+    });
+
+    /* ---------- Basislastgang und Netzanschluss (#51) ---------- */
+    registriere([
+        {
+            id: 'sb_basis_quelle', group: 'sb.basis', label: 'Basislastgang', type: 'select', category: 'annahme', wide: true,
+            default: function (s) { return s && s.basis ? 'import' : 'synthetisch'; },
+            options: [
+                { value: 'pvc', label: 'gemessener Lastgang aus dem PV-Campus (¼ h)' },
+                { value: 'import', label: 'eigener Lastgang (CSV/XLSX, ¼ h)' },
+                { value: 'synthetisch', label: 'synthetisches Profil aus Jahresverbrauch und Höchstleistung' }
+            ],
+            source: 'Wahl der Datengrundlage', asOf: STAND,
+            help: 'Grundlage, auf die alle neuen Verbraucher addiert werden. Der gemessene Lastgang des PV-Campus wird nur gelesen, nie verändert; seine Skalierung und Zusatzlast dort bleiben hier unberücksichtigt, weil diese Seite den künftigen Mehrverbrauch zeitlich aufgelöst abbildet.'
+        },
+        {
+            id: 'sb_trafo_kva', group: 'sb.anschluss', label: 'Trafo-Bemessungsleistung (Summe)', unit: 'kVA', type: 'number',
+            step: 10, min: 0, max: 500000, category: 'standort', default: 1260,
+            source: 'Typenschild bzw. Bestandsunterlagen der Übergabestation – Schätzwert (2 × 630 kVA), bitte ersetzen', asOf: STAND,
+            help: 'Summe der Bemessungsscheinleistung der Transformatoren am Netzanschluss. 0 = Trafo nicht begrenzend. Mit cos φ ergibt sich die übertragbare Wirkleistung.'
+        },
+        {
+            id: 'sb_cosphi', group: 'sb.anschluss', label: 'Leistungsfaktor cos φ', unit: '', type: 'number',
+            step: 0.01, min: 0.5, max: 1, category: 'annahme', default: 0.95,
+            source: 'Annahme: typischer Leistungsfaktor einer Liegenschaft mit Kompensation', asOf: STAND,
+            help: 'Umrechnung der Trafo-Scheinleistung (kVA) in Wirkleistung (kW): P = S · cos φ.',
+            abgeleitet: function (s) { var kva = v(s, 'sb_trafo_kva'); return kva > 0 ? '≈ ' + Math.round(kva * v(s, 'sb_cosphi')).toLocaleString('de-DE') + ' kW Wirkleistung' : ''; }
+        },
+        {
+            id: 'sb_reserve', group: 'sb.anschluss', label: 'Reserve für die Anschlussanfrage', unit: '%', type: 'number',
+            step: 1, min: 0, max: 100, category: 'stellschraube', default: 15,
+            source: 'Planungsannahme – Reserve für Lastwachstum und Unsicherheit der Profile', asOf: STAND,
+            help: 'Benötigte Anschlussleistung = gleichzeitige Höchstlast im Betrachtungszeitraum × (1 + Reserve).'
+        },
+        {
+            id: 'sb_vorlauf', group: 'sb.anschluss', label: 'Vorlaufzeit der Anschlussanfrage', unit: 'Jahre', type: 'number',
+            step: 0.5, min: 0, max: 10, category: 'annahme', default: 2,
+            source: 'Annahme: Bearbeitung durch den VNB, Planung und Bau einer Netzverstärkung in der Mittelspannung', asOf: STAND,
+            help: 'Zeit von der Netzanschlussanfrage beim Verteilnetzbetreiber bis zur Inbetriebnahme der erhöhten Anschlussleistung. Späteste Anfrage = erstes Jahr mit Überschreitung − Vorlaufzeit.'
+        },
+        {
+            id: 'sb_ampel_gelb', group: 'sb.anschluss', label: 'Ampel gelb ab Auslastung', unit: '%', type: 'number',
+            step: 1, min: 50, max: 100, category: 'annahme', default: 90,
+            source: 'Annahme: Warnschwelle vor Erreichen der Anschlussgrenze', asOf: STAND,
+            help: 'Grün unter dieser Auslastung der maßgeblichen Grenze, gelb bis 100 %, rot darüber.'
+        },
+        {
+            id: 'sb_feiertage', group: 'sb.standort', label: 'Feiertage', type: 'select', category: 'standort', default: 'ni',
+            options: [
+                { value: 'ni', label: 'Niedersachsen (Referenz)' },
+                { value: 'bund', label: 'nur bundesweite Feiertage' }
+            ],
+            source: 'Referenzstandort Hannover – Feiertage Niedersachsen (inkl. Reformationstag)', asOf: STAND,
+            help: 'Bestimmt Werktage, Samstage und Sonn-/Feiertage der Profile neuer Verbraucher (Gebäude, E-Mobilität, Betriebszeiten). 24.–31.12. gelten wie Sonntage.'
+        }
+    ]);
 
     /** Alle Parameter-IDs der Seite: geteilte PV-Campus-Parameter und eigene. */
     function alleIds() { return PVC_IDS.concat(SB_PARAMS).filter(function (id) { return !!P.BY_ID[id]; }); }

@@ -393,6 +393,87 @@
         });
     }
 
+    /* ---------- Basislastgang (#51) ---------- */
+
+    var PVC_STORAGE_KEY = 'valeri_pvc_inputs';
+
+    /** Zustand des PV-Campus aus localStorage (nur lesend). */
+    function pvcZustand() {
+        try {
+            var raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PVC_STORAGE_KEY) : null;
+            return raw ? JSON.parse(raw) : null;
+        } catch (e) { return null; }
+    }
+
+    /** Gemessenen Lastgang des PV-Campus aus dessen IndexedDB lesen (valeri_pvc, Schlüssel „lastgang“). */
+    function ladePVC() {
+        var ps = pvcZustand();
+        context.pvc = { zustand: ps, lastgang: null };
+        if (!ps || !ps.lastgang || !ps.lastgang.id) return Promise.resolve(null);
+        return idb('valeri_pvc', 'readonly', function (st) { return st.get('lastgang'); }).then(function (rec) {
+            if (!rec || rec.id !== ps.lastgang.id) return null;
+            return entpacken(rec).then(function (werte) {
+                context.pvc.lastgang = { id: rec.id, jahr: rec.jahr, werte: werte, name: ps.lastgang.name, importedAt: ps.lastgang.importedAt };
+                context.cache = {};
+                return context.pvc.lastgang;
+            });
+        }).catch(function () { return null; });
+    }
+
+    function dateiLesen(file) {
+        return file.arrayBuffer().then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+                return root.PVCLastgang.readXlsx(bytes, function (b) {
+                    if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('Dieser Browser kann XLSX nicht entpacken – bitte als CSV speichern.'));
+                    return streamBytes(b, new DecompressionStream('deflate-raw'));
+                });
+            }
+            var text = new TextDecoder('utf-8').decode(bytes);
+            if (text.indexOf('\ufffd') >= 0) text = new TextDecoder('windows-1252').decode(bytes);
+            return root.PVCLastgang.parseCSV(text).rows;
+        });
+    }
+
+    /** ¼-h-Zeitreihe aus CSV/XLSX lesen (gleicher Leser wie der Lastgang-Import des PV-Campus, #6). */
+    function zeitreiheEinlesen(file, opt) {
+        return dateiLesen(file).then(function (rows) {
+            var res = root.PVCLastgang.processRows(rows, opt || {});
+            res.stats = root.PVCLastgang.kennzahlen(res.werte, res.jahr);
+            return res;
+        });
+    }
+
+    function importBasis(file, opt) {
+        showStatus('Lastgang „' + file.name + '“ wird eingelesen …', 'info');
+        return zeitreiheEinlesen(file, opt).then(function (res) {
+            var id = 'sb-basis-' + Date.now().toString(36);
+            return zeitreiheSpeichern('basis', id, res.jahr, res.werte).catch(function (e) {
+                res.hinweise.push('Speichern in IndexedDB fehlgeschlagen (' + e.message + ') – der Lastgang gilt nur bis zum Neuladen der Seite.');
+            }).then(function () {
+                state.basis = {
+                    id: id, name: file.name, importedAt: new Date().toISOString(), jahr: res.jahr, info: res.info, hinweise: res.hinweise,
+                    stats: { energieKWh: res.stats.energieKWh, peakKW: res.stats.peakKW, peakZeit: res.stats.peakZeit, grundlastKW: res.stats.grundlastKW }
+                };
+                state.values.sb_basis_quelle = 'import';
+                afterChange(true);
+                showStatus('Lastgang eingelesen: ' + res.info.messwerte.toLocaleString('de-DE') + ' Werte.', 'info');
+            });
+        }).catch(function (e) {
+            showStatus('Lastgang konnte nicht eingelesen werden: ' + e.message, 'error');
+        });
+    }
+
+    function deleteBasis() {
+        if (!state.basis) return;
+        if (typeof confirm === 'function' && !confirm('Eigenen Lastgang „' + state.basis.name + '“ löschen?')) return;
+        zeitreiheLoeschen('basis').then(function () {
+            state.basis = null;
+            delete state.values.sb_basis_quelle;
+            afterChange(true);
+        });
+    }
+
     /* ---------- Daten laden, Start ---------- */
 
     function ladePVProfile() {
@@ -408,7 +489,7 @@
         });
         if (root.SBUI && root.SBUI.init) root.SBUI.init();
         root.PVCData.loadAll(DATENSAETZE).then(function (r) {
-            return Promise.all([ladePVProfile(), zeitreihenLaden()]).then(function () { return r; });
+            return Promise.all([ladePVProfile(), zeitreihenLaden(), ladePVC()]).then(function () { return r; });
         }).then(function (r) {
             renderAll();
             openTab(state.ui.activeTab);
@@ -459,6 +540,11 @@
         zeitreiheSpeichern: zeitreiheSpeichern,
         zeitreiheLaden: zeitreiheLaden,
         zeitreiheLoeschen: zeitreiheLoeschen,
+        pvcZustand: pvcZustand,
+        ladePVC: ladePVC,
+        zeitreiheEinlesen: zeitreiheEinlesen,
+        importBasis: importBasis,
+        deleteBasis: deleteBasis,
         exportJSON: exportJSON,
         importJSON: importJSON,
         resetAll: resetAll,
