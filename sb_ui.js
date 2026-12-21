@@ -651,3 +651,143 @@
 
     UI.teile.push({ render: render, nachListe: function () { var r = SB.getResults(); if (r) render(SB.getState(), r); } });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Ausbaupfad, Netzanschluss-Ampel, Hebel und Cockpit (#59)               */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+    var AMPEL_TEXT = { gruen: 'ausreichend', gelb: 'knapp', rot: 'überschritten' };
+    var DURCHSCHNITT = 'Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.';
+
+    function heute() { return new Date().getFullYear(); }
+    function punkt(a) { return '<span class="sb-ampel ' + a + '" aria-hidden="true"></span>'; }
+    function slot(jahr, i) { return root.PVCLastgang.formatSlot(jahr, i); }
+    function grenzeText(ng) {
+        if (!isFinite(ng.grenzeKW)) return 'keine Grenze eingetragen';
+        return fmt(ng.grenzeKW, 0) + ' kW (' + (ng.massgeblich === 'trafo' ? 'Trafo ' + fmt(ng.trafoKW, 0) + ' kW = kVA × cos φ' : 'vereinbarte Anschlussleistung') + ')';
+    }
+    function anfrageText(a) {
+        if (a.spaetesteAnfrage === null) return { text: 'nicht nötig', sub: 'keine Überschreitung bis ' + a.bis, cls: 'ampel-gruen' };
+        var h = heute();
+        return a.spaetesteAnfrage < h
+            ? { text: 'sofort', sub: 'rechnerisch ' + a.spaetesteAnfrage + ' – Vorlauf ' + a.vorlauf + ' Jahre', cls: 'ampel-rot' }
+            : { text: String(a.spaetesteAnfrage), sub: 'Überschreitung ' + a.erstesRot + ' − ' + a.vorlauf + ' Jahre Vorlauf', cls: a.spaetesteAnfrage - h <= 1 ? 'ampel-gelb' : '' };
+    }
+
+    /** Cockpit-Kacheln (immer sichtbar). */
+    UI.cockpitKacheln = function (state, r) {
+        if (!r || !r.ok || !r.ausbau) return '';
+        var a = r.ausbau, b = a.bezug, an = anfrageText(a);
+        return UI.kachel('Netzanschluss ' + b.jahr, punkt(b.ampel) + fmt(b.auslastung * 100, 0), '%', esc(AMPEL_TEXT[b.ampel]) + ' · ' + fmt(b.peakKW, 0) + ' kW', 'ampel-' + b.ampel) +
+            UI.kachel('Erstes Jahr über der Grenze', a.erstesRot === null ? 'keins' : String(a.erstesRot), '', a.erstesRot === null ? 'bis ' + a.bis : fmt(a.jahre.filter(function (x) { return x.jahr === a.erstesRot; })[0].peakKW, 0) + ' kW', a.erstesRot === null ? 'ampel-gruen' : 'ampel-rot') +
+            UI.kachel('Späteste Anschlussanfrage', esc(an.text), '', esc(an.sub), an.cls) +
+            UI.kachel('Benötigte Anschlussleistung', fmt(a.benoetigtKW, 0), 'kW', 'Höchstlast ' + fmt(a.maxPeakKW, 0) + ' kW + ' + fmt(a.reserve * 100, 0) + ' % Reserve') +
+            UI.kachel('Mehrverbrauch ' + b.jahr, fmt((b.energieKWh - r.basis.stat.energieKWh) / 1000, 0), 'MWh/a', '+' + fmt(r.basis.stat.energieKWh > 0 ? (b.energieKWh / r.basis.stat.energieKWh - 1) * 100 : 0, 0) + ' % gegenüber heute');
+    };
+
+    function kpis(r) {
+        var a = r.ausbau, b = a.bezug, ng = a.netzgrenze, an = anfrageText(a);
+        return UI.kpi('Maßgebliche Grenze', isFinite(ng.grenzeKW) ? fmt(ng.grenzeKW, 0) : '–', 'kW', esc(grenzeText(ng))) +
+            UI.kpi('Höchstlast Bezugsjahr ' + b.jahr, punkt(b.ampel) + fmt(b.peakKW, 0), 'kW', fmt(b.auslastung * 100, 0) + ' % der Grenze · ' + esc(slot(r.basis.jahr, b.peakIndex)), 'ampel-' + b.ampel) +
+            UI.kpi('Erstes Jahr über der Grenze', a.erstesRot === null ? 'keins' : String(a.erstesRot), '', a.erstesRot === null ? 'bis ' + a.bis + (a.erstesGelb !== null ? ' · knapp ab ' + a.erstesGelb : '') : (a.erstesGelb < a.erstesRot ? 'knapp ab ' + a.erstesGelb + ' · ' : '') + fmt(a.jahre.filter(function (x) { return x.jahr === a.erstesRot; })[0].viertelUeber, 0) + ' ¼ h über der Grenze') +
+            UI.kpi('Späteste Anschlussanfrage', esc(an.text), '', esc(an.sub)) +
+            UI.kpi('Benötigte Anschlussleistung', fmt(a.benoetigtKW, 0), 'kW', 'max. Höchstlast ' + fmt(a.maxPeakKW, 0) + ' kW (' + a.maxJahr + ') + ' + fmt(a.reserve * 100, 0) + ' % Reserve' + (a.fehlendKW > 0 ? ' · <b>' + fmt(a.fehlendKW, 0) + ' kW mehr als heute</b>' : ''));
+    }
+
+    function narrativ(state, r) {
+        var a = r.ausbau, b = a.bezug, ng = a.netzgrenze, basisPeak = r.basis.stat.peakKW;
+        var n = state.verbraucher.filter(function (v) { return v.aktiv; }).length;
+        var s = [];
+        if (!n) s.push('Noch keine neuen Verbraucher angelegt – jedes Ausbaujahr entspricht der heutigen Basislast (' + fmt(basisPeak, 0) + ' kW, ' + fmt(r.basis.stat.energieKWh / 1000, 0) + ' MWh/a).');
+        else s.push('Mit ' + n + (n === 1 ? ' neuem Verbraucher' : ' neuen Verbrauchern') + ' steigt die Jahreshöchstleistung im Bezugsjahr ' + b.jahr + ' von ' + fmt(basisPeak, 0) + ' kW auf <b>' + fmt(b.peakKW, 0) + ' kW</b> (' + fmt(b.peakKW - basisPeak, 0) + ' kW mehr), der Jahresverbrauch auf ' + fmt(b.energieKWh / 1000, 0) + ' MWh.');
+        if (!isFinite(ng.grenzeKW)) s.push('Ohne eingetragene Anschlussleistung und Trafogröße lässt sich keine Ampel bilden.');
+        else if (a.erstesRot === null) s.push('Der Netzanschluss mit ' + fmt(ng.grenzeKW, 0) + ' kW reicht im ganzen Ausbaupfad bis ' + a.bis + (a.erstesGelb !== null ? ', ab ' + a.erstesGelb + ' wird es mit über ' + fmt(ng.gelbAnteil * 100, 0) + ' % Auslastung allerdings knapp.' : '.'));
+        else {
+            var j = a.jahre.filter(function (x) { return x.jahr === a.erstesRot; })[0];
+            s.push('<b>Ab ' + a.erstesRot + ' reicht der Netzanschluss nicht mehr:</b> ' + fmt(j.peakKW, 0) + ' kW Höchstlast gegenüber ' + fmt(ng.grenzeKW, 0) + ' kW ' + (ng.massgeblich === 'trafo' ? 'Trafoleistung' : 'Anschlussleistung') + ', in ' + fmt(j.viertelUeber, 0) + ' Viertelstunden des Jahres darüber.');
+            s.push('Bei ' + a.vorlauf + ' Jahren Vorlauf für Netzanfrage und Umbau ist die Erhöhung auf rund <b>' + fmt(a.benoetigtKW, 0) + ' kW</b> spätestens ' + (a.spaetesteAnfrage < heute() ? '<b>sofort</b>' : a.spaetesteAnfrage) + ' beim Verteilnetzbetreiber anzufragen.');
+        }
+        var beste = (r.hebel || []).filter(function (h) { return h.anwendbar && h.key !== 'beide'; }).sort(function (x, y) { return y.einsparungBezugKW - x.einsparungBezugKW; })[0];
+        if (beste && beste.einsparungBezugKW > 1) s.push('Größter einzelner Hebel: ' + esc(beste.label) + ' senkt die Höchstlast im Bezugsjahr um ' + fmt(beste.einsparungBezugKW, 0) + ' kW.');
+        if (b.unter2500 !== (r.basis.stat.benutzungsdauerH < 2500)) s.push('Die Benutzungsdauer wechselt dabei über die 2.500-h-Grenze (' + fmt(r.basis.stat.benutzungsdauerH, 0) + ' h → ' + fmt(b.benutzungsdauerH, 0) + ' h) – die Netzentgeltkurve hat dort einen Knick, keinen Sprung.');
+        return '<p>' + s.join(' ') + '</p>';
+    }
+
+    function tabelle(state, r) {
+        var a = r.ausbau, gew = state.ui && state.ui.jahr ? Number(state.ui.jahr) : a.bezug.jahr;
+        var name = {};
+        state.verbraucher.forEach(function (v) { name[v.id] = v.name; });
+        var vorher = [];
+        var zeilen = a.jahre.map(function (x) {
+            var neu = x.aktivIds.filter(function (id) { return vorher.indexOf(id) < 0; });
+            var weg = vorher.filter(function (id) { return x.aktivIds.indexOf(id) < 0; });
+            vorher = x.aktivIds;
+            var aend = neu.map(function (id) { return '+ ' + esc(name[id]); }).concat(weg.map(function (id) { return '− ' + esc(name[id]); })).join('<br>');
+            return '<tr class="sb-klick' + (x.jahr === gew ? ' sb-gewaehlt' : '') + '" data-action="sb-jahr" data-jahr="' + x.jahr + '" title="Jahr ' + x.jahr + ' in den Diagrammen zeigen">' +
+                '<td>' + x.jahr + (x.jahr === a.bezug.jahr ? ' <span class="pvc-badge">Bezugsjahr</span>' : '') + '</td>' +
+                '<td>' + (aend || '<span class="pvc-muted">–</span>') + '</td>' +
+                '<td class="num">' + fmt(x.energieKWh / 1000, 0) + '</td>' +
+                '<td class="num"><b>' + fmt(x.peakKW, 0) + '</b></td>' +
+                '<td class="sb-nowrap">' + esc(slot(r.basis.jahr, x.peakIndex).replace(/\.\d{4} /, '. ')) + '</td>' +
+                '<td class="num">' + fmt(x.benutzungsdauerH, 0) + (x.unter2500 ? ' <span class="pvc-muted" title="unter 2.500 h: Tarif mit hohem Arbeits- und niedrigem Leistungspreis">&lt;</span>' : '') + '</td>' +
+                '<td class="num">' + (x.netz ? fmt(x.netz.summeEUR, 0) : '–') + '</td>' +
+                '<td class="num">' + punkt(x.ampel) + fmt(x.auslastung * 100, 0) + ' %</td>' +
+                '<td class="num">' + fmt(x.viertelUeber, 0) + '</td></tr>';
+        }).join('');
+        return '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table sb-tabelle"><thead><tr><th>Jahr</th><th>Neu in Betrieb</th><th class="num">Energie MWh/a</th><th class="num">Höchstlast kW</th><th>Zeitpunkt</th>' +
+            '<th class="num" title="Benutzungsdauer = Netzbezug / Jahreshöchstleistung">Benutzungs­dauer h</th><th class="num" title="Netzentgelte, Umlagen und Messstellenbetrieb">Netzkosten €/a</th><th class="num">Auslastung</th><th class="num" title="Viertelstunden über der maßgeblichen Grenze">¼ h über</th></tr></thead><tbody>' + zeilen + '</tbody></table></div>' +
+            '<p class="pvc-muted">Zeile anklicken, um das Jahr in Tab 5 zu zeigen. Ampel: grün unter ' + fmt(a.netzgrenze.gelbAnteil * 100, 0) + ' %, gelb bis 100 %, rot darüber (Grenze ' + esc(grenzeText(a.netzgrenze)) + '). ' +
+            'Netzentgelte im Jahresleistungspreissystem mit dem Rechenkern des PV-Campus; „&lt;“ = unter 2.500 h (Tarif mit hohem Arbeitspreis). Bei 2.500 h hat die Kostenkurve einen Knick, keinen Sprung.</p>' +
+            (P.getValue(state, 'netz_vnb_werte') ? '' : UI.hinweis('<b>' + DURCHSCHNITT + '</b>')) +
+            anteile(r, gew);
+    }
+
+    function anteile(r, jahr) {
+        var x = r.ausbau.jahre.filter(function (y) { return y.jahr === jahr; })[0] || r.ausbau.bezug;
+        var rows = x.anteile.map(function (a) {
+            return '<tr><td>' + esc(a.name) + '</td><td class="num">' + fmt(a.energieKWh / 1000, 1) + '</td><td class="num">' + fmt(a.anteilEnergie * 100, 1) + ' %</td>' +
+                '<td class="num">' + fmt(a.spitzeKW, 0) + '</td><td class="num">' + fmt(a.anteilSpitze * 100, 1) + ' %</td></tr>';
+        }).join('');
+        return '<h5>Anteile im Jahr ' + x.jahr + '</h5><div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table sb-tabelle"><thead><tr><th>Verbraucher</th><th class="num">Energie MWh/a</th><th class="num">Anteil Energie</th>' +
+            '<th class="num">Beitrag zur Spitze kW</th><th class="num">Anteil Spitze</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+            '<p class="pvc-muted">Beitrag zur Spitze = Last des Verbrauchers in der Viertelstunde der Jahreshöchstleistung (' + esc(slot(r.basis.jahr, x.peakIndex)) + ').</p>';
+    }
+
+    function hebel(r) {
+        var a = r.ausbau;
+        var rows = (r.hebel || []).map(function (h) {
+            if (!h.anwendbar) return '<tr><td><b>' + esc(h.label) + '</b><br><span class="pvc-muted">' + esc(h.text) + '</span></td><td colspan="5" class="pvc-muted">nicht anwendbar – kein passender Verbraucher' +
+                (h.key === 'emob_lm' ? ' (alle Ladeparks schon gesteuert oder keiner angelegt)' : h.key === 'wp_biv' ? ' (keine monovalente Wärmepumpe mit Bestandserzeuger)' : '') + '</td></tr>';
+            var det = h.betroffen.map(function (x) { return esc(x.name) + (x.deckelKW !== null ? ': Deckel ' + fmt(x.deckelKW, 0) + ' kW' : '') + (x.tBiv !== null ? ': Bestand unter ' + fmt(x.tBiv, 1) + ' °C' : ''); }).join('<br>');
+            var jahre = h.gewinnJahre === null ? 'keine Überschreitung mehr bis ' + a.bis : a.erstesRot === null ? '–' : (h.gewinnJahre > 0 ? '+' + h.gewinnJahre + (h.gewinnJahre === 1 ? ' Jahr' : ' Jahre') + ' (' + h.erstesRot + ')' : 'kein Aufschub (' + h.erstesRot + ')');
+            return '<tr><td><b>' + esc(h.label) + '</b><br><span class="pvc-muted">' + esc(h.text) + '</span><br><small>' + det + '</small></td>' +
+                '<td class="num">' + fmt(h.bezugPeakKW, 0) + ' kW</td><td class="num"><b>' + (h.einsparungBezugKW >= 0 ? '−' : '+') + fmt(Math.abs(h.einsparungBezugKW), 0) + ' kW</b></td>' +
+                '<td class="num">' + (h.einsparungMaxKW >= 0 ? '−' : '+') + fmt(Math.abs(h.einsparungMaxKW), 0) + ' kW</td><td>' + jahre + '</td><td class="num">' + fmt(h.benoetigtKW, 0) + ' kW</td></tr>';
+        }).join('');
+        return '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table sb-tabelle"><thead><tr><th>Hebel</th><th class="num">Höchstlast ' + a.bezug.jahr + '</th><th class="num">Einsparung ' + a.bezug.jahr + '</th>' +
+            '<th class="num">Einsparung max. Jahr</th><th>Überschreitung verschoben</th><th class="num">Benötigte Anschlussleistung</th></tr></thead><tbody>' +
+            '<tr><td>ohne Hebel (Eingaben)</td><td class="num">' + fmt(a.bezug.peakKW, 0) + ' kW</td><td class="num">–</td><td class="num">–</td><td>' + (a.erstesRot === null ? 'keine bis ' + a.bis : 'ab ' + a.erstesRot) + '</td><td class="num">' + fmt(a.benoetigtKW, 0) + ' kW</td></tr>' +
+            rows + '</tbody></table></div>' +
+            '<p class="pvc-muted">Gleiche Rechnung mit geänderter Steuerung; alle übrigen Eingaben bleiben. Der Deckel des Lastmanagements ist der kleinste, bei dem höchstens 0,5 % der Ladeenergie bis zur Abfahrt offen bleiben.</p>';
+    }
+
+    function render(state, r) {
+        var k = el('sb-ausbau-kpis');
+        if (!k) return;
+        if (!r || !r.ok || !r.ausbau) { k.innerHTML = ''; el('sb-ausbau-narrativ').innerHTML = ''; el('sb-ausbau-tabelle').innerHTML = ''; el('sb-hebel').innerHTML = ''; return; }
+        k.innerHTML = kpis(r);
+        el('sb-ausbau-narrativ').innerHTML = narrativ(state, r);
+        el('sb-ausbau-tabelle').innerHTML = tabelle(state, r);
+        el('sb-hebel').innerHTML = hebel(r);
+    }
+
+    function onClick(action, b) {
+        if (action === 'sb-jahr') SB.setJahr(Number(b.getAttribute('data-jahr')));
+    }
+
+    UI.teile.push({ render: render, onClick: onClick });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
