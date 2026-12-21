@@ -426,9 +426,10 @@
         } else {
             input = '<input type="text" value="' + esc(x) + '"' + attrs + '>';
         }
+        var unit = typeof f.unit === 'function' ? f.unit(v) : f.unit;
         var meta = (f.quelle ? esc(f.quelle) : '') + (f.vorgabeText ? (f.quelle ? ' · ' : '') + 'Vorgabe ' + esc(f.vorgabeText) : '');
         return '<div class="pvc-field cat-' + (f.cat || 'annahme') + (f.wide ? ' pvc-wide' : '') + '" data-vfeld="' + f.key + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + (V.sichtbar(v, f) ? '' : ' hidden') + '>' +
-            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
+            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (unit ? ' <span class="pvc-unit">[' + esc(unit) + ']</span>' : '') + '</label>' +
             '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-vmeta="' + f.key + '">' + meta + '</div></div>';
     }
 
@@ -554,4 +555,64 @@
     }
 
     UI.teile.push({ render: render });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 3: Wärmepumpen und Bestand (#54, #55); Kurzergebnis je Verbraucher  */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, M = root.SBMath, V = root.SBVerbraucher;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    function prozent(x) { return fmt(x * 100, 1) + ' %'; }
+    function einheiten(x, B) { return fmt(x, x < 100 ? 1 : 0) + ' ' + esc(B.einheit); }
+
+    function wpHTML(x) {
+        var v = x.v, r = x.r, s = r.summen, w = r.waerme;
+        if (!s) return '<h4>' + esc(v.name) + '</h4>' + UI.hinweis(esc((r.hinweise || []).join(' ')), 'fehler');
+        var B = w.bestand, vor = w.vorher, nach = w.nachher;
+        var html = '<h4>' + V.TYPEN.waermepumpe.icon + ' ' + esc(v.name) + (v.aktiv ? '' : ' <span class="pvc-badge">inaktiv</span>') + ' <span class="pvc-muted">· ab ' + v.startjahr + '</span></h4>' +
+            '<p class="pvc-muted">' + esc(V.kurz(v)) + '</p><div class="pvc-kpis">' +
+            UI.kpi('Wärme am Erzeuger', fmt(s.waermeKWh / 1000, 0), 'MWh/a', 'Norm-Heizlast ' + fmt(r.qN, 0) + ' kW' + (r.waermeWWKWh ? ', davon WW ' + fmt(r.waermeWWKWh / 1000, 0) + ' MWh' : '')) +
+            UI.kpi('Jahresarbeitszahl', s.jaz ? fmt(s.jaz, 2) : '–', '', 'mit Heizstab ' + (s.jazGesamt ? fmt(s.jazGesamt, 2) : '–'), s.jaz && s.jaz < 3 ? 'warn' : '') +
+            UI.kpi('Strom WP + Heizstab', fmt((s.wpElKWh + s.heizstabKWh) / 1000, 0), 'MWh/a', 'Änderung Netzbezug ' + fmt(r.energieKWh / 1000, 0) + ' MWh/a') +
+            UI.kpi('Elektrische Spitze', fmt(s.peakElKW, 0), 'kW', 'bei ' + fmt(s.peakTempC, 1) + ' °C (' + UI.stundeText(s.peakStunde) + ')' + (s.peakStunde === s.kaeltesteStunde ? ' = kälteste Stunde' : '')) +
+            UI.kpi('Deckung Energie', prozent(s.anteilWP), 'WP', 'Bestand ' + prozent(s.anteilBestand) + ' · Heizstab ' + prozent(s.anteilHeizstab)) +
+            UI.kpi('Deckung Leistung', fmt(s.peakWPthKW, 0), 'kW WP', 'Bestand max. ' + fmt(w.maxBestandKW, 0) + ' kW · Heizstab max. ' + fmt(s.peakHeizstabKW, 0) + ' kW') +
+            '</div>';
+        html += '<table class="comparison-table sb-tabelle"><thead><tr><th>Wärme – Kosten und CO₂</th><th class="num">vorher</th><th class="num">nachher</th></tr></thead><tbody>' +
+            '<tr><td>' + esc(B.typ === 'keiner' ? 'Brennstoff' : B.label) + ' – Brennstoff/Bezug</td><td class="num">' + UI.eur(vor.brennstoffEUR) + '</td><td class="num">' + UI.eur(nach.brennstoffEUR) + '</td></tr>' +
+            '<tr><td>CO₂-Preis (BEHG/ETS 2)</td><td class="num">' + UI.eur(vor.co2PreisEUR) + '</td><td class="num">' + UI.eur(nach.co2PreisEUR) + '</td></tr>' +
+            '<tr><td>Strom WP/Heizstab' + (B.typ === 'direkt' ? ' bzw. Direktheizung' : '') + '</td><td class="num">' + UI.eur(vor.stromEUR) + '</td><td class="num">' + UI.eur(nach.stromEUR) + '</td></tr>' +
+            '<tr><td>Wartung, Grund- und Messpreise</td><td class="num">' + UI.eur(vor.fixEUR) + '</td><td class="num">' + UI.eur(nach.fixEUR) + '</td></tr>' +
+            '<tr><th>Wärmekosten gesamt</th><th class="num">' + UI.eur(vor.summeEUR) + '</th><th class="num">' + UI.eur(nach.summeEUR) + '</th></tr>' +
+            '<tr><td>CO₂-Emissionen</td><td class="num">' + fmt(vor.co2t, 1) + ' t/a</td><td class="num">' + fmt(nach.co2t, 1) + ' t/a</td></tr>' +
+            (B.typ !== 'keiner' && B.typ !== 'direkt' ? '<tr><td>Brennstoffbezug</td><td class="num">' + einheiten(w.brennstoffVorEinheiten, B) + '</td><td class="num">' + einheiten(w.brennstoffNachEinheiten, B) + '</td></tr>' : '') +
+            (B.typ === 'fernwaerme' ? '<tr><td>Fernwärme-Anschlusswert</td><td class="num">' + fmt(w.fwAnschlussVorKW) + ' kW</td><td class="num">' + (w.fwAnschlussNachKW ? fmt(w.fwAnschlussNachKW) + ' kW (möglich)' : 'entfällt') + '</td></tr>' : '') +
+            (w.bhkw ? '<tr><td>BHKW-Stromerzeugung</td><td class="num">' + fmt(w.bhkw.stromVorKWh / 1000, 0) + ' MWh/a</td><td class="num">' + fmt(w.bhkw.stromNachKWh / 1000, 0) + ' MWh/a</td></tr>' : '') +
+            '</tbody></table><p class="pvc-muted">Preise netto; Strom mit ' + fmt(root.PVCParams.getValue(SB.getState(), 'sb_strompreis_wp'), 1) + ' ct/kWh bewertet. ' + esc(M.BESTAND_QUELLE) + '. Investitionen sind nicht enthalten – die Wirtschaftlichkeit der Wärmepumpe rechnet das Modul „Gas → Wärmepumpe“ (heat-substitution.html) als Jahresbilanz.</p>';
+        var h = (r.hinweise || []);
+        if (h.length) html += UI.hinweis(h.map(esc).join('<br>'));
+        return '<div class="sb-vb">' + html + '</div>';
+    }
+
+    function render(state, r) {
+        var box = el('sb-waerme');
+        if (box && r && r.profile) {
+            var wps = r.profile.liste.filter(function (x) { return x.v.typ === 'waermepumpe'; });
+            box.innerHTML = wps.length ? wps.map(wpHTML).join('') : '<p class="pvc-muted">Noch keine Wärmepumpe angelegt (Tab 2).</p>';
+        }
+        // Kurzergebnis je Verbraucher in Tab 2
+        if (r && r.profile) r.profile.liste.forEach(function (x) {
+            var e = document.querySelector('[data-verg="' + x.v.id + '"]');
+            if (!e) return;
+            e.innerHTML = '<p class="sb-vb-kurz"><b>' + fmt(x.r.energieKWh / 1000, 1) + ' MWh/a</b> · Spitze <b>' + fmt(x.r.peakKW, 0) + ' kW</b>' +
+                (x.r.peakKW > 0 ? ' (' + esc(root.PVCLastgang.formatSlot(r.basis.jahr, x.r.peakIndex)) + ')' : '') +
+                (x.r.summen && x.r.summen.jaz ? ' · JAZ ' + fmt(x.r.summen.jaz, 2) : '') + (x.r.zusatz ? ' · ' + esc(x.r.zusatz) : '') + '</p>';
+        });
+    }
+
+    UI.teile.push({ render: render, nachListe: function () { var r = SB.getResults(); if (r) render(SB.getState(), r); } });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

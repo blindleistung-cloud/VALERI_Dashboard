@@ -130,6 +130,24 @@
             step: 0.5, min: -15, max: 10, category: 'stellschraube', default: 0,
             source: 'Referenz: typisches Jahr Hannover (PVGIS-TMY) ohne Verschiebung', asOf: STAND,
             help: 'Verschiebt die Außentemperatur jeder Stunde. −3 K bilden ein deutlich kälteres Jahr bzw. eine Kältewoche ab, damit die Spitze der Wärmepumpen nicht unterschätzt wird. Der Jahreswärmebedarf wird gegen das unverschobene Jahr kalibriert und steigt im kalten Jahr entsprechend.'
+        },
+        {
+            id: 'sb_strompreis_wp', group: 'sb.waerme', label: 'Strompreis für Wärmepumpen (Grenzpreis)', unit: 'ct/kWh', type: 'number',
+            step: 0.1, min: 0, max: 200, category: 'annahme', default: 22,
+            source: 'Annahme: Energie, Netzentgelt-Arbeitspreis, Umlagen und Stromsteuer je zusätzlicher kWh, netto', asOf: STAND,
+            help: 'Bewertet den Strom von WP und Heizstab in den Wärmekosten und steuert die kostengeführte Betriebsweise (Grenzkosten WP = Strompreis / COP).'
+        },
+        {
+            id: 'sb_co2_preis', group: 'sb.waerme', label: 'CO₂-Preis Brennstoffe', unit: '€/t', type: 'number',
+            step: 1, min: 0, max: 1000, category: 'annahme', default: 65,
+            source: 'Annahme: BEHG-Preiskorridor 2026 (55–65 €/t), ab dem Übergang in den EU-ETS 2 marktbasiert', asOf: STAND,
+            help: 'Aufschlag auf Erdgas und Heizöl über die Brennstoffemissionsfaktoren (Erdgas 0,201, Heizöl 0,266 kg/kWh Hi).'
+        },
+        {
+            id: 'sb_co2_strom', group: 'sb.waerme', label: 'CO₂-Faktor Strom (Netzbezug)', unit: 'kg/kWh', type: 'number',
+            step: 0.001, min: 0, max: 1.5, category: 'annahme', default: 0.363,
+            source: 'Annahme: Umweltbundesamt, Emissionsfaktor Strommix Deutschland 2024 (vorläufig), sinkend erwartet', asOf: STAND,
+            help: 'Für die CO₂-Bilanz von Wärmepumpe und Heizstab. Mit fortschreitendem Ausbau der Erneuerbaren sinkt der Wert.'
         }
     ]);
 
