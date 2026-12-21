@@ -876,6 +876,14 @@
         };
     }
 
+    /**
+     * Bezugsjahr im Szenario: Verschiebt ein Szenario die Startjahre aller Verbraucher, wandert das Bezugsjahr mit,
+     * damit es denselben Ausbaustand beschreibt (sonst fiele z. B. im Best-Szenario der zuletzt startende Verbraucher heraus).
+     */
+    function bezugsjahrSzenario(v, verschiebung) {
+        return Math.round(Number(v.sb_bezugsjahr) || Number(v.sb_jahr_start) || 2027) + Math.round(verschiebung || 0);
+    }
+
     function jahresbereich(v) {
         var von = Math.round(Number(v.sb_jahr_start) || 2027), bis = Math.round(Number(v.sb_jahr_ende) || von);
         if (bis < von) bis = von;
@@ -902,7 +910,7 @@
             return Object.assign({}, e, { jahr: j });
         }
         for (var j = b.von; j <= b.bis; j++) jahre.push(rechne(j));
-        var bezugJahr = Math.round(Number(v.sb_bezugsjahr) || b.von);
+        var bezugJahr = bezugsjahrSzenario(v, verschiebung);
         var bezug = rechne(bezugJahr);
         (opt.mitReihe || []).forEach(function (jr) {
             var V = root.SBVerbraucher;
@@ -1189,7 +1197,9 @@
         });
         var versch = out.profile.faktoren.startVerschiebung || 0;
         var jahrWahl = state.ui && state.ui.jahr ? Number(state.ui.jahr) : null;
-        var bezugJahr = Math.round(Number(v.sb_bezugsjahr) || 0);
+        var bezugJahr = bezugsjahrSzenario(v, versch);
+        if (versch) out.hinweise.push('Das Szenario verschiebt alle Startjahre um ' + (versch > 0 ? '+' : '−') + Math.abs(versch) + (Math.abs(versch) === 1 ? ' Jahr' : ' Jahre') +
+            ' – das Bezugsjahr wandert mit (' + bezugJahr + ' statt ' + (bezugJahr - versch) + '), damit derselbe Ausbaustand übergeben wird.');
         out.ausbau = ausbau(basis, out.profile.liste, v, out.netzgrenze, versch, { mitReihe: [bezugJahr].concat(jahrWahl && jahrWahl !== bezugJahr ? [jahrWahl] : []) });
         out.hebel = hebelVergleich(basis, out.profile.liste, v, out.netzgrenze, versch, out.profile.ctx, cache, out.ausbau);
         out.uebergabe = uebergabeDaten(state, out);
@@ -1240,6 +1250,7 @@
         jahresreihe: jahresreihe,
         jahresEckwerte: jahresEckwerte,
         ausbau: ausbau,
+        bezugsjahrSzenario: bezugsjahrSzenario,
         emobMindestDeckel: emobMindestDeckel,
         HEBEL: HEBEL,
         hebelVergleich: hebelVergleich,

@@ -102,3 +102,26 @@ test('Report-Anhang: alle Parameter der Seite mit Kategorie, Quelle und Stand', 
         assert.ok(P.CATEGORIES[x.category], 'Kategorie: ' + x.id);
     });
 });
+
+test('Bezugsjahr wandert mit der Startjahr-Verschiebung: jedes Szenario übergibt denselben Ausbaustand', () => {
+    const vb = [dauer(100, 2027), dauer(200, 2032)];
+    const res = {};
+    for (const sz of ['likely', 'worst', 'best']) {
+        const { r, state } = setup({ sb_bezugsjahr: 2032 }, vb, sz);
+        const x = r();
+        res[sz] = x;
+        assert.strictEqual(x.uebergabe.meta.verbraucher.length, 2, sz + ': beide Verbraucher in der Übergabe');
+        assert.ok(x.uebergabe.werte && x.uebergabe.werte.length === 35040, sz + ': Lastgang vorhanden');
+    }
+    assert.strictEqual(res.likely.ausbau.bezug.jahr, 2032);
+    assert.strictEqual(res.worst.ausbau.bezug.jahr, 2031);
+    assert.strictEqual(res.best.ausbau.bezug.jahr, 2033);
+    const basisP = res.likely.basis.stat.peakKW;
+    near(res.likely.uebergabe.meta.peakKW, basisP + 300, 1e-9);
+    near(res.best.uebergabe.meta.peakKW, basisP + 270, 1e-9);
+    near(res.worst.uebergabe.meta.peakKW, basisP + 330, 1e-9);
+    assert.ok(res.best.hinweise.some(h => /Bezugsjahr wandert mit/.test(h)));
+    assert.ok(!res.likely.hinweise.some(h => /Bezugsjahr wandert mit/.test(h)));
+    // Vergleichstabelle: alle Szenarien mit beiden Verbrauchern im Bezugsjahr
+    res.likely.szenarien.forEach(s => assert.strictEqual(Math.round(s.bezug.peakKW - basisP), { likely: 300, worst: 330, best: 270 }[s.szenario], s.szenario));
+});
