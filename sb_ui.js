@@ -1057,3 +1057,80 @@
 
     UI.teile.push({ render: render, onTab: onTab });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Übergabe an den PV-Campus und PV-Überlagerung (#61)                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+    var TYP_ICON = function (t) { var T = root.SBVerbraucher.TYPEN[t]; return T ? T.icon : ''; };
+
+    function datum(iso) { try { return new Date(iso).toLocaleString('de-DE'); } catch (e) { return iso || ''; } }
+
+    function uebergabe(state, r) {
+        var box = el('sb-uebergabe');
+        if (!box) return;
+        if (!r || !r.ok || !r.uebergabe) { box.innerHTML = ''; return; }
+        var u = r.uebergabe, m = u.meta, im = SB.context.pvcSB, letzte = state.uebergabe;
+        var html = '<div class="pvc-kpis">' +
+            UI.kpi('Bezugsjahr', String(m.bezugsjahr), '', 'einstellbar in Tab 2 · Szenario ' + esc(m.szenarioLabel)) +
+            UI.kpi('Jahresenergie', fmt(m.energieKWh / 1000, 0), 'MWh/a', 'heute ' + fmt(r.basis.stat.energieKWh / 1000, 0) + ' MWh/a') +
+            UI.kpi('Höchstleistung', fmt(m.peakKW, 0), 'kW', esc(root.PVCLastgang.formatSlot(u.jahr, m.peakIndex))) +
+            UI.kpi('Neue Verbraucher', String(m.verbraucher.length), '', m.verbraucher.map(function (x) { return TYP_ICON(x.typ) + ' ' + esc(x.name); }).join(', ') || 'keine') +
+            '</div>';
+        html += '<p class="pvc-muted">Übergeben wird der Lastgang ohne PV: Basislast (' + esc(m.basisLabel) + ', Zeitbasis ' + u.jahr + ') plus alle im Bezugsjahr aktiven Verbraucher, ¼ h in kW. ' +
+            'Im PV-Campus steht er dann unter Tab 1 „Rechnen mit → künftigem Lastgang“ zur Wahl – zusätzlich zum gemessenen Lastgang, der unverändert bleibt.</p>';
+        if (m.pvAbhaengig) html += UI.hinweis('PV-geführtes Laden hängt von den PV-Teilanlagen des PV-Campus ab. Ändern sich diese, markiert der PV-Campus den übergebenen Lastgang als veraltet.', 'info');
+        // Stand im PV-Campus
+        if (im && im.meta) {
+            var gleich = im.meta.signatur === m.signatur;
+            html += UI.hinweis((gleich ? '✓ Im PV-Campus liegt der aktuelle Stand' : '⚠ Im PV-Campus liegt ein <b>älterer Stand</b>') + ': Bezugsjahr ' + esc(im.meta.bezugsjahr) + ', Szenario ' + esc(im.meta.szenarioLabel || im.meta.szenario) +
+                ', ' + fmt(im.meta.energieKWh / 1000, 0) + ' MWh/a, ' + fmt(im.meta.peakKW, 0) + ' kW, übergeben am ' + esc(datum(im.meta.uebergebenAm)) + '.' +
+                (gleich ? '' : ' Die Eingaben haben sich seitdem geändert – bitte erneut übergeben.'), gleich ? 'info' : '');
+        } else if (letzte) {
+            html += UI.hinweis('Zuletzt übergeben am ' + esc(datum(letzte.uebergebenAm)) + ', im PV-Campus dieses Browsers aber nicht (mehr) vorhanden.');
+        } else {
+            html += '<p class="pvc-muted">Noch nicht übergeben.</p>';
+        }
+        html += '<div class="sb-knoepfe pvc-no-report"><button type="button" class="btn-primary" data-action="sb-uebergeben">➜ An PV-Campus übergeben</button>' +
+            '<button type="button" class="btn-secondary" data-action="sb-csv">⬇️ Lastgang als CSV</button>' +
+            '<a class="btn-secondary" href="pv-campus.html">☀️ PV-Campus öffnen</a></div>';
+        if (box._html !== html) { box.innerHTML = html; box._html = html; }
+    }
+
+    function pv(state, r) {
+        var box = el('sb-pv');
+        if (!box) return;
+        if (!r || !r.ok) { box.innerHTML = ''; return; }
+        if (!r.pv || !r.pv.ok) { box.innerHTML = '<p class="pvc-muted">' + esc(r.pv ? r.pv.grund : '') + ' PV-geführtes Laden rechnet dann wie Lastmanagement.</p>'; return; }
+        if (!P.getValue(state, 'sb_pv_ueberlagern') || !r.pvBilanz) {
+            box.innerHTML = '<p class="pvc-muted">' + fmt(r.pv.anzahl) + ' PV-Teilanlage(n) mit ' + fmt(r.pv.kWp, 0) + ' kWp im PV-Campus – Überlagerung ausgeschaltet.</p>';
+            return;
+        }
+        var a = r.pvBilanz.basis, b = r.pvBilanz.bezug, j = r.ausbau.bezug.jahr;
+        var zeile = function (label, x, y, unit, d) { return '<tr><td>' + label + '</td><td class="num">' + fmt(x, d || 0) + ' ' + unit + '</td><td class="num">' + fmt(y, d || 0) + ' ' + unit + '</td></tr>'; };
+        box.innerHTML = '<p>' + fmt(r.pv.anzahl) + ' PV-Teilanlage(n) mit zusammen <b>' + fmt(r.pv.kWp, 0) + ' kWp</b> aus dem PV-Campus, ' + fmt(r.pv.ertragKWh / 1000, 0) + ' MWh/a im ersten Betriebsjahr. ' +
+            '<span class="pvc-muted">' + esc(r.pv.quelle) + '</span></p>' +
+            '<div class="pvc-table-scroll"><table class="comparison-table pvc-netz-table sb-tabelle"><thead><tr><th></th><th class="num">heute (Basislast)</th><th class="num">Bezugsjahr ' + j + '</th></tr></thead><tbody>' +
+            zeile('Verbrauch', a.lastKWh / 1000, b.lastKWh / 1000, 'MWh/a') +
+            zeile('PV-Eigenverbrauch', a.eigenverbrauchKWh / 1000, b.eigenverbrauchKWh / 1000, 'MWh/a') +
+            zeile('PV-Überschuss (Einspeisung)', a.ueberschussKWh / 1000, b.ueberschussKWh / 1000, 'MWh/a') +
+            zeile('Netzbezug', a.netzbezugKWh / 1000, b.netzbezugKWh / 1000, 'MWh/a') +
+            zeile('Eigenverbrauchsquote', a.evQuote * 100, b.evQuote * 100, '%', 1) +
+            zeile('Autarkiegrad', a.autarkie * 100, b.autarkie * 100, '%', 1) +
+            zeile('Höchstleistung Netzbezug', a.netzPeakKW, b.netzPeakKW, 'kW') +
+            '</tbody></table></div>' +
+            '<p class="pvc-muted">Ohne Speicher, PV im ersten Betriebsjahr. Neue Verbraucher heben den Eigenverbrauch, wenn sie tagsüber laufen; die Höchstleistung sinkt durch PV kaum, weil sie meist an trüben Wintertagen auftritt. ' +
+            'Ampel und Netzentgelte in Tab 4 rechnen ohne PV (sichere Seite); die vollständige Wirtschaftlichkeit rechnet der PV-Campus mit dem übergebenen Lastgang.</p>';
+    }
+
+    function render(state, r) { uebergabe(state, r); pv(state, r); }
+    function onClick(action) {
+        if (action === 'sb-uebergeben') SB.uebergeben();
+        else if (action === 'sb-csv') SB.exportLastgangCSV();
+    }
+    UI.teile.push({ render: render, onClick: onClick });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

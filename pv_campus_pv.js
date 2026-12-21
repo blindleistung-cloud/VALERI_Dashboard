@@ -712,5 +712,22 @@
     A.anlagenErtrag = anlagenErtrag;
     A.erzeugung = erzeugung;
     A.quelltext = quelltext;
+
+    /**
+     * Fingerabdruck der ertragswirksamen PV-Konfiguration (aktive Teilanlagen, Standortfaktor).
+     * Dient der Übergabe aus „Zukünftiger Strombedarf“ (#61): Hängt ein übergebener Lastgang
+     * vom PV-Profil ab (PV-geführtes Laden), gilt er als veraltet, sobald sich dieser Wert ändert.
+     */
+    var ERTRAGSFELDER = ['typ', 'kWp', 'neigung', 'azimut', 'dcac', 'verluste', 'verschattung'];
+    A.fingerabdruck = function (anlagen, standortfaktor) {
+        var teile = (anlagen || []).filter(function (a) { return a && a.aktiv; }).map(function (a) {
+            return ERTRAGSFELDER.map(function (k) { return a[k] === undefined ? '' : String(a[k]); }).join(',');
+        });
+        teile.sort();
+        var txt = teile.join(';') + '|' + (standortfaktor === undefined ? 1 : standortfaktor);
+        var h = 5381;
+        for (var i = 0; i < txt.length; i++) h = ((h << 5) + h + txt.charCodeAt(i)) >>> 0;
+        return 'pv-' + h.toString(36) + '-' + teile.length;
+    };
     A._leereCaches = function () { profilCache = {}; };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

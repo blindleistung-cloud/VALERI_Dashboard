@@ -151,6 +151,16 @@
         }
     ]);
 
+    /* ---------- Übergabe und PV-Überlagerung (#61) ---------- */
+    P.registerGroups({ 'sb.uebergabe': { label: 'Übergabe an den PV-Campus', tab: 'tab-uebergabe' } });
+    registriere([
+        {
+            id: 'sb_pv_ueberlagern', group: 'sb.uebergabe', label: 'PV-Anlagen des PV-Campus überlagern', type: 'bool', category: 'stellschraube', default: true, wide: true,
+            source: 'Teilanlagen aus dem PV-Campus (nur gelesen), PV-Profile Hannover', asOf: STAND,
+            help: 'Zeigt Eigenverbrauch, Überschuss und Netzbezug mit den PV-Teilanlagen des PV-Campus und den neuen Verbrauchern. Übergeben wird immer der Lastgang ohne PV – die PV rechnet der PV-Campus selbst.'
+        }
+    ]);
+
     /** Alle Parameter-IDs der Seite: geteilte PV-Campus-Parameter und eigene. */
     function alleIds() { return PVC_IDS.concat(SB_PARAMS).filter(function (id) { return !!P.BY_ID[id]; }); }
 

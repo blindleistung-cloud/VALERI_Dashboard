@@ -577,13 +577,37 @@
         });
     }
 
+    /** Künftiger Lastgang aus „Zukünftiger Strombedarf“ (#61): Herkunft, Stand, Status. */
+    function sbHTML(state, results) {
+        var m = state.lastgangSB;
+        if (!m) return '';
+        var aktiv = results.lastprofil && results.lastprofil.herkunft === 'sb';
+        var da = !!root.PVC.context.lastgangSB;
+        var st = aktiv ? results.lastprofilStat : null;
+        var vb = (m.verbraucher || []).map(function (x) { return esc(x.name) + ' (ab ' + x.startjahr + ')'; }).join(', ');
+        var html = '<div class="pvc-note' + (aktiv ? '' : ' muted') + '"><b>Künftiger Lastgang aus „Zukünftiger Strombedarf“</b> – Bezugsjahr ' + esc(m.bezugsjahr) + ', Szenario ' + esc(m.szenarioLabel || m.szenario) +
+            ', übergeben am ' + esc(new Date(m.uebergebenAm).toLocaleString('de-DE')) + '. ' +
+            fmt(st ? st.energieKWh : m.energieKWh) + ' kWh/a, Höchstleistung ' + fmt(st ? st.peakKW : m.peakKW, 1) + ' kW' + (aktiv && results.lastprofil.skaliert ? ' (skaliert)' : '') + '. ' +
+            'Basis: ' + esc(m.basisLabel || '–') + (vb ? '; neue Verbraucher: ' + vb : '; keine neuen Verbraucher') + '. ' +
+            (aktiv ? '<b>Es wird mit diesem Lastgang gerechnet.</b>' : 'Zum Rechnen oben unter „Rechnen mit“ auswählen.') + '</div>';
+        if (!da) html += '<div class="pvc-note danger">Die Werte des künftigen Lastgangs sind in diesem Browser nicht gespeichert – bitte in „Zukünftiger Strombedarf“ erneut übergeben.</div>';
+        if (aktiv) (results.lastprofil.hinweise || []).forEach(function (h) { html += '<div class="pvc-note warn">' + esc(h) + '</div>'; });
+        html += '<div class="pvc-btn-row"><a class="btn-secondary" href="strombedarf.html">⚡ Zukünftiger Strombedarf öffnen</a>' +
+            '<button type="button" class="btn-secondary" onclick="PVC.deleteLastgangSB()">🗑 Künftigen Lastgang löschen</button></div>';
+        return html;
+    }
+
     function infoHTML(state, results) {
+        return sbHTML(state, results) + infoMessungHTML(state, results);
+    }
+
+    function infoMessungHTML(state, results) {
         var lg = state.lastgang;
         if (!lg) {
             return '<div class="pvc-note">Noch kein Lastgang importiert. Erwartet wird ein Jahr mit 35.040 Viertelstundenwerten (Zeitstempel + kW oder kWh je ¼ h); ' +
                 'Trennzeichen, Dezimalkomma, Zeitumstellung, Lücken und Duplikate werden automatisch erkannt.</div>';
         }
-        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang';
+        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang' && results.lastprofil.herkunft !== 'sb';
         var st = aktiv ? results.lastprofilStat : null;
         var i = lg.info || {};
         var html = '<div class="pvc-kpis">' +
@@ -668,7 +692,7 @@
         var info = U.el('pvc-lg-info');
         if (info) info.innerHTML = infoHTML(state, results);
         var detail = U.el('pvc-lg-detail');
-        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang';
+        var aktiv = results.lastprofil && results.lastprofil.quelle === 'lastgang' && results.lastprofil.herkunft !== 'sb';
         var vorhanden = !!(state.lastgang && root.PVC.context.lastgang);
         if (detail) detail.hidden = !state.lastgang;
         if (!vorhanden) return;

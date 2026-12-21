@@ -207,23 +207,24 @@
             default: function (s) { return s && s.lastgang ? 'lastgang' : 'synthetisch'; },
             options: [
                 { value: 'lastgang', label: 'gemessenem Lastgang (¼ h)' },
+                { value: 'sb', label: 'künftigem Lastgang (Zukünftiger Strombedarf, ¼ h)' },
                 { value: 'synthetisch', label: 'synthetischem Lastprofil (1 h)' }
             ],
-            relevant: function (s) { return !!(s && s.lastgang); },
+            relevant: function (s) { return !!(s && (s.lastgang || s.lastgangSB)); },
             source: 'Wahl der Datengrundlage', asOf: HEUTE_DATEN,
-            help: 'Mit dem gemessenen Lastgang werden Eigenverbrauch, Netzspitze und Peak Shaving belastbar bestimmt.'
+            help: 'Mit dem gemessenen Lastgang werden Eigenverbrauch, Netzspitze und Peak Shaving belastbar bestimmt. Der künftige Lastgang kommt aus der Seite „Zukünftiger Strombedarf“ (Basislast plus neue Verbraucher im dort gewählten Bezugsjahr und Szenario).'
         },
         {
             id: 'lg_lastgang_faktor', group: 'lg.lastgang', label: 'Skalierung Lastgang', unit: '%', type: 'number',
             step: 1, min: 0, max: 500, category: 'stellschraube', default: 100,
-            relevant: function (s) { return !!(s && s.lastgang); },
+            relevant: function (s) { return !!(s && (s.lastgang || s.lastgangSB)); },
             source: 'Szenario künftiger Verbrauch (z. B. Wärmepumpen, E-Mobilität)', asOf: HEUTE_DATEN,
             help: 'Multipliziert jeden Viertelstundenwert. 110 % bilden z. B. einen pauschalen Mehrverbrauch von 10 % ab.'
         },
         {
             id: 'lg_lastgang_zusatz', group: 'lg.lastgang', label: 'Zusätzliche Dauerlast', unit: 'kW', type: 'number',
             step: 1, min: -100000, max: 100000, category: 'stellschraube', default: 0,
-            relevant: function (s) { return !!(s && s.lastgang); },
+            relevant: function (s) { return !!(s && (s.lastgang || s.lastgangSB)); },
             source: 'Szenario künftiger Verbrauch', asOf: HEUTE_DATEN,
             help: 'Konstante Zusatzlast in jeder Viertelstunde (z. B. neue Server, Grundlast einer Wärmepumpe). Negative Werte senken die Last.'
         },

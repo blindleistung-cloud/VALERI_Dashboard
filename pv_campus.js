@@ -40,6 +40,7 @@
             sources: {},         // parameterId → { source, asOf } eigene Quellenangaben (z. B. VNB-Preisblatt)
             anlagen: beispielAnlagen(), // Teilanlagen (#11)
             lastgang: null,      // Metadaten des importierten Lastgangs, Werte in IndexedDB (#6)
+            lastgangSB: null,    // Metadaten des künftigen Lastgangs aus „Zukünftiger Strombedarf“, Werte in IndexedDB (#61)
             szenarien: { worst: {}, best: {} },  // Abweichungen je Szenario (#19)
             kostenSpeicher: {},  // Kostenaufstellung Speicher (#33): posId → { menge, preis } (nur Abweichungen)
             ui: { activeTab: TABS[0], modus: 'einfach' }   // modus: Sichtbarkeit der Eingaben (#32), kein Einfluss auf das Ergebnis
@@ -62,6 +63,7 @@
         out.anlagen = Array.isArray(s.anlagen) ? s.anlagen.filter(isPlainObject) : [];
         if (root.PVCPV) out.anlagen = out.anlagen.map(root.PVCPV.normalizeAnlage);
         out.lastgang = isPlainObject(s.lastgang) ? s.lastgang : null;
+        out.lastgangSB = isPlainObject(s.lastgangSB) ? s.lastgangSB : null;
         out.kostenSpeicher = root.PVCKosten ? root.PVCKosten.normalizeOverrides(s.kostenSpeicher, 'speicher') : (isPlainObject(s.kostenSpeicher) ? s.kostenSpeicher : {});
         out.szenarien = isPlainObject(s.szenarien) ? s.szenarien : d.szenarien;
         if (!isPlainObject(out.szenarien.worst)) out.szenarien.worst = {};
@@ -577,7 +579,7 @@
     var PVC = root.PVC;
     if (!PVC) return;
     var L = root.PVCLastgang;
-    var DB_NAME = 'valeri_pvc', STORE = 'zeitreihen', KEY = 'lastgang';
+    var DB_NAME = 'valeri_pvc', STORE = 'zeitreihen', KEY = 'lastgang', KEY_SB = 'lastgang_sb';
 
     /* ---------- IndexedDB ---------- */
     function openDB() {
@@ -652,6 +654,44 @@
             PVC.context.lastgang = null;
             PVC.showStatus('Der gespeicherte Lastgang „' + s.lastgang.name + '“ ist in diesem Browser nicht vorhanden (' + e.message + '). Bitte erneut importieren.', 'warn');
             return null;
+        });
+    }
+
+    /**
+     * Künftigen Lastgang aus „Zukünftiger Strombedarf“ (#61) laden: IndexedDB valeri_pvc, Schlüssel lastgang_sb,
+     * gleiches Format wie der Import (#6) plus Herkunft (meta). Die Herkunft wird in den Zustand übernommen,
+     * damit Auswahl, Report und Export sie kennen.
+     */
+    function ladenSB() {
+        return idb('readonly', function (st) { return st.get(KEY_SB); }).then(function (rec) {
+            var s = PVC.getState();
+            if (!rec || !rec.bytes) {
+                PVC.context.lastgangSB = null;
+                return null;
+            }
+            return entpacken(rec).then(function (werte) {
+                PVC.context.lastgangSB = { id: rec.id, jahr: rec.jahr, werte: werte, meta: rec.meta || {} };
+                if (!s.lastgangSB || s.lastgangSB.id !== rec.id) {
+                    s.lastgangSB = Object.assign({ id: rec.id, jahr: rec.jahr }, rec.meta || {});
+                    PVC.setState(s);
+                }
+                return PVC.context.lastgangSB;
+            });
+        }).catch(function () { PVC.context.lastgangSB = null; return null; });
+    }
+
+    function deleteLastgangSB() {
+        var s = PVC.getState();
+        if (!s.lastgangSB) return Promise.resolve();
+        if (typeof confirm === 'function' && !confirm('Künftigen Lastgang aus „Zukünftiger Strombedarf“ hier löschen? Auf der Seite „Zukünftiger Strombedarf“ bleibt er erhalten und kann erneut übergeben werden.')) return Promise.resolve();
+        return idb('readwrite', function (st) { return st.delete(KEY_SB); }).catch(function () {}).then(function () {
+            s.lastgangSB = null;
+            if (s.values.lg_lastquelle === 'sb') delete s.values.lg_lastquelle;
+            PVC.context.lastgangSB = null;
+            PVC.context.cache = {};
+            PVC.setState(s);
+            PVC.renderAll();
+            PVC.showStatus('Künftiger Lastgang gelöscht.', 'info');
         });
     }
 
@@ -738,13 +778,15 @@
     var baseBuildExport = PVC.buildExport;
     var exportJSONBase = PVC.exportJSON;
     PVC.exportJSON = function () {
-        var lg = PVC.context.lastgang;
-        if (!lg || !PVC.getState().lastgang) return exportJSONBase();
-        packen(lg.werte).then(function (pack) {
+        var lg = PVC.getState().lastgang ? PVC.context.lastgang : null;
+        var sb = PVC.getState().lastgangSB ? PVC.context.lastgangSB : null;
+        if (!lg && !sb) return exportJSONBase();
+        Promise.all([lg ? packen(lg.werte) : null, sb ? packen(sb.werte) : null]).then(function (p) {
             var data = baseBuildExport(PVC.getState());
-            data.lastgangDaten = { id: lg.id, jahr: lg.jahr, format: pack.format, base64: toBase64(pack.bytes) };
+            if (lg) data.lastgangDaten = { id: lg.id, jahr: lg.jahr, format: p[0].format, base64: toBase64(p[0].bytes) };
+            if (sb) data.lastgangSBDaten = { id: sb.id, jahr: sb.jahr, meta: sb.meta, format: p[1].format, base64: toBase64(p[1].bytes) };
             PVC.downloadText('valeri_pv_campus_' + data.exportedAt.slice(0, 10) + '.json', JSON.stringify(data, null, 2), 'application/json');
-            PVC.showStatus('Eingaben inkl. Lastgang exportiert.', 'info');
+            PVC.showStatus('Eingaben inkl. ' + (lg && sb ? 'gemessenem und künftigem Lastgang' : lg ? 'Lastgang' : 'künftigem Lastgang') + ' exportiert.', 'info');
         });
     };
 
@@ -766,6 +808,16 @@
             } else {
                 PVC.context.lastgang = null;
             }
+            var dsb = raw.lastgangSBDaten;
+            if (dsb && next.lastgangSB && dsb.id === next.lastgangSB.id) {
+                var packSB = { format: dsb.format, bytes: fromBase64(dsb.base64) };
+                schritt = schritt.then(function () { return entpacken(packSB); }).then(function (werte) {
+                    PVC.context.lastgangSB = { id: dsb.id, jahr: dsb.jahr, werte: werte, meta: dsb.meta || {} };
+                    return idb('readwrite', function (st) { return st.put({ id: dsb.id, jahr: dsb.jahr, meta: dsb.meta || {}, format: packSB.format, bytes: packSB.bytes }, KEY_SB); }).catch(function () {});
+                });
+            } else {
+                PVC.context.lastgangSB = null;
+            }
             return schritt.then(function () {
                 PVC.context.cache = {};
                 PVC.setState(next);
@@ -782,11 +834,16 @@
 
     var resetAllBase = PVC.resetAll;
     PVC.resetAll = function () {
-        var had = PVC.getState().lastgang;
+        var had = PVC.getState().lastgang, hadSB = PVC.getState().lastgangSB;
         resetAllBase();
         if (had && !PVC.getState().lastgang) {
             PVC.context.lastgang = null; PVC.context.cache = {};
             idb('readwrite', function (st) { return st.delete(KEY); }).catch(function () {});
+            PVC.recalculate();
+        }
+        if (hadSB && !PVC.getState().lastgangSB) {
+            PVC.context.lastgangSB = null; PVC.context.cache = {};
+            idb('readwrite', function (st) { return st.delete(KEY_SB); }).catch(function () {});
             PVC.recalculate();
         }
     };
@@ -822,11 +879,16 @@
     PVC.deleteLastgang = deleteLastgang;
     PVC.applyLastgangKennzahlen = applyLastgangKennzahlen;
     PVC.ladenLastgang = laden;
+    PVC.ladenLastgangSB = ladenSB;
+    PVC.deleteLastgangSB = deleteLastgangSB;
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('DOMContentLoaded', function () {
             if (!document.getElementById('pvc-form')) return;
             if (PVC.getState().lastgang) laden().then(function (lg) { if (lg) { PVC.context.cache = {}; PVC.recalculate(); } });
+            ladenSB().then(function (sb) {
+                if (sb || PVC.getState().lastgangSB) { PVC.context.cache = {}; PVC.renderAll(); PVC.recalculate(); }
+            });
         });
     }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

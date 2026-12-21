@@ -466,6 +466,46 @@
         }).catch(function () { return null; });
     }
 
+    /* ---------- Übergabe an den PV-Campus (#61) ---------- */
+
+    /** Was liegt im PV-Campus unter lastgang_sb? (nur Herkunft, ohne Werte) */
+    function ladeUebergabeStatus() {
+        return idb('valeri_pvc', 'readonly', function (st) { return st.get('lastgang_sb'); }).then(function (rec) {
+            context.pvcSB = rec ? { id: rec.id, jahr: rec.jahr, meta: rec.meta || {} } : null;
+            return context.pvcSB;
+        }).catch(function () { context.pvcSB = null; return null; });
+    }
+
+    /** Lastgang des Bezugsjahres (aktuelles Szenario, ohne PV) in die IndexedDB des PV-Campus schreiben. */
+    function uebergeben() {
+        var r = results;
+        if (!r || !r.ok || !r.uebergabe || !r.uebergabe.werte) { showStatus('Keine Rechenergebnisse – Übergabe nicht möglich.', 'error'); return Promise.resolve(null); }
+        var u = r.uebergabe, id = 'sb-' + Date.now().toString(36);
+        var meta = Object.assign({}, u.meta, { uebergebenAm: new Date().toISOString() });
+        return packen(u.werte).then(function (pack) {
+            return idb('valeri_pvc', 'readwrite', function (st) { return st.put({ id: id, jahr: u.jahr, meta: meta, format: pack.format, bytes: pack.bytes }, 'lastgang_sb'); });
+        }).then(function () {
+            state.uebergabe = Object.assign({ id: id }, meta);
+            save();
+            context.pvcSB = { id: id, jahr: u.jahr, meta: meta };
+            listeners.forEach(function (fn) { fn(state, results); });
+            showStatus('An den PV-Campus übergeben: Bezugsjahr ' + meta.bezugsjahr + ', Szenario ' + meta.szenarioLabel + ', ' + Math.round(meta.energieKWh / 1000).toLocaleString('de-DE') + ' MWh/a, Höchstleistung ' +
+                Math.round(meta.peakKW).toLocaleString('de-DE') + ' kW. Im PV-Campus unter Tab 1 „Rechnen mit“ auswählen.', 'info');
+            return state.uebergabe;
+        }).catch(function (e) {
+            showStatus('Übergabe fehlgeschlagen: ' + e.message, 'error');
+            return null;
+        });
+    }
+
+    function exportLastgangCSV() {
+        var r = results;
+        if (!r || !r.ok || !r.uebergabe) return;
+        var u = r.uebergabe;
+        downloadText('strombedarf_lastgang_' + u.meta.bezugsjahr + '_' + r.szenario + '.csv', root.SBMath.lastgangCSV(u.jahr, u.werte, u.meta), 'text/csv;charset=utf-8');
+        showStatus('Lastgang ' + u.meta.bezugsjahr + ' als CSV exportiert (¼ h, kW, MEZ).', 'info');
+    }
+
     function dateiLesen(file) {
         return file.arrayBuffer().then(function (buf) {
             var bytes = new Uint8Array(buf);
@@ -564,8 +604,13 @@
             b.addEventListener('click', function () { openTab(b.getAttribute('data-tab')); });
         });
         if (root.SBUI && root.SBUI.init) root.SBUI.init();
+        // PV-Teilanlagen oder Lastgang im PV-Campus (anderer Tab) geändert → neu lesen
+        if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', function (e) {
+            if (e.key !== PVC_STORAGE_KEY) return;
+            Promise.all([ladePVC(), ladeUebergabeStatus()]).then(function () { context.cache = {}; recalculate(); });
+        });
         root.PVCData.loadAll(DATENSAETZE).then(function (r) {
-            return Promise.all([ladePVProfile(), zeitreihenLaden(), ladePVC()]).then(function () { return r; });
+            return Promise.all([ladePVProfile(), zeitreihenLaden(), ladePVC(), ladeUebergabeStatus()]).then(function () { return r; });
         }).then(function (r) {
             renderAll();
             openTab(state.ui.activeTab);
@@ -628,6 +673,9 @@
         zeitreiheEinlesen: zeitreiheEinlesen,
         importBasis: importBasis,
         importProfil: importProfil,
+        uebergeben: uebergeben,
+        exportLastgangCSV: exportLastgangCSV,
+        ladeUebergabeStatus: ladeUebergabeStatus,
         deleteProfil: deleteProfil,
         deleteBasis: deleteBasis,
         exportJSON: exportJSON,
