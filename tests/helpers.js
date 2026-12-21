@@ -79,4 +79,14 @@ function prng(seed) {
     };
 }
 
-module.exports = { ROOT, PVC_FILES, loadPVC, loadScripts, readJSON, near, nearRel, prng, assert };
+/** Dateien der Seite „Zukünftiger Strombedarf“ in Seitenreihenfolge (ohne UI), inkl. Daten-Spiegel. */
+const SB_FILES = ['valeri_core.js', 'pv_campus_data.js', 'data/netzentgelte/2026.js', 'data/netzentgelte/2027.js', 'data/pv/flaechen.js',
+    'pv_campus_params.js', 'pv_campus_netz.js', 'pv_campus_pv.js', 'pv_campus_math.js', 'pv_campus_lastgang.js',
+    'sb_params.js', 'sb_verbraucher.js', 'sb_math.js', 'strombedarf.js'];
+
+/** Lädt die Seite „Zukünftiger Strombedarf“ (Rechenteil) in eine VM. */
+function loadSB(extraGlobals, extraFiles) {
+    return loadScripts(SB_FILES.concat(extraFiles || []), extraGlobals);
+}
+
+module.exports = { ROOT, PVC_FILES, SB_FILES, loadPVC, loadSB, loadScripts, readJSON, near, nearRel, prng, assert };

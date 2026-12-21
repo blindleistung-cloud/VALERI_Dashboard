@@ -1,0 +1,523 @@
+/*
+ * sb_ui.js – Darstellung der Seite „Zukünftiger Strombedarf“ (#36)
+ *
+ * Eingabefelder aus dem Parameter-Modell, Verbraucherliste, Kennzahlen,
+ * Tabellen, Diagramme (Chart.js), Narrative und Report.
+ */
+(function (root) {
+    'use strict';
+
+    var P = root.PVCParams;
+    var SB = root.SB;
+    if (!SB || typeof document === 'undefined') return;
+
+    var UI = root.SBUI = { teile: [] };
+
+    function el(id) { return document.getElementById(id); }
+    function esc(s) {
+        return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function fmt(x, d) {
+        if (typeof x !== 'number' || !isFinite(x)) return '–';
+        return x.toLocaleString('de-DE', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+    }
+    function kW(x) { return fmt(x, x < 100 ? 1 : 0) + ' kW'; }
+    function kWh(x) { return Math.abs(x) >= 1e6 ? fmt(x / 1e6, 2) + ' GWh' : Math.abs(x) >= 1e4 ? fmt(x / 1e3, 0) + ' MWh' : fmt(x, 0) + ' kWh'; }
+    function eur(x) { return fmt(x, 0) + ' €'; }
+    UI.el = el; UI.esc = esc; UI.fmt = fmt; UI.kW = kW; UI.kWh = kWh; UI.eur = eur;
+
+    /* ------------------------------------------------------------------ */
+    /* Parameterfelder                                                      */
+    /* ------------------------------------------------------------------ */
+
+    var zaehler = 0;
+    function fieldHTML(state, p) {
+        var catId = P.categoryOf(state, p.id);
+        var cat = P.CATEGORIES[catId];
+        var uid = 'sb-f-' + p.id + '-' + (++zaehler);
+        var v = P.getValue(state, p.id);
+        if (v === null || v === undefined) v = '';
+        var locked = (P.isLocked(p.id) && !P.hasOverride(state, p.id)) || P.isReadonly(state, p.id);
+        var input;
+        if (p.type === 'select') {
+            var options = P.resolve(p.options, state) || [];
+            input = '<select id="' + uid + '" data-pid="' + p.id + '"' + (locked ? ' disabled' : '') + '>' + options.map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(v) ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+            }).join('') + '</select>';
+        } else if (p.type === 'fixed') {
+            input = '<div class="pvc-fixed" id="' + uid + '">' + esc(P.displayValue(state, p.id)) + '</div>';
+        } else if (p.type === 'bool') {
+            input = '<label class="pvc-check"><input type="checkbox" id="' + uid + '" data-pid="' + p.id + '"' + (v ? ' checked' : '') + (locked ? ' disabled' : '') + '> ' + esc(p.checkLabel || 'ja') + '</label>';
+        } else {
+            var attrs = p.type === 'number'
+                ? ' type="number" inputmode="decimal"' + (p.step !== undefined ? ' step="' + p.step + '"' : ' step="any"') +
+                  (p.min !== undefined ? ' min="' + p.min + '"' : '') + (p.max !== undefined ? ' max="' + p.max + '"' : '')
+                : ' type="' + (p.inputType || 'text') + '"' + (p.placeholder ? ' placeholder="' + esc(p.placeholder) + '"' : '');
+            input = '<input id="' + uid + '" data-pid="' + p.id + '"' + attrs + ' value="' + esc(v) + '"' + (locked ? ' disabled' : '') + '>';
+        }
+        var actions = '';
+        if (P.isLocked(p.id) && p.type !== 'fixed') actions += '<button type="button" class="pvc-icon-btn pvc-lock" data-action="override" data-pid="' + p.id + '" title="Vorgabewert überschreiben">🔒</button>';
+        actions += '<button type="button" class="pvc-icon-btn pvc-reset" data-action="reset" data-pid="' + p.id + '" title="Vorgabewert wiederherstellen">↺</button>';
+        actions += '<button type="button" class="pvc-icon-btn pvc-info-btn" data-action="info" data-pid="' + p.id + '" title="Hilfe, Quelle und Stand">ⓘ</button>';
+        return '<div class="pvc-field cat-' + catId + (p.wide ? ' pvc-wide' : '') + '" data-field="' + p.id + '" style="--cat-color:' + cat.color + '"' + (P.isRelevant(state, p.id) ? '' : ' hidden') + '>' +
+            '<label for="' + uid + '"><span class="pvc-cat-dot" title="' + esc(P.categoryLabel(state, p.id)) + '"></span>' + esc(p.label) +
+            (p.unit ? ' <span class="pvc-unit">[' + esc(p.unit) + ']</span>' : '') + '</label>' +
+            '<div class="pvc-input-row">' + input + '<span class="pvc-actions-inline">' + actions + '</span></div>' +
+            '<div class="pvc-meta"></div><div class="pvc-details" hidden></div></div>';
+    }
+
+    function detailsHTML(state, p) {
+        var cat = P.CATEGORIES[P.categoryOf(state, p.id)];
+        var src = P.getSource(state, p.id);
+        var readonly = P.isReadonly(state, p.id);
+        var editable = (!P.isLocked(p.id) || P.hasOverride(state, p.id)) && !readonly;
+        var html = '<p><b>' + esc(P.categoryLabel(state, p.id)) + ':</b> ' + esc(cat.beschreibung) + '</p>';
+        if (p.help) html += '<p>' + esc(p.help) + '</p>';
+        if (editable && p.type !== 'fixed') {
+            html += '<div class="pvc-source-edit">' +
+                '<label>Quelle <input type="text" data-src-pid="' + p.id + '" data-src-field="source" value="' + esc(src.eigen ? src.source : '') + '" placeholder="' + esc(P.resolve(p.source, state) || '') + '"></label>' +
+                '<label>Stand <input type="date" data-src-pid="' + p.id + '" data-src-field="asOf" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(src.asOf) && src.eigen ? src.asOf : '') + '"></label></div>';
+        } else if (readonly) {
+            html += '<p class="pvc-muted">' + esc(p.readonlyText || 'Regionaler Durchschnitt aus dem Netzentgelt-Katalog – zum Ändern „Eigene Werte vom VNB“ einschalten.') + '</p>';
+        } else if (P.isLocked(p.id)) {
+            html += '<p class="pvc-muted">Zum Ändern „🔒 Überschreiben“ wählen; der Wert wird dann im Report als überschrieben ausgewiesen.</p>';
+        }
+        return html;
+    }
+
+    function refreshField(state, id) {
+        var p = P.BY_ID[id];
+        if (!p) return;
+        var status = P.getStatus(state, id);
+        var src = P.getSource(state, id);
+        var readonly = P.isReadonly(state, id);
+        var locked = (P.isLocked(id) && !P.hasOverride(state, id)) || readonly;
+        var v = P.getValue(state, id);
+        if (v === null || v === undefined) v = '';
+        var catId = P.categoryOf(state, id);
+        var err = p.type === 'number' && v !== '' ? P.validate(p, typeof v === 'number' ? v : P.parseValue(p, v)) : null;
+        document.querySelectorAll('.pvc-field[data-field="' + id + '"]').forEach(function (f) {
+            f.classList.toggle('is-overridden', status === 'ueberschrieben');
+            f.classList.toggle('is-modified', status === 'geaendert');
+            f.classList.toggle('is-locked', locked);
+            f.classList.toggle('is-invalid', !!err);
+            f.classList.toggle('is-readonly', readonly);
+            P.CATEGORY_ORDER.forEach(function (c) { f.classList.toggle('cat-' + c, c === catId); });
+            f.style.setProperty('--cat-color', P.CATEGORIES[catId].color);
+            f.hidden = !P.isRelevant(state, id);
+            var inp = f.querySelector('[data-pid]');
+            if (inp) {
+                inp.disabled = locked;
+                if (inp.tagName === 'SELECT') {
+                    var opts = P.resolve(p.options, state) || [];
+                    var html = opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(v) ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('');
+                    if (inp.innerHTML !== html) inp.innerHTML = html;
+                }
+                if (document.activeElement !== inp) {
+                    if (inp.type === 'checkbox') inp.checked = !!v;
+                    else if (String(inp.value) !== String(v)) inp.value = v;
+                }
+                inp.title = err || '';
+            }
+            var fixed = f.querySelector('.pvc-fixed');
+            if (fixed) fixed.textContent = P.displayValue(state, id);
+            var meta = f.querySelector('.pvc-meta');
+            if (meta) {
+                var parts = [];
+                var abg = p.abgeleitet && !err ? P.resolve(p.abgeleitet, state) : '';
+                if (abg) parts.push('<b class="pvc-abgeleitet">' + esc(abg) + '</b>');
+                if (p.type === 'number' && Math.abs(Number(v)) >= 10000) parts.push('<b>' + esc(P.displayValue(state, id)) + (p.unit ? ' ' + esc(p.unit) : '') + '</b>');
+                if (status === 'ueberschrieben') parts.push('<span class="pvc-badge warn">überschrieben</span>');
+                else if (status === 'geaendert') parts.push('<span class="pvc-badge">geändert</span>');
+                parts.push(esc(src.source) + (src.asOf ? ' · Stand ' + esc(P.formatDate(src.asOf)) : ''));
+                if (status !== 'vorgabe') parts.push('Vorgabe: ' + esc(P.formatDefault(state, id)) + (p.unit ? ' ' + esc(p.unit) : ''));
+                if (err) parts.push('<span class="pvc-err">' + esc(err) + '</span>');
+                meta.innerHTML = parts.join(' · ');
+            }
+            var details = f.querySelector('.pvc-details');
+            if (details && !details.hidden) details.innerHTML = detailsHTML(state, p);
+        });
+    }
+
+    function renderInputs(state) {
+        document.querySelectorAll('[data-param-ids]').forEach(function (box) {
+            var ids = box.getAttribute('data-param-ids').split(',').filter(function (id) { return !!P.BY_ID[id]; });
+            box.innerHTML = ids.map(function (id) { return fieldHTML(state, P.BY_ID[id]); }).join('');
+            box.hidden = !ids.length;
+            ids.forEach(function (id) { refreshField(state, id); });
+        });
+        UI.teile.forEach(function (t) { if (t.renderInputs) t.renderInputs(state); });
+        var sz = el('sb-szenario');
+        if (sz) sz.value = state.ui.szenario;
+    }
+    function refreshInputs(state) {
+        var seen = {};
+        document.querySelectorAll('.pvc-field[data-field]').forEach(function (f) {
+            var id = f.getAttribute('data-field');
+            if (!seen[id]) { seen[id] = true; refreshField(state, id); }
+        });
+        UI.teile.forEach(function (t) { if (t.refreshInputs) t.refreshInputs(state); });
+    }
+    UI.fieldHTML = fieldHTML;
+    UI.refreshField = refreshField;
+
+    /* ------------------------------------------------------------------ */
+    /* Ereignisse                                                          */
+    /* ------------------------------------------------------------------ */
+
+    function onInput(e) {
+        var t = e.target;
+        var pid = t.getAttribute && t.getAttribute('data-pid');
+        if (pid) {
+            if (t.tagName === 'INPUT' && t.type === 'text' && e.type === 'change') return;
+            var raw = t.type === 'checkbox' ? t.checked : t.value;
+            if (t.type === 'number' && raw === '') return;
+            SB.updateValue(pid, raw);
+            return;
+        }
+        var spid = t.getAttribute && t.getAttribute('data-src-pid');
+        if (spid && e.type === 'change') {
+            var box = t.closest('.pvc-source-edit');
+            SB.updateSource(spid, box.querySelector('[data-src-field="source"]').value.trim(), box.querySelector('[data-src-field="asOf"]').value);
+            return;
+        }
+        UI.teile.forEach(function (tl) { if (tl.onInput) tl.onInput(e); });
+    }
+
+    function onClick(e) {
+        var b = e.target.closest && e.target.closest('[data-action]');
+        if (!b) return;
+        var pid = b.getAttribute('data-pid');
+        var action = b.getAttribute('data-action');
+        var state = SB.getState();
+        if (action === 'override') {
+            if (P.hasOverride(state, pid)) { SB.resetParam(pid); return; }
+            SB.overrideParam(pid);
+        } else if (action === 'reset') {
+            SB.resetParam(pid);
+        } else if (action === 'info') {
+            var field = b.closest('.pvc-field');
+            var d = field.querySelector('.pvc-details');
+            d.hidden = !d.hidden;
+            if (!d.hidden) d.innerHTML = detailsHTML(state, P.BY_ID[pid]);
+        } else {
+            UI.teile.forEach(function (t) { if (t.onClick) t.onClick(action, b, e); });
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Kleine Bausteine                                                    */
+    /* ------------------------------------------------------------------ */
+
+    UI.kpi = function (label, value, unit, sub, cls) {
+        return '<div class="pvc-kpi' + (cls ? ' ' + cls : '') + '"><div class="k-label">' + esc(label) + '</div>' +
+            '<div class="k-value">' + value + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+            (sub ? '<div class="k-sub">' + sub + '</div>' : '') + '</div>';
+    };
+    UI.hinweis = function (text, art) { return '<div class="sb-hinweis' + (art ? ' ' + art : '') + '">' + text + '</div>'; };
+    UI.kachel = function (label, zahl, einheit, zusatz, cls) {
+        return '<div class="pvc-rs-kachel' + (cls ? ' ' + cls : '') + '"><span class="pvc-rs-label">' + esc(label) + '</span>' +
+            '<span class="pvc-rs-zahl">' + zahl + (einheit ? ' <small>' + esc(einheit) + '</small>' : '') + '</span>' +
+            (zusatz ? '<span class="pvc-rs-zusatz">' + zusatz + '</span>' : '') + '</div>';
+    };
+
+    /** Chart.js-Diagramm anlegen bzw. ersetzen. */
+    var charts = {};
+    UI.chart = function (id, config) {
+        var c = el(id);
+        if (!c || !root.Chart) return null;
+        if (charts[id]) charts[id].destroy();
+        var bericht = document.body.classList.contains('report-mode');
+        config.options = config.options || {};
+        config.options.animation = false;
+        config.options.responsive = true;
+        config.options.maintainAspectRatio = false;
+        var farbe = bericht ? '#000' : '#cbd5e1', gitter = bericht ? '#ddd' : 'rgba(255,255,255,0.08)';
+        config.options.plugins = config.options.plugins || {};
+        config.options.plugins.legend = Object.assign({ labels: { color: farbe, boxWidth: 12 } }, config.options.plugins.legend || {});
+        Object.keys(config.options.scales || {}).forEach(function (k) {
+            var s = config.options.scales[k];
+            s.ticks = Object.assign({ color: farbe }, s.ticks || {});
+            s.grid = Object.assign({ color: gitter }, s.grid || {});
+            if (s.title) s.title = Object.assign({ color: farbe }, s.title);
+        });
+        charts[id] = new root.Chart(c.getContext('2d'), config);
+        return charts[id];
+    };
+    UI.charts = charts;
+
+    /* ------------------------------------------------------------------ */
+    /* Cockpit und Gesamtdarstellung                                       */
+    /* ------------------------------------------------------------------ */
+
+    function renderCockpit(state, r) {
+        var st = el('sb-cockpit-status');
+        if (st) {
+            st.textContent = r && r.ok ? '✓ gerechnet (' + fmt(r.rechenzeitMs || 0) + ' ms)' : '⚠ ' + ((r && r.fehler) || 'nicht gerechnet');
+            st.className = 'pvc-rs-status';
+        }
+        var box = el('sb-cockpit');
+        if (box) box.classList.toggle('unvollstaendig', !(r && r.ok));
+        var w = el('sb-cockpit-werte');
+        if (w) w.innerHTML = UI.cockpitKacheln ? UI.cockpitKacheln(state, r) : '';
+        var h = el('sb-cockpit-hinweis');
+        if (h) h.innerHTML = r && r.hinweise && r.hinweise.length ? '<span class="pvc-muted">' + esc(r.hinweise[0]) + (r.hinweise.length > 1 ? ' (+' + (r.hinweise.length - 1) + ')' : '') + '</span>' : '';
+    }
+
+    function render(state, r) {
+        renderCockpit(state, r);
+        UI.teile.forEach(function (t) {
+            try { if (t.render) t.render(state, r); } catch (e) { if (root.console) console.error(e); }
+        });
+    }
+    render.renderInputs = renderInputs;
+    render.refreshInputs = refreshInputs;
+    render.onTab = function () { var s = SB.getState(); UI.teile.forEach(function (t) { if (t.onTab) t.onTab(s, SB.getResults()); }); };
+
+    UI.init = function () {
+        document.body.addEventListener('input', onInput);
+        document.body.addEventListener('change', onInput);
+        document.body.addEventListener('click', onClick);
+    };
+
+    SB.onUpdate(render);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 1: Basislastgang und Netzanschluss (#51)                           */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams;
+    if (!UI || !SB) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    /** Auswahl Einheit/Zeitstempel/Zeitangaben wie beim Lastgang-Import des PV-Campus. */
+    UI.importOptHTML = function (prefix) {
+        return '<label>Einheit <select id="' + prefix + '-unit"><option value="auto">automatisch</option><option value="kW">kW (Leistungsmittelwert)</option><option value="kWh">kWh je Intervall</option></select></label>' +
+            '<label>Zeitstempel kennzeichnet <select id="' + prefix + '-stamp"><option value="auto">automatisch</option><option value="start">Beginn des Intervalls</option><option value="end">Ende des Intervalls</option></select></label>' +
+            '<label>Zeitangaben <select id="' + prefix + '-zone"><option value="auto">automatisch</option><option value="lokal">Ortszeit mit Sommerzeit</option><option value="mez">MEZ ohne Umstellung</option><option value="utc">UTC</option></select></label>';
+    };
+    UI.importOpt = function (prefix) {
+        var g = function (k) { var x = el(prefix + '-' + k); return x ? x.value : 'auto'; };
+        return { unit: g('unit'), stamp: g('stamp'), zone: g('zone') };
+    };
+
+    function quelleBox(state) {
+        var box = el('sb-basis-quelle-box');
+        if (!box) return;
+        var q = P.getValue(state, 'sb_basis_quelle');
+        var html = '';
+        if (q === 'pvc') {
+            var lg = SB.context.pvc && SB.context.pvc.lastgang;
+            html = lg
+                ? UI.hinweis('Gelesen aus dem PV-Campus: <b>' + esc(lg.name) + '</b> (Bezugsjahr ' + lg.jahr + (lg.importedAt ? ', eingelesen am ' + esc(P.formatDate(lg.importedAt.slice(0, 10))) : '') + '). Skalierung und Zusatzlast des PV-Campus bleiben hier unberücksichtigt.', 'info')
+                : UI.hinweis('Im PV-Campus ist in diesem Browser kein gemessener Lastgang gespeichert. Bitte dort in Tab 1 einlesen oder hier einen eigenen Lastgang wählen.');
+            html += '<div class="sb-knoepfe pvc-no-report"><button type="button" class="btn-secondary" data-action="sb-pvc-neu">⟳ Erneut aus dem PV-Campus lesen</button></div>';
+        } else if (q === 'import') {
+            html = '<div class="sb-import-row pvc-no-report"><label class="pvc-file-btn btn-secondary">📂 Lastgang einlesen …<input type="file" id="sb-basis-file" accept=".csv,.txt,.xlsx,text/csv" hidden></label>' + UI.importOptHTML('sb-basis-opt') + '</div>';
+            if (state.basis) {
+                html += UI.hinweis('Eigener Lastgang: <b>' + esc(state.basis.name) + '</b> (Bezugsjahr ' + state.basis.jahr + ', eingelesen am ' + esc(P.formatDate(state.basis.importedAt.slice(0, 10))) + ')' +
+                    (state.basis.hinweise && state.basis.hinweise.length ? '<ul class="pvc-hinweise">' + state.basis.hinweise.map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' : '') +
+                    ' <button type="button" class="pvc-icon-btn pvc-no-report" data-action="sb-basis-loeschen" title="Eigenen Lastgang löschen">🗑️</button>', 'info');
+            } else {
+                html += '<p class="pvc-muted">CSV- oder XLSX-Export des Netzbetreibers bzw. Energiemanagements (¼-h-Werte). Die Datei wird nur lokal im Browser verarbeitet und in IndexedDB gespeichert.</p>';
+            }
+        }
+        if (box._html !== html) { box.innerHTML = html; box._html = html; }
+        var syn = document.querySelector('[data-param-ids^="lg_verbrauch"]');
+        if (syn) syn.hidden = q !== 'synthetisch' && !(SB.getResults() && SB.getResults().basis && SB.getResults().basis.quelle === 'synthetisch');
+        var f = el('sb-basis-file');
+        if (f && !f._gebunden) {
+            f._gebunden = true;
+            f.addEventListener('change', function () {
+                if (f.files && f.files[0]) SB.importBasis(f.files[0], UI.importOpt('sb-basis-opt'));
+                f.value = '';
+            });
+        }
+    }
+
+    function netzHinweis(state) {
+        var box = el('sb-netz-hinweis');
+        if (!box) return;
+        box.innerHTML = P.getValue(state, 'netz_vnb_werte') ? '' :
+            UI.hinweis('<b>Regionaler Durchschnitt – für ein belastbares Ergebnis das Preisblatt des zuständigen Verteilnetzbetreibers eintragen.</b> Die Netzentgelte gelten im Jahresleistungspreissystem: unter 2.500 Benutzungsstunden der Tarif mit hohem Arbeits- und niedrigem Leistungspreis, darüber umgekehrt. Bei 2.500 h hat die Kostenkurve einen Knick, keinen Sprung.');
+    }
+
+    /** Woche (Mo–So) um einen Viertelstundenindex. */
+    function wocheUm(idx, tage) {
+        var tag = Math.floor(idx / 96);
+        var start = tag;
+        while (start > 0 && tage[start].wochentag !== 1) start--;
+        return Math.min(start, 365 - 7);
+    }
+
+    function render(state, r) {
+        quelleBox(state);
+        netzHinweis(state);
+        var k = el('sb-basis-kpis');
+        if (!r || !r.basis || !r.basis.ok) {
+            if (k) k.innerHTML = UI.hinweis(esc(r && r.fehler || 'Basislastgang nicht verfügbar.'), 'fehler');
+            return;
+        }
+        var b = r.basis, st = b.stat, g = r.netzgrenze, n = r.basisNetz;
+        var L = root.PVCLastgang;
+        if (k) {
+            k.innerHTML = UI.kpi('Jahresenergie', fmt(st.energieKWh / 1000, 0), 'MWh/a', esc(b.label)) +
+                UI.kpi('Jahreshöchstleistung', fmt(st.peakKW, 0), 'kW', esc(L.formatSlot(b.jahr, st.peakIndex))) +
+                UI.kpi('Benutzungsdauer', fmt(st.benutzungsdauerH, 0), 'h/a', st.benutzungsdauerH >= 2500 ? 'ab 2.500 h: Tarif mit hohem Leistungspreis' : 'unter 2.500 h: Tarif mit hohem Arbeitspreis') +
+                UI.kpi('Maßgebliche Anschlussgrenze', isFinite(g.grenzeKW) ? fmt(g.grenzeKW, 0) : '–', 'kW', g.massgeblich === 'trafo' ? 'Trafo (' + fmt(g.trafoKW, 0) + ' kW Wirkleistung)' : 'vereinbarte Netzanschlussleistung', r.basisAmpel === 'rot' ? 'bad' : r.basisAmpel === 'gelb' ? 'warn' : 'good') +
+                UI.kpi('Auslastung heute', isFinite(g.grenzeKW) ? fmt(st.peakKW / g.grenzeKW * 100, 0) : '–', '%', '<span class="sb-ampel ' + r.basisAmpel + '"></span>' + fmt(r.basisViertelUeber) + ' Viertelstunden über der Grenze') +
+                (n ? UI.kpi('Netzentgelte, Umlagen, Messung', fmt(n.summeEUR, 0), '€/a', 'davon Netzentgelt ' + fmt(n.netzentgelt.summeEUR, 0) + ' € (' + (n.netzentgelt.stufe === 'ab' ? 'ab' : 'unter') + ' 2.500 h)') : '');
+        }
+        // Woche mit der Jahreshöchstleistung
+        var tage = root.SBMath.kalender(b.jahr, P.getValue(state, 'sb_feiertage'));
+        var w0 = wocheUm(st.peakIndex, tage);
+        var labels = [], daten = [];
+        for (var i = w0 * 96; i < (w0 + 7) * 96; i++) { labels.push(L.formatSlot(b.jahr, i).slice(0, 15)); daten.push(Math.round(b.werte[i] * 10) / 10); }
+        var ds = [{ label: 'Basislast [kW]', data: daten, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.15)', fill: true, pointRadius: 0, borderWidth: 1.2, stepped: true }];
+        if (isFinite(g.grenzeKW)) ds.push({ label: 'Anschlussgrenze [kW]', data: daten.map(function () { return g.grenzeKW; }), borderColor: '#ef4444', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, fill: false });
+        UI.chart('sb-basis-chart', {
+            type: 'line', data: { labels: labels, datasets: ds },
+            options: { scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true, title: { display: true, text: 'kW' } } }, plugins: { tooltip: { mode: 'index', intersect: false } } }
+        });
+        var cap = el('sb-basis-caption');
+        if (cap) cap.textContent = 'Woche mit der Jahreshöchstleistung (' + L.formatSlot(b.jahr, st.peakIndex) + ', ' + fmt(st.peakKW, 0) + ' kW), Viertelstundenwerte. Rote Linie: maßgebliche Anschlussgrenze.';
+    }
+
+    UI.teile.push({
+        renderInputs: function (state) { quelleBox(state); netzHinweis(state); },
+        refreshInputs: function (state) { quelleBox(state); netzHinweis(state); },
+        render: render,
+        onClick: function (action) {
+            if (action === 'sb-basis-loeschen') SB.deleteBasis();
+            else if (action === 'sb-pvc-neu') SB.ladePVC().then(function (lg) {
+                SB.showStatus(lg ? 'Lastgang aus dem PV-Campus gelesen.' : 'Im PV-Campus ist kein gemessener Lastgang gespeichert.', lg ? 'info' : 'warn');
+                SB.renderAll(); SB.recalculate();
+            });
+        }
+    });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* ====================================================================== */
+/* Tab 2: Verbraucher-Verwaltung (#52)                                    */
+/* ====================================================================== */
+(function (root) {
+    'use strict';
+    var UI = root.SBUI, SB = root.SB, P = root.PVCParams, V = root.SBVerbraucher;
+    if (!UI || !SB || !V) return;
+    var el = UI.el, esc = UI.esc, fmt = UI.fmt;
+
+    function optionen(f, v) { return typeof f.options === 'function' ? f.options(v) : f.options || []; }
+
+    function feldHTML(v, f) {
+        var cat = P.CATEGORIES[f.cat || 'annahme'];
+        var x = v[f.key];
+        var attrs = ' data-vb-id="' + esc(v.id) + '" data-vkey="' + f.key + '"';
+        var input;
+        if (f.type === 'select') {
+            input = '<select' + attrs + '>' + optionen(f, v).map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(x) ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+            }).join('') + '</select>';
+        } else if (f.type === 'bool') {
+            input = '<label class="pvc-check"><input type="checkbox"' + attrs + (x ? ' checked' : '') + '> ' + esc(f.checkLabel || 'ja') + '</label>';
+        } else if (f.type === 'number') {
+            input = '<input type="number" inputmode="decimal" step="' + (f.step || 'any') + '"' + (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '') + ' value="' + esc(x === null || x === undefined ? '' : x) + '"' + attrs + '>';
+        } else {
+            input = '<input type="text" value="' + esc(x) + '"' + attrs + '>';
+        }
+        var meta = (f.quelle ? esc(f.quelle) : '') + (f.vorgabeText ? (f.quelle ? ' · ' : '') + 'Vorgabe ' + esc(f.vorgabeText) : '');
+        return '<div class="pvc-field cat-' + (f.cat || 'annahme') + (f.wide ? ' pvc-wide' : '') + '" data-vfeld="' + f.key + '" style="--cat-color:' + cat.color + '"' + (f.help ? ' title="' + esc(f.help) + '"' : '') + (V.sichtbar(v, f) ? '' : ' hidden') + '>' +
+            '<label><span class="pvc-cat-dot" title="' + esc(cat.label) + '"></span>' + esc(f.label) + (f.unit ? ' <span class="pvc-unit">[' + esc(f.unit) + ']</span>' : '') + '</label>' +
+            '<div class="pvc-input-row">' + input + '</div><div class="pvc-meta" data-vmeta="' + f.key + '">' + meta + '</div></div>';
+    }
+
+    function karteHTML(v, i, n) {
+        var t = V.TYPEN[v.typ];
+        var abschnitte = [], nachAbschnitt = {};
+        t.felder.forEach(function (f) {
+            var a = f.abschnitt || 'Eingaben';
+            if (!nachAbschnitt[a]) { nachAbschnitt[a] = []; abschnitte.push(a); }
+            nachAbschnitt[a].push(f);
+        });
+        var felderHTML = abschnitte.map(function (a) {
+            return '<h5>' + esc(a) + '</h5><div class="pvc-fields">' + nachAbschnitt[a].map(function (f) { return feldHTML(v, f); }).join('') + '</div>';
+        }).join('');
+        var extra = t.extraHTML ? t.extraHTML(v) : '';
+        return '<div class="sb-vb' + (v.aktiv ? '' : ' inaktiv') + '" data-vb="' + esc(v.id) + '">' +
+            '<div class="sb-vb-kopf"><span class="sb-vb-typ" title="' + esc(t.label) + '">' + t.icon + '</span>' +
+            '<input type="text" class="sb-vb-name" value="' + esc(v.name) + '" data-vb-id="' + esc(v.id) + '" data-vkey="name" aria-label="Bezeichnung">' +
+            '<span class="pvc-badge">' + esc(t.label) + '</span>' +
+            '<label class="pvc-check">ab <input type="number" step="1" min="2000" max="2100" value="' + v.startjahr + '" data-vb-id="' + esc(v.id) + '" data-vkey="startjahr" style="width:6rem" aria-label="Startjahr"></label>' +
+            '<label class="pvc-check"><input type="checkbox"' + (v.aktiv ? ' checked' : '') + ' data-vb-id="' + esc(v.id) + '" data-vkey="aktiv"> aktiv</label>' +
+            '<span class="sb-vb-knoepfe pvc-no-report">' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-hoch" data-vb-id="' + esc(v.id) + '" title="nach oben"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-runter" data-vb-id="' + esc(v.id) + '" title="nach unten"' + (i === n - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-kopie" data-vb-id="' + esc(v.id) + '" title="Duplizieren">⧉</button>' +
+            '<button type="button" class="pvc-icon-btn" data-action="sb-vb-loeschen" data-vb-id="' + esc(v.id) + '" title="Löschen">🗑️</button></span></div>' +
+            '<p class="sb-vb-kurz" data-vkurz="' + esc(v.id) + '">' + esc(V.kurz(v)) + '</p>' +
+            '<div class="sb-vb-ergebnis" data-verg="' + esc(v.id) + '"></div>' +
+            (felderHTML || extra ? '<details' + (offen[v.id] ? ' open' : '') + ' data-vdetails="' + esc(v.id) + '"><summary>Eingaben</summary>' + felderHTML + extra + '</details>' : '') +
+            '</div>';
+    }
+
+    var offen = {};
+
+    function renderListe(state) {
+        var add = el('sb-vb-add');
+        if (add && !add.innerHTML) {
+            add.innerHTML = V.TYP_ORDER.map(function (k) {
+                return '<button type="button" class="btn-secondary" data-action="sb-vb-neu" data-typ="' + k + '">' + V.TYPEN[k].icon + ' + ' + esc(V.TYPEN[k].label) + '</button>';
+            }).join('');
+        }
+        var box = el('sb-vb-liste');
+        if (!box) return;
+        var n = state.verbraucher.length;
+        box.innerHTML = n ? state.verbraucher.map(function (v, i) { return karteHTML(v, i, n); }).join('')
+            : '<p class="pvc-muted">Noch keine neuen Verbraucher. Mit den Knöpfen oben anlegen – oder das Beispielprojekt laden.</p>';
+        box.querySelectorAll('details[data-vdetails]').forEach(function (d) {
+            d.addEventListener('toggle', function () { offen[d.getAttribute('data-vdetails')] = d.open; });
+        });
+        UI.teile.forEach(function (t) { if (t.nachListe) t.nachListe(state); });
+    }
+
+    /** Sichtbarkeit und Kurzbeschreibung nach einer Eingabe ohne Neuaufbau aktualisieren. */
+    function refreshKarte(v) {
+        var karte = document.querySelector('.sb-vb[data-vb="' + v.id + '"]');
+        if (!karte) return;
+        karte.classList.toggle('inaktiv', !v.aktiv);
+        V.felder(v.typ).forEach(function (f) {
+            var fe = karte.querySelector('[data-vfeld="' + f.key + '"]');
+            if (fe) fe.hidden = !V.sichtbar(v, f);
+        });
+        var k = karte.querySelector('[data-vkurz]');
+        if (k) k.textContent = V.kurz(v);
+    }
+
+    function onInput(e) {
+        var t = e.target;
+        var id = t.getAttribute && t.getAttribute('data-vb-id');
+        var key = t.getAttribute && t.getAttribute('data-vkey');
+        if (!id || !key) return;
+        if (t.tagName === 'INPUT' && t.type === 'text' && e.type === 'change') return;
+        if (t.type === 'number' && t.value === '') return;
+        if (t.tagName === 'SELECT' && e.type === 'input') return;
+        var res = SB.updateVerbraucher(id, key, t.type === 'checkbox' ? t.checked : t.value);
+        t.classList.toggle('is-invalid', !!(res && res.error));
+        t.title = res && res.error || '';
+        var v = SB.findeVerbraucher(id);
+        if (v) refreshKarte(v);
+    }
+
+    function onClick(action, b) {
+        var id = b.getAttribute('data-vb-id');
+        if (action === 'sb-vb-neu') { var neu = SB.addVerbraucher(b.getAttribute('data-typ')); offen[neu.id] = true; renderListe(SB.getState()); }
+        else if (action === 'sb-vb-kopie') SB.duplicateVerbraucher(id);
+        else if (action === 'sb-vb-loeschen') SB.deleteVerbraucher(id);
+        else if (action === 'sb-vb-hoch') SB.moveVerbraucher(id, -1);
+        else if (action === 'sb-vb-runter') SB.moveVerbraucher(id, 1);
+    }
+
+    UI.teile.push({ renderInputs: renderListe, onInput: onInput, onClick: onClick });
+    UI.vbFeldHTML = feldHTML;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
