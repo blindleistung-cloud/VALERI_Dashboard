@@ -110,9 +110,11 @@
         if (!f) return { ok: false, error: 'Unbekanntes Feld' };
         var x = parseFeld(f, raw);
         var err = validateFeld(f, x);
-        if (x === null) return { ok: false, error: err || 'Ungültiger Wert.', value: v[key] };
+        // Ungültige Werte (leer, außerhalb von min/max) nicht übernehmen: gerechnet wird weiter mit dem
+        // letzten gültigen Wert, sonst setzte normalize() ihn erst beim Neuladen still auf die Vorgabe zurück.
+        if (x === null || err) return { ok: false, error: err || 'Ungültiger Wert.', value: v[key] };
         v[key] = f.key === 'startjahr' ? Math.round(x) : x;
-        return { ok: !err, error: err, value: x };
+        return { ok: true, error: null, value: v[key] };
     }
 
     function sichtbar(v, f) { return typeof f.sichtbar === 'function' ? !!f.sichtbar(v) : true; }
