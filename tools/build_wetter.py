@@ -70,7 +70,7 @@ def typisches_jahr(werte, monate, minute):
         j = monate[m]
         for tag in range(1, pv.TAGE_MONAT[m - 1] + 1):
             for h in range(24):
-                out.append(round(stundenmittel(werte, minute, j, m, tag, h), 1))
+                out.append(round(stundenmittel(werte, minute, j, m, tag, h), 1) + 0.0)  # + 0.0: keine -0.0 im JSON
     assert len(out) == 8760
     return out
 
